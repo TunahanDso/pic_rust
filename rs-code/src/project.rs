@@ -44,7 +44,7 @@ impl Manifest {
         if self.schema_version != SCHEMA { return Err(format!("Unsupported .trs schema {}", self.schema_version)); }
         if !valid_name(&self.name) { return Err("Project name: use 1–64 ASCII letters, digits, - or _; avoid reserved Windows names".into()); }
         if !version_valid(&self.version) { return Err("Version must be MAJOR.MINOR.PATCH (e.g. 0.1.0)".into()); }
-        if self.target != rustpic::TARGET || self.clock_hz != rustpic::CLOCK_HZ { return Err("This compiler supports PIC16F887 at 4 MHz only".into()); }
+        if rustpic::device_info(&self.target).is_none() || self.clock_hz != rustpic::CLOCK_HZ { return Err("Unsupported native target or clock; select a supported PIC at 4 MHz".into()); }
         if !relative(&self.entry,"rs") || !relative(&self.output,"hex") { return Err("Entry/output must be relative .rs/.hex paths without traversal; use / separators".into()); }
         Ok(())
     }
@@ -84,8 +84,9 @@ impl Project {
         let json = serde_json::to_string_pretty(&self.manifest).map_err(|e| e.to_string())?;
         io(fs::write(&self.path, json + "\n"))
     }
-    pub fn create(parent: &Path, name: &str, source: &str) -> R<Self> {
-        let manifest = Manifest::new(name);
+    pub fn create(parent: &Path, name: &str, source: &str) -> R<Self> { Self::create_target(parent,name,source,rustpic::TARGET) }
+    pub fn create_target(parent: &Path, name: &str, source: &str,target:&str) -> R<Self> {
+        let mut manifest = Manifest::new(name);manifest.target=target.into();
         manifest.validate()?;
         let root = io(parent.canonicalize())?.join(name);
         // Never overwrite an existing project directory.

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "gpio-demo",
+  "name": "Tunix GPIO extras",
+  "version": "1.0.0",
+  "snippets": [
+    {
+      "name": "RB0 setup",
+      "prefix": "rbsetup",
+      "body": "write_reg(PORTB, 0);\nwrite_reg(TRISB, 254);",
+      "description": "Configure RB0 as an output"
+    }
+  ]
+}
