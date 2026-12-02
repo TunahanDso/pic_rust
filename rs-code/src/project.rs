@@ -13,6 +13,8 @@ pub struct Manifest {
     pub clock_hz: u32,
     pub entry: String,
     pub output: String,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub sources:Vec<String>,
 }
 #[derive(Clone)]
 pub struct Project {
@@ -38,7 +40,7 @@ fn relative(s: &str, ext: &str) -> bool {
 }
 impl Manifest {
     pub fn new(name: &str) -> Self {
-        Self { schema_version: SCHEMA, name: name.into(), version: "0.1.0".into(), target: rustpic::TARGET.into(), clock_hz: rustpic::CLOCK_HZ, entry: "src/main.rs".into(), output: format!("build/{name}.hex") }
+        Self { schema_version: SCHEMA, name: name.into(), version: "0.1.0".into(), target: rustpic::TARGET.into(), clock_hz: rustpic::CLOCK_HZ, entry: "src/main.rs".into(), output: format!("build/{name}.hex"), sources:Vec::new() }
     }
     pub fn validate(&self) -> R<()> {
         if self.schema_version != SCHEMA { return Err(format!("Unsupported .trs schema {}", self.schema_version)); }
@@ -46,6 +48,9 @@ impl Manifest {
         if !version_valid(&self.version) { return Err("Version must be MAJOR.MINOR.PATCH (e.g. 0.1.0)".into()); }
         if rustpic::device_info(&self.target).is_none() || self.clock_hz != rustpic::CLOCK_HZ { return Err("Unsupported native target or clock; select a supported PIC at 4 MHz".into()); }
         if !relative(&self.entry,"rs") || !relative(&self.output,"hex") { return Err("Entry/output must be relative .rs/.hex paths without traversal; use / separators".into()); }
+        if self.sources.len()>64{return Err("At most 64 extra source files".into());}
+        let mut seen=std::collections::BTreeSet::new();seen.insert(&self.entry);
+        for s in &self.sources{if !relative(s,"rs")||!seen.insert(s){return Err("Invalid or duplicate source path".into());}}
         Ok(())
     }
 }
@@ -55,6 +60,13 @@ impl Project {
         let p = io(self.root().join(&self.manifest.entry).canonicalize())?;
         if !p.starts_with(self.root()) || !p.is_file() { return Err("Entry must be a file inside the project".into()); }
         Ok(p)
+    }
+    pub fn compilation_files(&self)->R<Vec<PathBuf>>{
+        let mut paths=vec![self.entry()?];for s in &self.manifest.sources{
+            let p=io(self.root().join(s).canonicalize())?;
+            if !p.starts_with(self.root())||!p.is_file()||paths.contains(&p){return Err("Invalid, duplicate or out-of-project source file".into());}
+            paths.push(p);
+        }Ok(paths)
     }
     pub fn output(&self) -> R<PathBuf> {
         let dest = self.root().join(&self.manifest.output);
@@ -75,12 +87,12 @@ impl Project {
         let manifest: Manifest = serde_json::from_str(&io(fs::read_to_string(&path))?).map_err(|e| e.to_string())?;
         manifest.validate()?;
         let p = Self {path,manifest};
-        p.entry()?;
+        p.compilation_files()?;
         Ok(p)
     }
     pub fn save(&self) -> R<()> {
         self.manifest.validate()?;
-        self.entry()?;
+        self.compilation_files()?;
         let json = serde_json::to_string_pretty(&self.manifest).map_err(|e| e.to_string())?;
         io(fs::write(&self.path, json + "\n"))
     }
@@ -152,3 +164,5 @@ mod tests {
         assert!(b.hex.ends_with(":00000001FF\n"));
     }
 }
+
+#[cfg(test)]mod multifile_tests{use super::*;#[test]fn old_schema_and_multiple_files(){let t=tempfile::tempdir().unwrap();let mut p=Project::create(t.path(),"test","fn main(){helper();}").unwrap();fs::write(p.root().join("src/helper.rs"),"fn helper(){gpio_high();}").unwrap();p.manifest.sources.push("src/helper.rs".into());p.save().unwrap();let reopened=Project::open(&p.path).unwrap();let src=reopened.compilation_files().unwrap().iter().map(|p|fs::read_to_string(p).unwrap()).collect::<Vec<_>>().join("\n");assert!(rustpic::build(&src,rustpic::TARGET,rustpic::CLOCK_HZ).is_ok());}}

@@ -47,7 +47,7 @@ struct Ide {
     new_project:bool, project_name:String, template:usize,
     editing_manifest:Option<Manifest>,
     close:Option<CloseAction>, allow_exit:bool,
-    about:bool, search:bool, find:String, replacement:String, show_hex:bool,
+    about:bool, search:bool, find:String, replacement:String, show_hex:bool,show_listing:bool,
     selected_target:String,
     pending_fix:Option<(u64,String,String,String)>,extensions_open:bool, devices_open:bool, device_query:String, check:Option<Check>, check_key:Option<(u64,String,String)>, last_edit:Instant, caret:usize, complete:bool,
     book:Option<Book>, lesson:usize, lesson_query:String, home:bool, palette:bool, command_query:String,
@@ -61,7 +61,7 @@ impl Ide {
         let mut app=Self{settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
             logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
             last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,
-            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,selected_target:rustpic::TARGET.into(),pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
+            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
         app.apply_theme(&cc.egui_ctx);
         if let Some(arg)=std::env::args_os().nth(1){
             let path=PathBuf::from(arg);
@@ -108,7 +108,7 @@ impl Ide {
         let msg=msg.into();self.last_status=msg.clone();self.logs.push((msg,error));
         if self.logs.len()>300{self.logs.drain(..100);}
     }
-    fn invalidate(&mut self){self.artifact=None;self.show_hex=false;self.check=None;self.check_key=None;self.last_edit=Instant::now();}
+    fn invalidate(&mut self){self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.last_edit=Instant::now();}
     fn add_doc(&mut self,path:Option<PathBuf>,text:String,saved:String)->usize{
         let id=self.next_id;self.next_id+=1;
         self.home=false;self.book=None;self.caret=0;self.complete=false;self.docs.push(Doc{id,path,text,saved});self.active=self.docs.len()-1;self.active
@@ -175,8 +175,14 @@ impl Ide {
         self.invalidate();
         let (source,name,target,clock,project)=if project_build {
             let p=self.project.clone().ok_or("Open a .trs project first")?;
-            let entry=p.entry()?;
-            let text=if let Some(d)=self.docs.iter().find(|d|d.path.as_ref()==Some(&entry)){d.text.clone()}else{Self::read_source(&entry)?};
+            let mut parts=Vec::new();
+            let mut total=0usize;
+            for file in p.compilation_files()?{
+                let text=if let Some(d)=self.docs.iter().find(|d|d.path.as_ref()==Some(&file)){d.text.clone()}else{Self::read_source(&file)?};
+                total+=text.len();if total>1_000_000{return Err("Combined source exceeds 1 MB".into());}
+                parts.push(text);
+            }
+            let text=parts.join("\n");
             (text,p.manifest.name.clone(),p.manifest.target.clone(),p.manifest.clock_hz,Some(p))
         }else{
             let d=self.active_doc().ok_or("Open or create a source file first")?;
@@ -293,6 +299,7 @@ impl Ide {
                     theme_changed|=ui.add(egui::Slider::new(&mut self.settings.font_size,10.0..=26.0).text(t("Editor font","Editör yazı boyutu"))).changed();
                     ui.checkbox(&mut self.settings.highlight,t("Syntax colors","Sözdizimi renkleri"));
                     ui.checkbox(&mut self.show_hex,t("HEX preview","HEX önizleme"));
+                    ui.checkbox(&mut self.show_listing,t("Instruction listing","Komut listesi"));
                     ui.separator();
                     ui.radio_value(&mut self.settings.turkish,true,"Türkçe");
                     ui.radio_value(&mut self.settings.turkish,false,"English");
@@ -447,7 +454,7 @@ impl Ide {
             egui::ScrollArea::horizontal().id_salt("tabs").show(ui,|ui|{
                 ui.horizontal(|ui|{
                     for (i,d) in self.docs.iter().enumerate(){
-                        if ui.selectable_label(self.active==i,format!("{}{}",d.name(),if d.dirty(){" *"}else{""})).clicked(){self.active=i;self.caret=0;self.complete=false;}
+                        if ui.selectable_label(self.active==i,format!("{}{}",d.name(),if d.dirty(){" *"}else{""})).clicked(){self.active=i;self.caret=0;self.complete=false;self.check=None;self.check_key=None;}
                         if ui.small_button("×").on_hover_text(t("Close tab","Sekmeyi kapat")).clicked(){close=Some(i);}
                         ui.separator();
                     }
@@ -465,6 +472,12 @@ impl Ide {
                     }
                     if ui.small_button("x").clicked(){self.search=false;}
                 });
+            }
+            if self.show_listing {
+                if let Some(a)=&self.artifact{
+                    ui.horizontal(|ui|{ui.strong(t("Native instruction listing","Native PIC komut listesi"));if ui.button(t("Copy listing","Listeyi kopyala")).clicked(){ctx.copy_text(a.build.listing.clone());}});
+                    egui::ScrollArea::both().show(ui,|ui|{ui.monospace(&a.build.listing);});return;
+                }
             }
             if self.show_hex {
                 if let Some(a)=&self.artifact{
@@ -550,6 +563,9 @@ impl Ide {
                 ui.label(t("Project version (MAJOR.MINOR.PATCH)","Proje sürümü (MAJOR.MINOR.PATCH)"));ui.text_edit_singleline(&mut m.version);
                 ui.label(t("Entry source (relative .rs path)","Giriş kaynağı (göreli .rs yolu)"));ui.text_edit_singleline(&mut m.entry);
                 ui.label(t("Output (relative .hex path)","Çıktı (göreli .hex yolu)"));ui.text_edit_singleline(&mut m.output);
+                ui.label(t("Extra .rs files (one relative path per line)","Ek .rs dosyaları (her satıra göreli bir yol)"));
+                let mut paths=m.sources.join("\n");if ui.text_edit_multiline(&mut paths).changed(){m.sources=paths.lines().map(str::trim).filter(|l|!l.is_empty()).map(str::to_owned).collect();}
+                ui.small(t("Flat function namespace; no Rust mod/use resolution.","Ortak fonksiyon alanı; Rust mod/use çözümlemesi yok."));
                 egui::ComboBox::from_id_salt("manifest_target").selected_text(m.target.to_uppercase()).show_ui(ui,|ui|{for d in rustpic::DEVICES{ui.selectable_value(&mut m.target,d.id.into(),d.id.to_uppercase());}});
                 ui.label("XT 4 MHz");
                 if let Err(e)=m.validate(){ui.label(RichText::new(e).color(Color32::LIGHT_RED));}

@@ -12,6 +12,7 @@ pub const CLOCK_HZ: u32 = device::CLOCK_HZ;
 #[derive(Debug, Clone)]
 pub struct Build {
     pub hex: String,
+    pub listing: String,
     pub words: usize,
     pub page_limit: usize,
     pub flash_words: usize,
@@ -20,7 +21,33 @@ pub fn build(source: &str, target: &str, clock_hz: u32) -> Result<Build, String>
     let device=*device_info(target).ok_or_else(||format!("Unsupported native target: {target}; see device catalog"))?;
     if clock_hz != CLOCK_HZ { return Err("Only XT 4 MHz is supported by this compiler".into()); }
     let words = compiler::compile_for(source,device)?;
-    Ok(Build { hex: hex_for(&words,device)?, words: words.len(), page_limit: 2048, flash_words: device.flash_words })
+    Ok(Build { hex: hex_for(&words,device)?, listing:listing(&words), words: words.len(), page_limit: 2048, flash_words: device.flash_words })
+}
+
+fn listing(words:&[u16])->String{
+    use std::fmt::Write;
+    let mut out=String::from("ADDR  WORD  MNEMONIC\n");
+    for (address,&w) in words.iter().enumerate(){
+        let f=w&127;let k=w&255;let d=if w&128==0{"W"}else{"F"};
+        let text=match w{
+            0=>"NOP".into(),8=>"RETURN".into(),9=>"RETFIE".into(),0x63=>"SLEEP".into(),0x64=>"CLRWDT".into(),0x100=>"CLRW".into(),
+            _ if w&0x3f80==0x80=>format!("MOVWF 0x{f:02X}"),
+            _ if w&0x3f80==0x180=>format!("CLRF 0x{f:02X}"),
+            _ if w&0x3800==0x2000=>format!("CALL 0x{:04X}",w&0x7ff),
+            _ if w&0x3800==0x2800=>format!("GOTO 0x{:04X}",w&0x7ff),
+            _ if w&0x3000==0x1000=>format!("{} 0x{f:02X}, {}",["BCF","BSF","BTFSC","BTFSS"][((w>>10)&3)as usize],(w>>7)&7),
+            _ if w&0x3c00==0x3000=>format!("MOVLW 0x{k:02X}"),
+            _ if w&0x3c00==0x3400=>format!("RETLW 0x{k:02X}"),
+            _ if w&0x3e00==0x3e00=>format!("ADDLW 0x{k:02X}"),
+            _ if w&0x3e00==0x3c00=>format!("SUBLW 0x{k:02X}"),
+            _ if w&0x3f00==0x3800=>format!("IORLW 0x{k:02X}"),
+            _ if w&0x3f00==0x3900=>format!("ANDLW 0x{k:02X}"),
+            _ if w&0x3f00==0x3a00=>format!("XORLW 0x{k:02X}"),
+            _ if w&0x3000==0 && w>>8>=2=>format!("{} 0x{f:02X}, {d}",["","","SUBWF","DECF","IORWF","ANDWF","XORWF","ADDWF","MOVF","COMF","INCF","DECFSZ","RRF","RLF","SWAPF","INCFSZ"][(w>>8)as usize]),
+            _=>format!("DW 0x{w:04X}"),
+        };
+        let _=writeln!(out,"{address:04X}  {w:04X}  {text}");
+    }out
 }
 
 fn record(address: u16, kind: u8, data: &[u8]) -> String {
@@ -85,3 +112,5 @@ use super::*;
 }
 #[test]fn legacy_config_exact(){let h=hex_for(&[0],*device_info("pic16f877a").unwrap()).unwrap();assert!(h.contains(":02400E00713F00"));assert!(!h.lines().any(|l|l.starts_with(":024010")));}
 }
+
+#[cfg(test)]mod listing_tests{use super::*;#[test]fn decodes_emitted_instructions(){let b=build("fn main(){gpio_high();delay_ms(10);}",TARGET,CLOCK_HZ).unwrap();assert!(b.listing.contains("0000  2805  GOTO 0x0005"));assert!(b.listing.contains("CALL"));assert!(b.listing.contains("RETURN"));assert!(!b.listing.contains("DW "));}}

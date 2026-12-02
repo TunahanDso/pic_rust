@@ -51,3 +51,7 @@ Türkçe is the default; View / Görünüm switches English. Offline bilingual u
 ## v1.0.0-rc.1
 
 Nine classic native PIC profiles, device catalog, target-aware completions, live compiler checks, reviewed quick fixes, local declarative snippet extensions. Other PIC16 cores unsupported. No hardware certification or full Rust/VS Code compatibility. Existing TRS schema remains 1. Full stable release needs acceptance tests.
+
+### Multi-source and native listing
+
+TRS schema 1 accepts optional `sources` array of up to 64 relative .rs paths; F5 builds entry plus those files in order in a flat function namespace, including open unsaved buffers. No Rust modules, use imports, separate object files or source-level linker. F7 checks only active file; live diagnostics may report unresolved helpers in multi-source projects. View → Instruction listing shows decoded emitted native words; not a source-level debugger. Previous .trs projects remain compatible.
