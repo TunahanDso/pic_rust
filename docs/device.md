@@ -1,0 +1,5 @@
+# PIC16F887 device layer
+
+Reference: Microchip DS40001291H, Figure 2-6 and configuration registers; https://www.microchip.com/content/dam/mchp/documents/OTH/ProductDocuments/DataSheets/40001291H.pdf ; https://gputils.sourceforge.io/html-help/PIC16F887-conf.html
+
+Selected SFR addresses are typed constants, not yet a complete PAC. Bank selection writes STATUS.RP0/RP1; branch page 0 only, PCLATH cleared. Startup jumps from 0 to 5 and traps at interrupt vector 4. Analog inputs disabled, interrupts disabled, RD0 output and other PORTD pins inputs. Writes use entire PORTD latch, not bitwise read-modify-write. Common RAM 0x70 reserved for delay counter. CONFIG1=0x23E1 (XT, WDT off, PWRT on, MCLR on, BOR on, IESO/FCMEN/LVP off); CONFIG2=0x3FFF (4 V BOR, no flash write protection). HEX byte addresses 0x400E and 0x4010. Delay: 1000 instruction cycles per CALL at 4 MHz, plus GPIO and loop overhead. Not independently verified in Proteus or on physical silicon. LVP off requires high-voltage programming capability.
