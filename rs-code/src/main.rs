@@ -29,7 +29,7 @@ impl Doc {
 }
 struct Artifact { build:rustpic::Build, name:String, elapsed_ms:u128, output:Option<PathBuf> }
 #[derive(Clone,Copy)]
-enum Action { NewFile,NewProject,OpenFile,OpenProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About }
+enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About }
 #[derive(Clone,Copy)]
 enum CloseAction { Tab(usize), Exit }
 struct Ide {
@@ -178,6 +178,7 @@ impl Ide {
             Action::NewProject=>{self.new_project=true;Ok(())}
             Action::OpenFile=>{if let Some(p)=self.file_dialog().add_filter("Rust source",&["rs"]).pick_file(){self.open_doc(&p).map(|_|())}else{Ok(())}}
             Action::OpenProject=>{if let Some(p)=self.file_dialog().add_filter("Tunix Rust project",&["trs"]).pick_file(){self.load_project(&p)}else{Ok(())}}
+            Action::CloseProject=>{self.project=None;self.refresh();self.invalidate();self.log("Project closed; editor tabs retained",false);Ok(())}
             Action::Save=>self.save_doc(self.active,false).map(|_|()),
             Action::SaveAs=>self.save_doc(self.active,true).map(|_|()),
             Action::SaveAll=>self.save_all().map(|_|()),
@@ -202,7 +203,7 @@ impl Ide {
                     }
                 });
                 ui.menu_button("Project",|ui|{
-                    for (label,a) in [("New project",Action::NewProject),("Open .trs project",Action::OpenProject),("Project settings",Action::ProjectSettings),("Refresh explorer",Action::Refresh)]{
+                    for (label,a) in [("New project",Action::NewProject),("Open .trs project",Action::OpenProject),("Close project",Action::CloseProject),("Project settings",Action::ProjectSettings),("Refresh explorer",Action::Refresh)]{
                         if ui.button(label).clicked(){action=Some(a);ui.close_menu();}
                     }
                 });
@@ -301,7 +302,7 @@ impl Ide {
                 if ui.small_button("Clear").clicked(){self.logs.clear();}
                 if ui.small_button("Copy").clicked(){ctx.copy_text(self.logs.iter().map(|x|x.0.as_str()).collect::<Vec<_>>().join("\n"));}
                 if let Some(a)=&self.artifact{
-                    ui.separator();ui.label(format!("{} words | {} ms",a.build.words,a.elapsed_ms));
+                    ui.separator();ui.label(format!("{} | {} words | {} ms",a.name,a.build.words,a.elapsed_ms));
                     ui.checkbox(&mut self.show_hex,"HEX preview");
                 }
             });

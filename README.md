@@ -8,4 +8,12 @@ Experimental Rust-subset compiler targeting PIC16F887. Direct native PIC16 machi
 
 `cargo run -- examples/calculator/main.rs calculator.hex`
 
-Examples: blink, arithmetic, keypad_scan, lcd, calculator. Explicit u8 locals, mutability, wrapping arithmetic, conditions, loops, nonrecursive native subroutines, selected SFR intrinsics, XT 4 MHz, page zero only. Calculator follows the Experiment 4 addition protocol. No Proteus or silicon verification yet. See docs/calculator.md, docs/functions.md, docs/language.md. Cargo examples are disabled because these inputs use compiler intrinsics.
+Examples: blink, arithmetic, keypad_scan, lcd, calculator. Explicit u8 locals, mutability, wrapping arithmetic, conditions, loops, nonrecursive native subroutines, selected SFR intrinsics, XT 4 MHz, page zero only. Calculator follows the Experiment 4 addition protocol. GPIO blink and JHD software-I2C probe have been observed working in Proteus; full calculator and silicon validation remain separate. See docs/calculator.md, docs/functions.md, docs/language.md. Cargo examples are disabled because these inputs use compiler intrinsics.
+
+## Tunix RS Code desktop IDE (0.1.0)
+
+The IDE embeds RustPIC as a Rust library, while the original CLI remains available. Open/new .trs projects, edit source tabs, select the supported PIC target, build and export HEX. Windows-first native UI, no separate web runtime.
+
+`cargo run --release --manifest-path rs-code/Cargo.toml`
+
+See [RS Code documentation](rs-code/README.md), [example project](rs-code/demo/blink_demo/blink_demo.trs), and the RS Code Windows workflow for build artifacts.

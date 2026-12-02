@@ -140,4 +140,14 @@ mod tests {
         assert!(p.output().unwrap().ends_with("build/demo.hex"));
         assert_eq!(p.sources().len(),1);
     }
+    #[test] fn project_to_hex(){
+        let temp=tempfile::tempdir().unwrap();
+        let p=Project::create(temp.path(),"blink",include_str!("../../examples/blink/main.rs")).unwrap();
+        let source=fs::read_to_string(p.entry().unwrap()).unwrap();
+        let b=rustpic::build(&source,&p.manifest.target,p.manifest.clock_hz).unwrap();
+        let out=p.output().unwrap();fs::write(&out,&b.hex).unwrap();
+        assert_eq!(fs::read_to_string(out).unwrap(),b.hex);
+        assert!(b.words>0 && b.words<2048);
+        assert!(b.hex.ends_with(":00000001FF\n"));
+    }
 }
