@@ -12,6 +12,7 @@ jobs:
           for example in blink arithmetic keypad_scan lcd calculator; do
             cargo run -- examples/$example/main.rs firmware/$example.hex
           done
+      - run: python3 tests/verify_firmware.py firmware
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-hex

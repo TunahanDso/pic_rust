@@ -1,0 +1,3 @@
+# Firmware verification
+
+CI runs compiler unit tests, generates five HEX images, then independently interprets the emitted native instruction words in a limited Python PIC16 model. It checks Intel HEX record checksums/configuration, arithmetic, GPIO timing, one-column scanning, idealized MSSP transactions and HD44780/PCF8574 display behavior. Calculator tests cover valid input, bounds, malformed input and display reset timing. This model does not implement all PIC instructions, physical signals, clock stretching, interrupts, or electrical timing. MSSP ACK/flags are idealized; Proteus and hardware tests remain mandatory. See the actual CI result for pass/fail; this document is a test plan, not a test report.
