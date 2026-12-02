@@ -9,6 +9,6 @@ try {
     Copy-Item target/release/rs-code.exe dist/RSCode.exe -Force
     Copy-Item README.md dist/README.md -Force
     Copy-Item docs dist/docs -Recurse -Force
-    Compress-Archive -Path dist/RSCode.exe,dist/README.md,dist/docs -DestinationPath dist/RSCode-v0.2.0-windows.zip -Force
+    Compress-Archive -Path dist/RSCode.exe,dist/README.md,dist/docs -DestinationPath dist/RSCode-v1.0.0-rc.1-windows.zip -Force
     Write-Host "Portable EXE: $PSScriptRoot\dist\RSCode.exe"
 } finally { Pop-Location }

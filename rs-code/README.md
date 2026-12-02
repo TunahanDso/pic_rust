@@ -47,3 +47,7 @@ Versioning: IDE 0.2.0, RustPIC library version independently shown in About, .tr
 ## 0.2 learning workspace
 
 Türkçe is the default; View / Görünüm switches English. Offline bilingual user guide and PIC course, searchable chapters, editable and compilable examples. Ctrl+Shift+P command palette, F11 focus mode, .rs/.trs drag and drop. See docs/ for the four language/book combinations. Raw compiler diagnostics and OS messages may still be English. .trs schema 1 unchanged.
+
+## v1.0.0-rc.1
+
+Nine classic native PIC profiles, device catalog, target-aware completions, live compiler checks, reviewed quick fixes, local declarative snippet extensions. Other PIC16 cores unsupported. No hardware certification or full Rust/VS Code compatibility. Existing TRS schema remains 1. Full stable release needs acceptance tests.
