@@ -3,6 +3,7 @@
 mod pic16;
 mod device;
 mod compiler;
+pub mod simulator;
 
 pub use device::{Device, DEVICES, REGISTER_NAMES, lookup as device_info};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -11,6 +12,8 @@ pub const CLOCK_HZ: u32 = device::CLOCK_HZ;
 
 #[derive(Debug, Clone)]
 pub struct Build {
+    pub target: String,
+    pub image: Vec<u16>,
     pub hex: String,
     pub listing: String,
     pub words: usize,
@@ -21,7 +24,7 @@ pub fn build(source: &str, target: &str, clock_hz: u32) -> Result<Build, String>
     let device=*device_info(target).ok_or_else(||format!("Unsupported native target: {target}; see device catalog"))?;
     if clock_hz != CLOCK_HZ { return Err("Only XT 4 MHz is supported by this compiler".into()); }
     let words = compiler::compile_for(source,device)?;
-    Ok(Build { hex: hex_for(&words,device)?, listing:listing(&words), words: words.len(), page_limit: 2048, flash_words: device.flash_words })
+    Ok(Build { target:device.id.into(),hex: hex_for(&words,device)?, listing:listing(&words), words: words.len(), page_limit:device.flash_words, flash_words: device.flash_words,image:words })
 }
 
 fn listing(words:&[u16])->String{
@@ -121,3 +124,5 @@ pub fn symbols(source:&str)->Vec<(String,usize)>{
     file.items.into_iter().filter_map(|item|match item{syn::Item::Fn(f)=>Some((f.sig.ident.to_string(),f.sig.ident.span().start().line)),_=>None}).collect()
 }
 #[cfg(test)]mod diagnostic_tests{use super::*;#[test]fn source_location(){let e=build("fn main(){\nlet a:u8=1;\na=2;\n}",TARGET,CLOCK_HZ).unwrap_err();assert!(e.contains("[line 3, col 1]"),"{e}");assert_eq!(symbols("\nfn main(){}\nfn helper(){}"),vec![("main".to_string(),2),("helper".to_string(),3)]);}}
+
+#[cfg(test)]mod large_program_tests{use super::*;#[test]fn cross_page_execution(){let source=format!("fn main(){{{} let a:u8=7;if a>6{{helper();}}else{{gpio_low();}}loop{{}}}} fn helper(){{gpio_high();}}","write_reg(PORTD,0);".repeat(400));let b=build(&source,TARGET,CLOCK_HZ).unwrap();assert!(b.words>2048);let mut m=simulator::Machine::from_build(&b).unwrap();m.run(10000).unwrap();assert_eq!(m.memory(8)&1,1);assert!(m.stack.is_empty());assert!(build(&source,"pic16f882",CLOCK_HZ).is_err());}}

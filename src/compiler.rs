@@ -47,7 +47,7 @@ impl Compiler{
     fn pos(&self)->usize{self.code.len()}
     fn jump(&mut self)->usize{let p=self.pos();self.emit(I::Nop);p}
     fn patch(&mut self,p:usize,to:usize)->R<()>{
-        if to>=2048{return err("program exceeds page zero");}
+        if to>=self.device.flash_words{return err("program exceeds target flash");}
         self.code[p]=I::Goto(to as u16);Ok(())
     }
     fn back(&mut self,to:usize)->R<()>{let p=self.jump();self.patch(p,to)}
@@ -122,13 +122,14 @@ impl Compiler{
                 return Ok(self.jump());
             }
         }
-        let Expr::Binary(b)=e else{return err("condition requires ==, !=, <, >= or boolean literal");};
+        let Expr::Binary(b)=e else{return err("condition requires ==, !=, <, >, <=, >= or boolean literal");};
         let (op,bit,skip)=match b.op{
             BinOp::Eq(_)=>(O::Xorwf,2,B::Btfss),BinOp::Ne(_)=>(O::Xorwf,2,B::Btfsc),
             BinOp::Lt(_)=>(O::Subwf,0,B::Btfsc),BinOp::Ge(_)=>(O::Subwf,0,B::Btfss),
-            _=>return err("unsupported comparison; use == != < >=")
+            BinOp::Gt(_)=>(O::Subwf,0,B::Btfsc),BinOp::Le(_)=>(O::Subwf,0,B::Btfss),
+            _=>return err("unsupported comparison; use == != < > <= >=")
         };
-        let f=self.operands(&b.left,&b.right)?;self.emit(I::Byte(op,f,Dest::W));
+        let f=if matches!(b.op,BinOp::Gt(_)|BinOp::Le(_)){self.operands(&b.right,&b.left)?}else{self.operands(&b.left,&b.right)?};self.emit(I::Byte(op,f,Dest::W));
         self.emit(I::Bit(skip,d::STATUS,bit));Ok(self.jump())
     }
     fn block(&mut self,b:&syn::Block)->R<()>{
@@ -264,21 +265,52 @@ pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{
     for name in c.functions.keys(){check_depth(name,&c.edges,&mut Vec::new())?;}
     for (p,name) in &c.calls{
         let a=*c.addresses.get(name).ok_or("unresolved function")?;
-        if a>=2048{return err("program exceeds page zero");}
+        if a>=device.flash_words{return err("program exceeds target flash");}
         c.code[*p]=I::Call(a as u16);
     }
     if !c.delays.is_empty(){
         let routine=c.pos();
-        if routine+10>2048{return err("program exceeds page zero");}
+        if routine+10>device.flash_words{return err("program exceeds target flash");}
         for p in c.delays{c.code[p]=I::Call(routine as u16);}
         // 997 cycles including CALL/RETURN; loop control adds ~3 cycles.
         c.code.extend([I::Literal(L::Movlw,247),I::Movwf(d::DELAY_COUNTER),I::Nop,
             I::Byte(O::Decfsz,d::DELAY_COUNTER,Dest::F),I::Goto((routine+2) as u16),
             I::Nop,I::Nop,I::Nop,I::Nop,I::Return]);
     }
-    if c.code.len()>2048{return err("program exceeds page zero");}
-    c.code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect()
+    let code=relocate_pages(c.code,device.flash_words)?;
+    code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect()
 }
+// Keep the original compact page-zero layout when possible. For large images,
+// every branch has its PCLATH bits set before it executes. A skip+branch pair
+// receives the page selection BEFORE the skip, so the hardware skips exactly
+// one instruction. Reset and interrupt vectors stay fixed.
+fn relocate_pages(code:Vec<I>,limit:usize)->R<Vec<I>>{
+ if code.len()<=2048{return Ok(code);}
+ fn branch(i:I)->Option<u16>{match i{I::Goto(a)|I::Call(a)=>Some(a),_=>None}}
+ fn skips(i:I)->bool{matches!(i,I::Bit(B::Btfsc|B::Btfss,_,_)|I::Byte(O::Decfsz|O::Incfsz,_,_))}
+ let mut map=vec![0usize;code.len()];let mut outlen=0;
+ let mut i=0;
+ while i<code.len(){
+  map[i]=outlen;
+  if i>=5&&skips(code[i])&&i+1<code.len()&&branch(code[i+1]).is_some(){map[i+1]=outlen+3;outlen+=4;i+=2;}
+  else{outlen+=if i>=5&&branch(code[i]).is_some(){3}else{1};i+=1;}
+ }
+ if outlen>limit{return err("program exceeds target flash after page relocation");}
+ let mapped=|a:u16|->R<u16>{map.get(a as usize).map(|v|*v as u16).ok_or_else(||"unresolved branch address".into())};
+ fn select(out:&mut Vec<I>,a:u16){out.push(I::Bit(if a&0x800!=0{B::Bsf}else{B::Bcf},d::PCLATH,3));out.push(I::Bit(if a&0x1000!=0{B::Bsf}else{B::Bcf},d::PCLATH,4));}
+ fn lower(i:I,a:u16)->I{if matches!(i,I::Call(_)){I::Call(a&0x7ff)}else{I::Goto(a&0x7ff)}}
+ // Direct entry into the branch half of a skip pair would bypass its page
+ // select. The compiler never intentionally generates this edge; reject it.
+ for ins in &code{if let Some(a)=branch(*ins){let j=a as usize;if j>=6&&j<code.len()&&skips(code[j-1])&&branch(code[j]).is_some(){return err("unsafe entry into conditional branch pair");}}}
+ let mut out=Vec::with_capacity(outlen);i=0;
+ while i<code.len(){
+  let ins=code[i];
+  if i>=5&&skips(ins)&&i+1<code.len()&&branch(code[i+1]).is_some(){let b=code[i+1];let a=mapped(branch(b).unwrap())?;select(&mut out,a);out.push(ins);out.push(lower(b,a));i+=2;}
+  else if let Some(a)=branch(ins){let a=mapped(a)?;if i>=5{select(&mut out,a);}out.push(lower(ins,a));i+=1;}
+  else{out.push(ins);i+=1;}
+ }Ok(out)
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
