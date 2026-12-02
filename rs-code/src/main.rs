@@ -376,8 +376,8 @@ impl Ide {
                 ui.horizontal_top(|ui|{
                     let numbers=(1..=d.text.split('\n').count()).map(|n|format!("{n:>4}")).collect::<Vec<_>>().join("\n");
                     ui.label(RichText::new(numbers).monospace().size(size).weak());
-                    let mut layouter=|ui:&egui::Ui,buf:&dyn egui::TextBuffer,_wrap:f32|{
-                        let mut job=if syntax{highlight::highlight(buf.as_str(),size,dark,normal)}else{egui::text::LayoutJob::simple(buf.as_str().to_owned(),egui::FontId::monospace(size),normal,f32::INFINITY)};
+                    let mut layouter=|ui:&egui::Ui,buf:&str,_wrap:f32|{
+                        let mut job=if syntax{highlight::highlight(buf,size,dark,normal)}else{egui::text::LayoutJob::simple(buf.to_owned(),egui::FontId::monospace(size),normal,f32::INFINITY)};
                         job.wrap.max_width=f32::INFINITY;
                         ui.fonts(|f|f.layout_job(job))
                     };
