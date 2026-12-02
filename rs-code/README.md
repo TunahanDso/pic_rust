@@ -1,4 +1,4 @@
-# TUNIX | RS Code 0.1.0
+# TUNIX | RS Code 0.2.0
 
 Native desktop IDE for the experimental RustPIC compiler. Written in Rust with eframe/egui; the compiler is linked as a library. No Node.js, C compiler for firmware, external rustpic executable or web server required at runtime.
 
@@ -40,6 +40,10 @@ UTF-8 JSON manifest, relative paths, project version MAJOR.MINOR.PATCH. Example:
 Native file dialogs, project explorer, multiple editor tabs, basic Rust syntax coloring, line numbers, built-in undo/redo and clipboard, literal find/replace-all, unsaved-close protection, three themes (Tunix, Dark, Light), adjustable font, persisted recent projects/settings, compiler console, HEX preview and usage meter, project and compiler version display. Templates: empty, blink, arithmetic, JHD calculator, PCF8574 calculator.
 
 ### Limits
-Only PIC16F887 at 4 MHz XT and page zero (2048 words) supported. Other PICs are shown as planned, not selectable. RustPIC is a limited Rust subset compiler, not a full Rust implementation. Project explorer can open multiple files but compilation is single-entry-source; module imports/multi-file linking are not supported. No debugger, language server, live completion, hardware flashing, installer or Windows association in 0.1.0. Basic lexical highlighting is not a complete Rust lexer. CI proves compilation/tests, not GUI interaction or hardware behavior.
+Only PIC16F887 at 4 MHz XT and page zero (2048 words) supported. Other PICs are shown as planned, not selectable. RustPIC is a limited Rust subset compiler, not a full Rust implementation. Project explorer can open multiple files but compilation is single-entry-source; module imports/multi-file linking are not supported. No debugger, language server, live completion, hardware flashing, installer or Windows association in 0.2.0. Basic lexical highlighting is not a complete Rust lexer. CI proves compilation/tests, not GUI interaction or hardware behavior.
 
-Versioning: IDE 0.1.0, RustPIC library version independently shown in About, .trs schema 1, user project version separately editable. See CHANGELOG.md.
+Versioning: IDE 0.2.0, RustPIC library version independently shown in About, .trs schema 1, user project version separately editable. See CHANGELOG.md.
+
+## 0.2 learning workspace
+
+Türkçe is the default; View / Görünüm switches English. Offline bilingual user guide and PIC course, searchable chapters, editable and compilable examples. Ctrl+Shift+P command palette, F11 focus mode, .rs/.trs drag and drop. See docs/ for the four language/book combinations. Raw compiler diagnostics and OS messages may still be English. .trs schema 1 unchanged.

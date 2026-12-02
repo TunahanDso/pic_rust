@@ -5,6 +5,8 @@ use serde::{Deserialize,Serialize};
 use std::{fs,path::{Path,PathBuf},time::Instant};
 mod project;
 mod highlight;
+mod learn;
+use learn::{Book, LESSONS};
 use project::{Project,Manifest,R,io,IDE_VERSION};
 
 const BLINK:&str=include_str!("../../examples/blink/main.rs");
@@ -13,14 +15,18 @@ const JHD:&str=include_str!("../../examples/calculator_jhd/main.rs");
 const PCF:&str=include_str!("../../examples/calculator/main.rs");
 const EMPTY:&str="fn main() {\n    loop {\n        // Your code here\n    }\n}\n";
 const TEMPLATES:[(&str,&str);5]=[("Empty",EMPTY),("GPIO Blink",BLINK),("Arithmetic",ARITH),("Calculator - JHD I2C",JHD),("Calculator - PCF8574 I2C",PCF)];
-const ACCENT:Color32=Color32::from_rgb(40,171,174);
+fn template_name(i:usize,tr:bool)->&'static str{
+    if tr{["Boş proje","GPIO LED yakıp söndürme","Aritmetik","Hesap makinesi - JHD I2C","Hesap makinesi - PCF8574 I2C"][i]}else{TEMPLATES[i].0}
+}
+const ACCENT:Color32=Color32::from_rgb(74,169,224);
+fn loc<'a>(turkish:bool,en:&'a str,tr:&'a str)->&'a str { if turkish {tr}else{en} }
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq)]
 enum Theme { Tunix,Dark,Light }
 #[derive(Serialize,Deserialize)]
 #[serde(default)]
-struct Settings { theme:Theme,font_size:f32,recent:Vec<PathBuf>,highlight:bool }
+struct Settings { theme:Theme,font_size:f32,recent:Vec<PathBuf>,highlight:bool,turkish:bool,focus:bool }
 impl Default for Settings {
-    fn default()->Self{Self{theme:Theme::Tunix,font_size:15.0,recent:Vec::new(),highlight:true}}
+    fn default()->Self{Self{theme:Theme::Tunix,font_size:15.0,recent:Vec::new(),highlight:true,turkish:true,focus:false}}
 }
 struct Doc { id:u64,path:Option<PathBuf>,text:String,saved:String }
 impl Doc {
@@ -29,7 +35,7 @@ impl Doc {
 }
 struct Artifact { build:rustpic::Build, name:String, elapsed_ms:u128, output:Option<PathBuf> }
 #[derive(Clone,Copy)]
-enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About }
+enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About,Guide,Course,Home,Focus,ToggleLanguage,OpenOutput }
 #[derive(Clone,Copy)]
 enum CloseAction { Tab(usize), Exit }
 struct Ide {
@@ -41,15 +47,17 @@ struct Ide {
     close:Option<CloseAction>, allow_exit:bool,
     about:bool, search:bool, find:String, replacement:String, show_hex:bool,
     selected_target:String,
+    book:Option<Book>, lesson:usize, lesson_query:String, home:bool, palette:bool, command_query:String,
 }
 impl Ide {
     fn new(cc:&eframe::CreationContext<'_>)->Self{
         let mut settings:Settings=cc.storage.and_then(|s|s.get_string("rs-code-settings")).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
         settings.font_size=settings.font_size.clamp(10.0,26.0);
+        let turkish=settings.turkish;
         let mut app=Self{settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
-            logs:vec![("Tunix RS Code ready. Native RustPIC compiler loaded.".into(),false)],
-            last_status:"Ready".into(),new_project:false,project_name:"my_pic_project".into(),template:1,
-            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,selected_target:rustpic::TARGET.into()};
+            logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
+            last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,
+            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,selected_target:rustpic::TARGET.into(),book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
         app.apply_theme(&cc.egui_ctx);
         if let Some(arg)=std::env::args_os().nth(1){
             let path=PathBuf::from(arg);
@@ -67,8 +75,28 @@ impl Ide {
             v.selection.bg_fill=Color32::from_rgb(36,94,103);
             v.hyperlink_color=Color32::from_rgb(99,210,215);
         }
+        if self.settings.theme==Theme::Tunix {
+            v.panel_fill=Color32::from_rgb(19,24,34);
+            v.window_fill=Color32::from_rgb(27,34,47);
+            v.extreme_bg_color=Color32::from_rgb(13,18,28);
+            v.widgets.inactive.bg_fill=Color32::from_rgb(31,41,56);
+            v.widgets.inactive.weak_bg_fill=Color32::from_rgb(31,41,56);
+            v.widgets.hovered.bg_fill=Color32::from_rgb(45,61,81);
+            v.widgets.hovered.weak_bg_fill=Color32::from_rgb(45,61,81);
+            v.selection.bg_fill=Color32::from_rgb(32,81,118);
+        }
+        for w in [&mut v.widgets.noninteractive,&mut v.widgets.inactive,&mut v.widgets.hovered,&mut v.widgets.active,&mut v.widgets.open] {
+            w.corner_radius=egui::CornerRadius::same(6);
+        }
+        v.window_corner_radius=egui::CornerRadius::same(12);
         ctx.set_visuals(v);
         let mut style=(*ctx.style()).clone();
+        style.spacing.item_spacing=egui::vec2(9.0,7.0);
+        style.spacing.button_padding=egui::vec2(12.0,6.0);
+        style.spacing.interact_size.y=30.0;
+        style.text_styles.insert(egui::TextStyle::Body,egui::FontId::proportional(15.0));
+        style.text_styles.insert(egui::TextStyle::Button,egui::FontId::proportional(14.0));
+        style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::proportional(22.0));
         style.text_styles.insert(egui::TextStyle::Monospace,egui::FontId::monospace(self.settings.font_size));
         ctx.set_style(style);
     }
@@ -79,7 +107,7 @@ impl Ide {
     fn invalidate(&mut self){self.artifact=None;self.show_hex=false;}
     fn add_doc(&mut self,path:Option<PathBuf>,text:String,saved:String)->usize{
         let id=self.next_id;self.next_id+=1;
-        self.docs.push(Doc{id,path,text,saved});self.active=self.docs.len()-1;self.active
+        self.home=false;self.book=None;self.docs.push(Doc{id,path,text,saved});self.active=self.docs.len()-1;self.active
     }
     fn active_doc(&self)->Option<&Doc>{self.docs.get(self.active)}
     fn read_source(path:&Path)->R<String>{
@@ -89,10 +117,10 @@ impl Ide {
     }
     fn open_doc(&mut self,path:&Path)->R<usize>{
         let path=io(path.canonicalize())?;
-        if let Some(i)=self.docs.iter().position(|d|d.path.as_ref()==Some(&path)){self.active=i;return Ok(i);}
+        if let Some(i)=self.docs.iter().position(|d|d.path.as_ref()==Some(&path)){self.active=i;self.home=false;self.book=None;return Ok(i);}
         let source=Self::read_source(&path)?;
         let i=self.add_doc(Some(path),source.clone(),source);
-        self.log(format!("Opened {}",self.docs[i].name()),false);Ok(i)
+        self.log(format!("{}: {}",loc(self.settings.turkish,"Opened","Açıldı"),self.docs[i].name()),false);Ok(i)
     }
     fn refresh(&mut self){self.files=self.project.as_ref().map(Project::sources).unwrap_or_default();}
     fn attach_project(&mut self,p:Project)->R<()>{
@@ -124,7 +152,7 @@ impl Ide {
         io(fs::write(&path,&self.docs[i].text))?;
         let actual=io(path.canonicalize())?;
         self.docs[i].path=Some(actual.clone());self.docs[i].saved=self.docs[i].text.clone();
-        self.log(format!("Saved {}",actual.display()),false);self.refresh();Ok(true)
+        self.log(format!("{}: {}",loc(self.settings.turkish,"Saved","Kaydedildi"),actual.display()),false);self.refresh();Ok(true)
     }
     fn save_all(&mut self)->R<bool>{
         for i in 0..self.docs.len(){if self.docs[i].dirty()&&!self.save_doc(i,false)?{return Ok(false);}}
@@ -150,8 +178,8 @@ impl Ide {
             let d=self.active_doc().ok_or("Open or create a source file first")?;
             (d.text.clone(),Path::new(&d.name()).file_stem().unwrap_or_default().to_string_lossy().into_owned(),self.selected_target.clone(),rustpic::CLOCK_HZ,None)
         };
-        self.log(format!("Building {name} | {target} | 4 MHz | RustPIC {}",rustpic::VERSION),false);
-        self.log("Compiling current editor buffer (unsaved changes included).".to_string(),false);
+        self.log(format!("{} {name} | {target} | 4 MHz | RustPIC {}",loc(self.settings.turkish,"Building","Derleniyor"),rustpic::VERSION),false);
+        self.log(loc(self.settings.turkish,"Compiling current editor buffer (unsaved changes included).","Editördeki güncel içerik derleniyor (kaydedilmemiş değişiklikler dahil)."),false);
         if source.len()>1_000_000{return Err("Source exceeds 1 MB build limit".into());}
         let now=Instant::now();
         let build=rustpic::build(&source,&target,clock)?;
@@ -159,7 +187,7 @@ impl Ide {
         let output=if let Some(p)=project{
             let output=p.output()?;io(fs::write(&output,&build.hex))?;Some(output)
         }else{None};
-        self.log(format!("SUCCESS: {} words / {} supported; {} ms; {} HEX bytes",build.words,build.page_limit,elapsed_ms,build.hex.len()),false);
+        self.log(format!("{}: {} / {} {} | {} ms | {} HEX B",loc(self.settings.turkish,"SUCCESS","BAŞARILI"),build.words,build.page_limit,loc(self.settings.turkish,"words","sözcük"),elapsed_ms,build.hex.len()),false);
         if let Some(p)=&output{self.log(format!("HEX: {}",p.display()),false);}
         self.artifact=Some(Artifact{build,name,elapsed_ms,output});Ok(())
     }
@@ -170,15 +198,31 @@ impl Ide {
         if path.extension().and_then(|e|e.to_str())!=Some("hex"){return Err("Export with .hex extension".into());}
         io(fs::write(&path,&a.build.hex))?;
         if let Some(a)=&mut self.artifact{a.output=Some(path.clone());}
-        self.log(format!("Exported {}",path.display()),false);Ok(())
+        self.log(format!("{}: {}",loc(self.settings.turkish,"Exported","Dışa aktarıldı"),path.display()),false);Ok(())
+    }
+    fn show_book(&mut self,book:Book){
+        self.book=Some(book); self.home=false; self.lesson_query.clear();
+        self.lesson=LESSONS.iter().position(|l|l.book==book).unwrap_or(0);
+    }
+    fn open_output(&self)->R<()>{
+        let p=self.artifact.as_ref().and_then(|a|a.output.as_ref()).ok_or("Export HEX first")?;
+        if !p.is_file(){return Err("HEX file no longer exists".into());}
+        #[cfg(target_os="windows")]
+        {std::process::Command::new("explorer").arg(p.parent().ok_or("Missing directory")?).spawn().map_err(|e|e.to_string())?;}
+        #[cfg(target_os="macos")]
+        {std::process::Command::new("open").arg(p.parent().ok_or("Missing directory")?).spawn().map_err(|e|e.to_string())?;}
+        #[cfg(all(unix,not(target_os="macos")))]
+        {std::process::Command::new("xdg-open").arg(p.parent().ok_or("Missing directory")?).spawn().map_err(|e|e.to_string())?;}
+        Ok(())
     }
     fn action(&mut self,a:Action){
+        let tr=self.settings.turkish;
         let result:R<()>=match a{
             Action::NewFile=>{self.add_doc(None,EMPTY.into(),String::new());self.invalidate();Ok(())}
             Action::NewProject=>{self.new_project=true;Ok(())}
             Action::OpenFile=>{if let Some(p)=self.file_dialog().add_filter("Rust source",&["rs"]).pick_file(){self.open_doc(&p).map(|_|())}else{Ok(())}}
             Action::OpenProject=>{if let Some(p)=self.file_dialog().add_filter("Tunix Rust project",&["trs"]).pick_file(){self.load_project(&p)}else{Ok(())}}
-            Action::CloseProject=>{self.project=None;self.refresh();self.invalidate();self.log("Project closed; editor tabs retained",false);Ok(())}
+            Action::CloseProject=>{self.project=None;self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
             Action::Save=>self.save_doc(self.active,false).map(|_|()),
             Action::SaveAs=>self.save_doc(self.active,true).map(|_|()),
             Action::SaveAll=>self.save_all().map(|_|()),
@@ -188,79 +232,102 @@ impl Ide {
             Action::ProjectSettings=>{self.editing_manifest=self.project.as_ref().map(|p|p.manifest.clone());Ok(())}
             Action::Find=>{self.search=!self.search;Ok(())}
             Action::About=>{self.about=true;Ok(())}
+            Action::Guide=>{self.show_book(Book::Guide);Ok(())}
+            Action::Course=>{self.show_book(Book::Pic);Ok(())}
+            Action::Home=>{self.home=true;self.book=None;Ok(())}
+            Action::Focus=>{self.settings.focus=!self.settings.focus;Ok(())}
+            Action::ToggleLanguage=>{self.settings.turkish=!self.settings.turkish;Ok(())}
+            Action::OpenOutput=>self.open_output(),
         };
-        if let Err(e)=result{self.log(format!("ERROR: {e}"),true);}
+        if let Err(e)=result{self.log(format!("{}: {e}",loc(tr,"ERROR","HATA")),true);}
     }
     fn menu(&mut self,ctx:&egui::Context){
+        let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         let mut action=None;let mut theme_changed=false;
         egui::TopBottomPanel::top("menu").show(ctx,|ui|{
             egui::menu::bar(ui,|ui|{
                 ui.label(RichText::new("TUNIX").strong().color(ACCENT));
                 ui.separator();
-                ui.menu_button("File",|ui|{
-                    for (label,a) in [("New source    Ctrl+N",Action::NewFile),("Open source    Ctrl+O",Action::OpenFile),("Save    Ctrl+S",Action::Save),("Save as",Action::SaveAs),("Save all",Action::SaveAll),("Close tab",Action::CloseTab)]{
+                ui.menu_button(t("File","Dosya"),|ui|{
+                    for (label,a) in [(t("New source    Ctrl+N","Yeni kaynak    Ctrl+N"),Action::NewFile),(t("Open source    Ctrl+O","Kaynak aç    Ctrl+O"),Action::OpenFile),(t("Save    Ctrl+S","Kaydet    Ctrl+S"),Action::Save),(t("Save as","Farklı kaydet"),Action::SaveAs),(t("Save all","Tümünü kaydet"),Action::SaveAll),(t("Close tab","Sekmeyi kapat"),Action::CloseTab)]{
                         if ui.button(label).clicked(){action=Some(a);ui.close_menu();}
                     }
                 });
-                ui.menu_button("Project",|ui|{
-                    for (label,a) in [("New project",Action::NewProject),("Open .trs project",Action::OpenProject),("Close project",Action::CloseProject),("Project settings",Action::ProjectSettings),("Refresh explorer",Action::Refresh)]{
+                ui.menu_button(t("Project","Proje"),|ui|{
+                    for (label,a) in [(t("New project","Yeni proje"),Action::NewProject),(t("Open .trs project","TRS projesi aç"),Action::OpenProject),(t("Close project","Projeyi kapat"),Action::CloseProject),(t("Project settings","Proje ayarları"),Action::ProjectSettings),(t("Refresh explorer","Gezgini yenile"),Action::Refresh)]{
                         if ui.button(label).clicked(){action=Some(a);ui.close_menu();}
                     }
                 });
-                ui.menu_button("Build",|ui|{
-                    for (label,a) in [("Build active file    F7",Action::Build),("Build project    F5",Action::BuildProject),("Export Intel HEX",Action::Export)]{
+                ui.menu_button(t("Build","Derle"),|ui|{
+                    for (label,a) in [(t("Build active file    F7","Aktif dosyayı derle    F7"),Action::Build),(t("Build project    F5","Projeyi derle    F5"),Action::BuildProject),(t("Export Intel HEX","Intel HEX dışa aktar"),Action::Export)]{
                         if ui.button(label).clicked(){action=Some(a);ui.close_menu();}
                     }
                 });
-                ui.menu_button("Edit",|ui|{
-                    if ui.button("Find / Replace    Ctrl+F").clicked(){action=Some(Action::Find);ui.close_menu();}
-                    ui.label("Undo / redo: Ctrl+Z / Ctrl+Y");
+                ui.menu_button(t("Edit","Düzenle"),|ui|{
+                    if ui.button(t("Find / Replace    Ctrl+F","Bul / Değiştir    Ctrl+F")).clicked(){action=Some(Action::Find);ui.close_menu();}
+                    ui.label(t("Undo / redo: Ctrl+Z / Ctrl+Y","Geri al / ileri al: Ctrl+Z / Ctrl+Y"));
                 });
-                ui.menu_button("View",|ui|{
+                ui.menu_button(t("View","Görünüm"),|ui|{
                     for t in [Theme::Tunix,Theme::Dark,Theme::Light]{
-                        theme_changed|=ui.radio_value(&mut self.settings.theme,t,format!("{t:?}")).changed();
+                        theme_changed|=ui.radio_value(&mut self.settings.theme,t,match t {Theme::Tunix=>"Tunix",Theme::Dark=>loc(tr,"Dark","Koyu"),Theme::Light=>loc(tr,"Light","Açık")}).changed();
                     }
                     theme_changed|=ui.add(egui::Slider::new(&mut self.settings.font_size,10.0..=26.0).text("Editor font")).changed();
-                    ui.checkbox(&mut self.settings.highlight,"Syntax colors");
-                    ui.checkbox(&mut self.show_hex,"HEX preview");
+                    ui.checkbox(&mut self.settings.highlight,t("Syntax colors","Sözdizimi renkleri"));
+                    ui.checkbox(&mut self.show_hex,t("HEX preview","HEX önizleme"));
+                    ui.separator();
+                    ui.radio_value(&mut self.settings.turkish,true,"Türkçe");
+                    ui.radio_value(&mut self.settings.turkish,false,"English");
+                    ui.checkbox(&mut self.settings.focus,t("Focus mode  F11","Odak modu  F11"));
                 });
-                ui.menu_button("Help",|ui|{if ui.button("About RS Code").clicked(){action=Some(Action::About);ui.close_menu();}});
+                ui.menu_button(t("Help","Yardım"),|ui|{
+                    for (label,a) in [(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("About RS Code","RS Code hakkında"),Action::About)]{
+                        if ui.button(label).clicked(){action=Some(a);ui.close_menu();}
+                    }
+                });
             });
             ui.separator();
             ui.horizontal_wrapped(|ui|{
-                ui.label(RichText::new("RS CODE").strong().size(20.0));ui.label(format!("v{IDE_VERSION}"));
+                ui.label(RichText::new("RS CODE").strong().size(20.0));ui.label(RichText::new(format!("v{IDE_VERSION}")).small().weak());
                 ui.separator();
-                for (label,a) in [("New project",Action::NewProject),("Open .trs",Action::OpenProject),("Open .rs",Action::OpenFile),("Save",Action::Save)]{
+                for (label,a) in [(t("New project","Yeni proje"),Action::NewProject),(t("Open .trs","TRS aç"),Action::OpenProject),(t("Open .rs","Rust aç"),Action::OpenFile),(t("Save","Kaydet"),Action::Save)]{
                     if ui.button(label).clicked(){action=Some(a);}
                 }
                 ui.separator();
-                if ui.add(egui::Button::new(RichText::new("Build project  F5").strong()).fill(Color32::from_rgb(23,112,116))).clicked(){action=Some(Action::BuildProject);}
-                if ui.button("Build file  F7").clicked(){action=Some(Action::Build);}
-                if ui.add_enabled(self.artifact.is_some(),egui::Button::new("Export HEX")).clicked(){action=Some(Action::Export);}
+                if ui.add(egui::Button::new(RichText::new(t("Build project  F5","Projeyi derle  F5")).strong()).fill(Color32::from_rgb(23,112,116))).clicked(){action=Some(Action::BuildProject);}
+                if ui.button(t("Build file  F7","Dosyayı derle  F7")).clicked(){action=Some(Action::Build);}
+                if ui.add_enabled(self.artifact.is_some(),egui::Button::new(t("Export HEX","HEX dışa aktar"))).clicked(){action=Some(Action::Export);}
                 egui::ComboBox::from_id_salt("target").selected_text("PIC16F887").show_ui(ui,|ui|{
-                    ui.selectable_value(&mut self.selected_target,rustpic::TARGET.into(),"PIC16F887 - supported");
-                    ui.add_enabled(false,egui::Button::new("PIC16F877A - planned"));
-                    ui.add_enabled(false,egui::Button::new("PIC18F4550 - planned"));
+                    ui.selectable_value(&mut self.selected_target,rustpic::TARGET.into(),t("PIC16F887 - supported","PIC16F887 - destekleniyor"));
+                    ui.add_enabled(false,egui::Button::new(t("PIC16F877A - planned","PIC16F877A - planlanıyor")));
+                    ui.add_enabled(false,egui::Button::new(t("PIC18F4550 - planned","PIC18F4550 - planlanıyor")));
                 });
                 ui.label("XT / 4 MHz");
+                if ui.button(t("Commands","Komutlar")).on_hover_text("Ctrl+Shift+P").clicked(){self.palette=true;self.command_query.clear();}
+                if ui.button(if tr{"EN"}else{"TR"}).clicked(){action=Some(Action::ToggleLanguage);}
             });
         });
         if theme_changed{self.apply_theme(ctx);}
         if let Some(a)=action{self.action(a);}
     }
     fn sidebar(&mut self,ctx:&egui::Context){
+        let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         let mut open=None;let mut recent=None;let mut action=None;
         egui::SidePanel::left("explorer").resizable(true).default_width(245.0).min_width(180.0).show(ctx,|ui|{
-            ui.label(RichText::new("EXPLORER").strong().color(ACCENT));
+            ui.horizontal(|ui|{
+                if ui.selectable_label(self.home,t("Home","Başlangıç")).clicked(){action=Some(Action::Home);}
+                if ui.selectable_label(self.book.is_none()&&!self.home,t("Code","Kod")).clicked(){self.book=None;self.home=false;}
+                if ui.selectable_label(self.book.is_some(),t("Learn","Öğren")).clicked(){action=Some(Action::Guide);}
+            });
+            ui.label(RichText::new(t("EXPLORER","GEZGİN")).strong().color(ACCENT));
             ui.separator();
             if let Some(p)=&self.project{
                 ui.heading(&p.manifest.name);
-                ui.label(format!("v{}  |  .trs schema {}",p.manifest.version,p.manifest.schema_version));
+                ui.label(format!("v{}  |  .trs {} {}",p.manifest.version,t("schema","şema"),p.manifest.schema_version));
                 ui.small(p.root().display().to_string());
-                if ui.button("Project settings").clicked(){action=Some(Action::ProjectSettings);}
-                if ui.button("Refresh files").clicked(){action=Some(Action::Refresh);}
+                if ui.button(t("Project settings","Proje ayarları")).clicked(){action=Some(Action::ProjectSettings);}
+                if ui.button(t("Refresh files","Dosyaları yenile")).clicked(){action=Some(Action::Refresh);}
                 ui.separator();
-                ui.label(RichText::new("SOURCE FILES").strong());
+                ui.label(RichText::new(t("SOURCE FILES","KAYNAKLAR")).strong());
                 egui::ScrollArea::vertical().max_height(280.0).show(ui,|ui|{
                     for path in &self.files{
                         let relative=path.strip_prefix(p.root()).unwrap_or(path).display().to_string();
@@ -269,45 +336,46 @@ impl Ide {
                     }
                 });
             }else{
-                ui.label("No project open");
-                if ui.button("Create project").clicked(){action=Some(Action::NewProject);}
-                if ui.button("Open project").clicked(){action=Some(Action::OpenProject);}
+                ui.label(t("No project open","Açık proje yok"));
+                if ui.button(t("Create project","Proje oluştur")).clicked(){action=Some(Action::NewProject);}
+                if ui.button(t("Open project","Proje aç")).clicked(){action=Some(Action::OpenProject);}
             }
-            ui.separator();ui.label(RichText::new("TARGET").strong());
+            ui.separator();ui.label(RichText::new(t("TARGET","HEDEF")).strong());
             ui.label("Microchip PIC16F887");
-            ui.small("8-bit / 35 instructions / 368 B RAM");
-            ui.small("8K flash words; compiler page limit 2K");
+            ui.small(t("8-bit / 35 instructions / 368 B RAM","8 bit / 35 komut / 368 B RAM"));
+            ui.small(t("8K flash words; compiler page limit 2K","8K flash sözcüğü; derleyici sınırı 2K"));
             ui.small("4 MHz XT; Intel HEX");
-            ui.separator();ui.label(RichText::new("RECENT PROJECTS").strong());
+            ui.separator();ui.label(RichText::new(t("RECENT PROJECTS","SON PROJELER")).strong());
             for path in &self.settings.recent{
                 if ui.button(path.file_name().unwrap_or_default().to_string_lossy()).on_hover_text(path.display().to_string()).clicked(){recent=Some(path.clone());}
             }
-            ui.separator();ui.label(RichText::new("Tunix Engineering").color(ACCENT));ui.small("Native embedded development");
+            ui.separator();ui.label(RichText::new("Tunix Engineering").color(ACCENT));ui.small(t("Native embedded development","Yerel gömülü geliştirme"));
         });
         if let Some(p)=open{if let Err(e)=self.open_doc(&p){self.log(e,true);}}
         if let Some(p)=recent{if let Err(e)=self.load_project(&p){self.log(e,true);}}
         if let Some(a)=action{self.action(a);}
     }
     fn console(&mut self,ctx:&egui::Context){
+        let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         egui::TopBottomPanel::bottom("status").show(ctx,|ui|{
             ui.horizontal(|ui|{
                 ui.label("RS Code");ui.separator();ui.label("PIC16F887 / 4 MHz");
-                if let Some(d)=self.active_doc(){ui.separator();ui.label(format!("{} lines | {} bytes{}",d.text.lines().count().max(1),d.text.len(),if d.dirty(){" | unsaved"}else{""}));}
+                if let Some(d)=self.active_doc(){ui.separator();ui.label(format!("{} {} | {} {}{}",d.text.lines().count().max(1),t("lines","satır"),d.text.len(),t("bytes","bayt"),if d.dirty(){t(" | unsaved"," | kaydedilmedi")}else{""}));}
                 ui.separator();ui.label(&self.last_status);
             });
         });
         egui::TopBottomPanel::bottom("console").resizable(true).default_height(175.0).min_height(90.0).show(ctx,|ui|{
             ui.horizontal(|ui|{
-                ui.label(RichText::new("BUILD OUTPUT").strong().color(ACCENT));
-                if ui.small_button("Clear").clicked(){self.logs.clear();}
-                if ui.small_button("Copy").clicked(){ctx.copy_text(self.logs.iter().map(|x|x.0.as_str()).collect::<Vec<_>>().join("\n"));}
+                ui.label(RichText::new(t("BUILD OUTPUT","DERLEME ÇIKTISI")).strong().color(ACCENT));
+                if ui.small_button(t("Clear","Temizle")).clicked(){self.logs.clear();}
+                if ui.small_button(t("Copy","Kopyala")).clicked(){ctx.copy_text(self.logs.iter().map(|x|x.0.as_str()).collect::<Vec<_>>().join("\n"));}
                 if let Some(a)=&self.artifact{
-                    ui.separator();ui.label(format!("{} | {} words | {} ms",a.name,a.build.words,a.elapsed_ms));
-                    ui.checkbox(&mut self.show_hex,"HEX preview");
+                    ui.separator();ui.label(format!("{} | {} {} | {} ms",a.name,a.build.words,t("words","sözcük"),a.elapsed_ms));
+                    ui.checkbox(&mut self.show_hex,t("HEX preview","HEX önizleme"));
                 }
             });
             if let Some(a)=&self.artifact{
-                ui.add(egui::ProgressBar::new(a.build.words as f32/a.build.page_limit as f32).text(format!("Program page: {} / {} words",a.build.words,a.build.page_limit)));
+                ui.add(egui::ProgressBar::new(a.build.words as f32/a.build.page_limit as f32).text(format!("{}: {} / {} {}",t("Program page","Program sayfası"),a.build.words,a.build.page_limit,t("words","sözcük"))));
             }
             egui::ScrollArea::vertical().stick_to_bottom(true).show(ui,|ui|{
                 for (line,error) in &self.logs{
@@ -318,22 +386,30 @@ impl Ide {
         });
     }
     fn center(&mut self,ctx:&egui::Context){
+        if self.book.is_some(){self.learning(ctx);return;}
+        let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         let mut action=None;let mut close=None;let mut edited=false;
         egui::CentralPanel::default().show(ctx,|ui|{
-            if self.docs.is_empty(){
+            if self.home||self.docs.is_empty(){
                 ui.vertical_centered(|ui|{
-                    ui.add_space(55.0);
-                    ui.label(RichText::new("T U N I X").size(28.0).color(ACCENT).strong());
+                    ui.add_space(42.0);
+                    ui.label(RichText::new("T U N I X   /   ENGINEERING").size(15.0).color(ACCENT).strong());
                     ui.label(RichText::new("RS Code").size(52.0).strong());
-                    ui.label(format!("Embedded RustPIC IDE  |  v{IDE_VERSION}"));
+                    ui.label(RichText::new(t("Your embedded workspace","Gömülü sistem çalışma alanın")).size(20.0).weak());
+                    ui.label(format!("{}  |  v{IDE_VERSION}",t("Embedded RustPIC IDE","Gömülü RustPIC IDE")));
                     ui.add_space(18.0);
-                    ui.label("Write Rust-subset firmware. Build native PIC instructions. Export Intel HEX.");
+                    ui.label(t("Write Rust-subset firmware. Build native PIC instructions. Export Intel HEX.","RustPIC ile kod yaz, PIC makine kodu üret, HEX dışa aktar."));
                     ui.add_space(14.0);
-                    if ui.button("Create .trs project").clicked(){action=Some(Action::NewProject);}
-                    if ui.button("Open existing project").clicked(){action=Some(Action::OpenProject);}
-                    if ui.button("Open Rust source").clicked(){action=Some(Action::OpenFile);}
-                    if ui.button("New source file").clicked(){action=Some(Action::NewFile);}
-                    ui.add_space(15.0);ui.small("Powered by Tunix / RustPIC  |  Experimental compiler subset");
+                    if ui.button(t("Create .trs project","TRS projesi oluştur")).clicked(){action=Some(Action::NewProject);}
+                    if ui.button(t("Open existing project","Var olan projeyi aç")).clicked(){action=Some(Action::OpenProject);}
+                    if ui.button(t("Open Rust source","Rust kaynağı aç")).clicked(){action=Some(Action::OpenFile);}
+                    if ui.button(t("New source file","Yeni kaynak dosyası")).clicked(){action=Some(Action::NewFile);}
+                    if !self.docs.is_empty() && ui.button(t("Return to editor","Editöre dön")).clicked(){self.home=false;}
+                    ui.add_space(22.0);
+                    ui.label(RichText::new(t("LEARNING CENTER","ÖĞRENME MERKEZİ")).color(ACCENT).strong());
+                    if ui.add_sized([300.0,42.0],egui::Button::new(t("01  /  RS Code user guide","01  /  RS Code kullanım kılavuzu"))).clicked(){action=Some(Action::Guide);}
+                    if ui.add_sized([300.0,42.0],egui::Button::new(t("02  /  Learn PIC with Rust","02  /  Rust ile PIC programlama"))).clicked(){action=Some(Action::Course);}
+                    ui.add_space(15.0);ui.small(t("Powered by Tunix / RustPIC  |  Experimental compiler subset","Tunix / RustPIC  |  Deneysel derleyici alt kümesi"));
                 });return;
             }
             egui::ScrollArea::horizontal().id_salt("tabs").show(ui,|ui|{
@@ -349,10 +425,10 @@ impl Ide {
             ui.separator();
             if self.search{
                 ui.horizontal(|ui|{
-                    ui.label("Find");ui.text_edit_singleline(&mut self.find);
+                    ui.label(t("Find","Bul"));ui.text_edit_singleline(&mut self.find);
                     let count=if self.find.is_empty(){0}else{self.docs[self.active].text.matches(&self.find).count()};
-                    ui.label(format!("{count} matches"));ui.label("Replace");ui.text_edit_singleline(&mut self.replacement);
-                    if ui.add_enabled(count>0,egui::Button::new("Replace all")).clicked(){
+                    ui.label(format!("{count} {}",t("matches","eşleşme")));ui.label(t("Replace","Değiştir"));ui.text_edit_singleline(&mut self.replacement);
+                    if ui.add_enabled(count>0,egui::Button::new(t("Replace all","Tümünü değiştir"))).clicked(){
                         self.docs[self.active].text=self.docs[self.active].text.replace(&self.find,&self.replacement);edited=true;
                     }
                     if ui.small_button("x").clicked(){self.search=false;}
@@ -360,7 +436,7 @@ impl Ide {
             }
             if self.show_hex {
                 if let Some(a)=&self.artifact{
-                    ui.horizontal(|ui|{ui.label(RichText::new("Intel HEX / read-only").strong());if ui.button("Copy HEX").clicked(){ctx.copy_text(a.build.hex.clone());}});
+                    ui.horizontal(|ui|{ui.label(RichText::new(t("Intel HEX / read-only","Intel HEX / salt okunur")).strong());if ui.button(t("Copy HEX","HEX kopyala")).clicked(){ctx.copy_text(a.build.hex.clone());}});
                     egui::ScrollArea::vertical().show(ui,|ui|{ui.monospace(&a.build.hex);});return;
                 }
             }
@@ -368,7 +444,7 @@ impl Ide {
             let dark=self.settings.theme!=Theme::Light;
             let syntax=self.settings.highlight;
             let d=&mut self.docs[self.active];
-            ui.small(d.path.as_ref().map(|p|p.display().to_string()).unwrap_or_else(||"Unsaved source".into()));
+            ui.small(d.path.as_ref().map(|p|p.display().to_string()).unwrap_or_else(||t("Unsaved source","Kaydedilmemiş kaynak").into()));
             let normal=ui.visuals().text_color();
             let width=(ui.available_width()-52.0).max(160.0);
             let height=ui.available_height().max(100.0);
@@ -391,15 +467,16 @@ impl Ide {
         if let Some(a)=action{self.action(a);}
     }
     fn dialogs(&mut self,ctx:&egui::Context){
+        let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         if self.new_project{
             let mut open=true;let mut create=false;
-            egui::Window::new("New Tunix Rust project").open(&mut open).collapsible(false).resizable(false).show(ctx,|ui|{
-                ui.label("Project name (ASCII letters, numbers, - or _)");
+            egui::Window::new(t("New Tunix Rust project","Yeni Tunix Rust projesi")).open(&mut open).collapsible(false).resizable(false).show(ctx,|ui|{
+                ui.label(t("Project name (ASCII letters, numbers, - or _)","Proje adı (ASCII harf, rakam, - veya _)"));
                 ui.text_edit_singleline(&mut self.project_name);
-                egui::ComboBox::from_id_salt("template").selected_text(TEMPLATES[self.template].0).show_ui(ui,|ui|{for (i,(name,_)) in TEMPLATES.iter().enumerate(){ui.selectable_value(&mut self.template,i,*name);}});
-                ui.label("Target: PIC16F887 / XT 4 MHz");ui.label("Version: 0.1.0 | manifest schema: 1");
-                ui.label("A new project folder will be created in the selected location.");
-                create=ui.add_enabled(project::valid_name(&self.project_name),egui::Button::new("Choose folder and create")).clicked();
+                egui::ComboBox::from_id_salt("template").selected_text(template_name(self.template,tr)).show_ui(ui,|ui|{for i in 0..TEMPLATES.len(){ui.selectable_value(&mut self.template,i,template_name(i,tr));}});
+                ui.label(t("Target: PIC16F887 / XT 4 MHz","Hedef: PIC16F887 / XT 4 MHz"));ui.label(t("Version: 0.1.0 | manifest schema: 1","Proje sürümü: 0.1.0 | şema: 1"));
+                ui.label(t("A new project folder will be created in the selected location.","Seçilen konumda yeni proje klasörü oluşturulur."));
+                create=ui.add_enabled(project::valid_name(&self.project_name),egui::Button::new(t("Choose folder and create","Klasörü seç ve oluştur"))).clicked();
             });
             if !open{self.new_project=false;}
             if create{if let Some(parent)=FileDialog::new().pick_folder(){
@@ -409,25 +486,25 @@ impl Ide {
         }
         if let Some(mut m)=self.editing_manifest.take(){
             let mut open=true;let mut save=false;
-            egui::Window::new("Project settings").open(&mut open).collapsible(false).show(ctx,|ui|{
+            egui::Window::new(t("Project settings","Proje ayarları")).open(&mut open).collapsible(false).show(ctx,|ui|{
                 ui.label(format!("{} | .trs schema {}",m.name,m.schema_version));
-                ui.label("Project version (MAJOR.MINOR.PATCH)");ui.text_edit_singleline(&mut m.version);
-                ui.label("Entry source (relative .rs path)");ui.text_edit_singleline(&mut m.entry);
-                ui.label("Output (relative .hex path)");ui.text_edit_singleline(&mut m.output);
-                ui.label("Target: PIC16F887 / XT 4 MHz");
+                ui.label(t("Project version (MAJOR.MINOR.PATCH)","Proje sürümü (MAJOR.MINOR.PATCH)"));ui.text_edit_singleline(&mut m.version);
+                ui.label(t("Entry source (relative .rs path)","Giriş kaynağı (göreli .rs yolu)"));ui.text_edit_singleline(&mut m.entry);
+                ui.label(t("Output (relative .hex path)","Çıktı (göreli .hex yolu)"));ui.text_edit_singleline(&mut m.output);
+                ui.label(t("Target: PIC16F887 / XT 4 MHz","Hedef: PIC16F887 / XT 4 MHz"));
                 if let Err(e)=m.validate(){ui.label(RichText::new(e).color(Color32::LIGHT_RED));}
-                save=ui.add_enabled(m.validate().is_ok(),egui::Button::new("Save project settings")).clicked();
+                save=ui.add_enabled(m.validate().is_ok(),egui::Button::new(t("Save project settings","Proje ayarlarını kaydet"))).clicked();
             });
             if save{
-                if let Some(mut p)=self.project.clone(){p.manifest=m.clone();match p.save(){Ok(())=>{self.project=Some(p);self.invalidate();self.log("Project settings saved",false);open=false;},Err(e)=>self.log(e,true)}}
+                if let Some(mut p)=self.project.clone(){p.manifest=m.clone();match p.save(){Ok(())=>{self.project=Some(p);self.invalidate();self.log(t("Project settings saved","Proje ayarları kaydedildi"),false);open=false;},Err(e)=>self.log(e,true)}}
             }
             if open{self.editing_manifest=Some(m);}
         }
         if let Some(action)=self.close{
             let mut choice=0;
-            egui::Window::new("Unsaved changes").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,[0.0,0.0]).show(ctx,|ui|{
-                ui.label("Save your changes before closing?");
-                ui.horizontal(|ui|{if ui.button("Save").clicked(){choice=1;}if ui.button("Discard").clicked(){choice=2;}if ui.button("Cancel").clicked(){choice=3;}});
+            egui::Window::new(t("Unsaved changes","Kaydedilmemiş değişiklikler")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,[0.0,0.0]).show(ctx,|ui|{
+                ui.label(t("Save your changes before closing?","Kapatmadan önce değişiklikleri kaydetmek ister misin?"));
+                ui.horizontal(|ui|{if ui.button(t("Save","Kaydet")).clicked(){choice=1;}if ui.button(t("Discard","Kaydetmeden kapat")).clicked(){choice=2;}if ui.button(t("Cancel","İptal")).clicked(){choice=3;}});
             });
             if choice==3{self.close=None;}
             if choice==1||choice==2{
@@ -440,15 +517,108 @@ impl Ide {
             }
         }
         if self.about{
-            egui::Window::new("About RS Code").open(&mut self.about).collapsible(false).show(ctx,|ui|{
+            egui::Window::new(t("About RS Code","RS Code hakkında")).open(&mut self.about).collapsible(false).show(ctx,|ui|{
                 ui.label(RichText::new("TUNIX / RS CODE").color(ACCENT).size(24.0).strong());
                 ui.label(format!("IDE {IDE_VERSION} | RustPIC {}",rustpic::VERSION));
-                ui.label("Native PIC16 code generation without C or external compiler processes.");
-                ui.label("Experimental Rust subset, not rustc. PIC16F887 only, 4 MHz, first 2048 program words.");
-                ui.hyperlink_to("RustPIC repository","https://github.com/TunahanDso/pic_rust");
+                ui.label(t("Native PIC16 code generation without C or external compiler processes.","C veya harici derleyici süreci olmadan native PIC16 kodu üretir."));
+                ui.label(t("Experimental Rust subset, not rustc. PIC16F887 only, 4 MHz, first 2048 program words.","Deneysel Rust alt kümesi; rustc değildir. PIC16F887, 4 MHz, ilk 2048 program sözcüğü."));
+                ui.hyperlink_to(t("RustPIC repository","RustPIC deposu"),"https://github.com/TunahanDso/pic_rust");
             });
         }
     }
+    fn learning(&mut self,ctx:&egui::Context){
+        let tr=self.settings.turkish;
+        let t=|en,tr_text|loc(tr,en,tr_text);
+        let mut next_book=None;
+        let mut open_code=None;
+        let mut build_code=None;
+        let mut back=false;
+        egui::CentralPanel::default().show(ctx,|ui|{
+            ui.horizontal(|ui|{
+                ui.label(RichText::new(t("TUNIX  /  LEARNING CENTER","TUNIX  /  ÖĞRENME MERKEZİ")).color(ACCENT).strong());
+                if ui.button(t("Back to editor","Editöre dön")).clicked(){back=true;}
+            });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui|{
+                if ui.selectable_label(self.book==Some(Book::Guide),t("01  RS Code handbook","01  RS Code kullanım kılavuzu")).clicked(){next_book=Some(Book::Guide);}
+                if ui.selectable_label(self.book==Some(Book::Pic),t("02  PIC programming with Rust","02  Rust ile PIC programlama")).clicked(){next_book=Some(Book::Pic);}
+            });
+            ui.separator();
+            ui.add(egui::TextEdit::singleline(&mut self.lesson_query).hint_text(t("Search both languages...","Konu veya kavram ara...")).desired_width(f32::INFINITY));
+            let found:Vec<usize>=LESSONS.iter().enumerate().filter(|(_,l)|Some(l.book)==self.book && l.matches(&self.lesson_query)).map(|(i,_)|i).collect();
+            ui.label(RichText::new(format!("{} {}",found.len(),t("chapters","bölüm"))).small().weak());
+            if !found.contains(&self.lesson) {if let Some(i)=found.first(){self.lesson=*i;}}
+            if found.is_empty(){ui.label(t("No matching chapters.","Eşleşen bölüm yok."));return;}
+            let total=ui.available_width();
+            ui.horizontal_top(|ui|{
+                ui.vertical(|ui|{
+                    ui.set_width((total*0.29).clamp(140.0,250.0));
+                    egui::ScrollArea::vertical().id_salt("lesson_list").max_height(ui.available_height()).show(ui,|ui|{
+                        for &i in &found{
+                            let l=&LESSONS[i];
+                            if ui.selectable_label(self.lesson==i,format!("{}  {}",l.number,l.title(tr))).clicked(){self.lesson=i;}
+                        }
+                    });
+                });
+                ui.separator();
+                ui.vertical(|ui|{
+                    ui.set_width(ui.available_width());
+                    let l=&LESSONS[self.lesson];
+                    egui::ScrollArea::vertical().id_salt(("lesson_content",self.lesson)).show(ui,|ui|{
+                        ui.label(RichText::new(format!("{} / {}",t("CHAPTER","BÖLÜM"),l.number)).color(ACCENT).strong().small());
+                        ui.label(RichText::new(l.title(tr)).size(28.0).strong());
+                        ui.add_space(9.0);
+                        ui.label(RichText::new(l.body(tr)).size(17.0));
+                        ui.add_space(15.0);
+                        if let Some(code)=l.code{
+                            ui.horizontal_wrapped(|ui|{
+                                if ui.button(t("Open example in editor","Örneği editörde aç")).clicked(){open_code=Some(code);}
+                                if ui.button(t("Compile example","Örneği derle")).clicked(){build_code=Some(code);}
+                                if ui.button(t("Copy code","Kodu kopyala")).clicked(){ctx.copy_text(code.into());}
+                            });
+                            ui.add_space(4.0);
+                            egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(8.0).inner_margin(14.0).show(ui,|ui|{
+                                egui::ScrollArea::horizontal().id_salt("lesson_code").show(ui,|ui|{
+                                    let job=highlight::highlight(code,self.settings.font_size,self.settings.theme!=Theme::Light,ui.visuals().text_color());
+                                    ui.label(job);
+                                });
+                            });
+                        }
+                        ui.add_space(15.0);
+                        ui.horizontal(|ui|{
+                            let at=found.iter().position(|x|*x==self.lesson).unwrap_or(0);
+                            if ui.add_enabled(at>0,egui::Button::new(t("Previous","Önceki"))).clicked(){self.lesson=found[at-1];}
+                            if ui.add_enabled(at+1<found.len(),egui::Button::new(t("Next","Sonraki"))).clicked(){self.lesson=found[at+1];}
+                        });
+                    });
+                });
+            });
+        });
+        if let Some(b)=next_book{self.show_book(b);}
+        if back{self.book=None;self.home=self.docs.is_empty();}
+        if let Some(code)=open_code.or(build_code){self.add_doc(None,code.into(),String::new());self.invalidate();if build_code.is_some(){self.action(Action::Build);}}
+    }
+    fn command_palette(&mut self,ctx:&egui::Context){
+        if !self.palette{return;}
+        let tr=self.settings.turkish;
+        let t=|en,tr_text|loc(tr,en,tr_text);
+        let mut open=true;
+        let mut action=None;
+        egui::Window::new(t("Command palette","Komut paleti")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,[0.0,85.0]).default_width(470.0).show(ctx,|ui|{
+            let r=ui.add(egui::TextEdit::singleline(&mut self.command_query).hint_text(t("Type a command...","Komut yaz...")).desired_width(f32::INFINITY));
+            if self.command_query.is_empty() && !r.has_focus(){r.request_focus();}
+            let commands=[(t("New project","Yeni proje"),Action::NewProject),(t("Open project","Proje aç"),Action::OpenProject),(t("New source","Yeni kaynak"),Action::NewFile),(t("Open source","Kaynak aç"),Action::OpenFile),(t("Save","Kaydet"),Action::Save),(t("Save all","Tümünü kaydet"),Action::SaveAll),(t("Build project F5","Projeyi derle F5"),Action::BuildProject),(t("Build file F7","Dosyayı derle F7"),Action::Build),(t("Export HEX","HEX dışa aktar"),Action::Export),(t("Open output folder","Çıktı klasörünü aç"),Action::OpenOutput),(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Focus mode F11","Odak modu F11"),Action::Focus),(t("Change language","Dili değiştir"),Action::ToggleLanguage),(t("Home","Başlangıç"),Action::Home)];
+            let q=self.command_query.to_lowercase();
+            let matches:Vec<_>=commands.into_iter().filter(|(label,_)|label.to_lowercase().contains(&q)).collect();
+            if ctx.input(|i|i.key_pressed(Key::Enter)){action=matches.first().map(|x|x.1);}
+            egui::ScrollArea::vertical().max_height(320.0).show(ui,|ui|{
+                for (label,a) in matches{if ui.button(label).clicked(){action=Some(a);}}
+            });
+        });
+        if !open||ctx.input(|i|i.key_pressed(Key::Escape)){self.palette=false;}
+        if let Some(a)=action{self.palette=false;self.action(a);}
+    }
+
 }
 impl eframe::App for Ide{
     fn save(&mut self,storage:&mut dyn eframe::Storage){
@@ -458,15 +628,30 @@ impl eframe::App for Ide{
         if ctx.input(|i|i.viewport().close_requested()) && !self.allow_exit && self.docs.iter().any(Doc::dirty){
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close=Some(CloseAction::Exit);
         }
-        if self.close.is_none()&&!self.new_project&&self.editing_manifest.is_none(){
-            for (mods,key,action) in [(Modifiers::COMMAND,Key::N,Action::NewFile),(Modifiers::COMMAND,Key::O,Action::OpenFile),(Modifiers::COMMAND,Key::S,Action::Save),(Modifiers::COMMAND,Key::F,Action::Find),(Modifiers::NONE,Key::F7,Action::Build),(Modifiers::NONE,Key::F5,Action::BuildProject)]{
+        if self.close.is_none()&&!self.new_project&&self.editing_manifest.is_none()&&!self.palette{
+            if ctx.input_mut(|i|i.consume_key(Modifiers::COMMAND.plus(Modifiers::SHIFT),Key::P)){self.palette=true;self.command_query.clear();}
+            for (mods,key,action) in [(Modifiers::COMMAND,Key::N,Action::NewFile),(Modifiers::COMMAND,Key::O,Action::OpenFile),(Modifiers::COMMAND,Key::S,Action::Save),(Modifiers::COMMAND,Key::F,Action::Find),(Modifiers::NONE,Key::F7,Action::Build),(Modifiers::NONE,Key::F5,Action::BuildProject),(Modifiers::NONE,Key::F11,Action::Focus)]{
                 if ctx.input_mut(|i|i.consume_key(mods,key)){self.action(action);}
             }
         }
-        self.menu(ctx);self.console(ctx);self.sidebar(ctx);self.center(ctx);self.dialogs(ctx);
+        if self.close.is_none() && !self.new_project && self.editing_manifest.is_none() {
+            let dropped=ctx.input(|i|i.raw.dropped_files.clone());
+            for file in dropped {if let Some(p)=file.path {
+                let result=match p.extension().and_then(|x|x.to_str()) {
+                    Some("trs")=>self.load_project(&p),
+                    Some("rs")=>self.open_doc(&p).map(|_|()),
+                    _=>Err(loc(self.settings.turkish,"Drop .rs or .trs files only","Yalnızca .rs veya .trs dosyalarını bırakın").into()),
+                };
+                if let Err(e)=result{self.log(e,true);}
+            }}
+        }
+        self.menu(ctx);
+        if !self.settings.focus && self.book.is_none(){self.console(ctx);}
+        if !self.settings.focus{self.sidebar(ctx);}
+        self.center(ctx);self.dialogs(ctx);self.command_palette(ctx);
     }
 }
 fn main()->eframe::Result<()>{
     let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1280.0,800.0]).with_min_inner_size([850.0,560.0]),..Default::default()};
-    eframe::run_native("Tunix RS Code v0.1",options,Box::new(|cc|Ok(Box::new(Ide::new(cc)))))
+    eframe::run_native("Tunix RS Code v0.2",options,Box::new(|cc|Ok(Box::new(Ide::new(cc)))))
 }

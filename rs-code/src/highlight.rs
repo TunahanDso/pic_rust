@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, FontId, text::{LayoutJob,TextFormat}};
+use eframe::egui::{Color32, FontId, text::{LayoutJob,TextFormat}};
 pub fn highlight(source:&str, size:f32, dark:bool, normal:Color32)->LayoutJob {
     let mut job=LayoutJob::default();
     let colors=if dark {
@@ -36,5 +36,5 @@ pub fn highlight(source:&str, size:f32, dark:bool, normal:Color32)->LayoutJob {
 #[cfg(test)]
 mod tests{
     use super::*;
-    #[test]fn preserves_text(){let s="fn main(){// Türkçe\n let x:u8=42; /* test */}";assert_eq!(highlight(s,14.0,true,egui::Color32::WHITE).text,s);}
+    #[test]fn preserves_text(){let s="fn main(){// Türkçe\n let x:u8=42; /* test */}";assert_eq!(highlight(s,14.0,true,Color32::WHITE).text,s);}
 }
