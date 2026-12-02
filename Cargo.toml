@@ -1,0 +1,7 @@
+[package]
+name = "rustpic"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+syn = { version = "2", features = ["full", "extra-traits"] }
