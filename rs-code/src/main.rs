@@ -732,7 +732,7 @@ impl Ide {
         if self.devices_open{
             let mut open=true;
             egui::Window::new(t("Device catalog","PIC cihaz kataloğu")).open(&mut open).default_width(560.0).show(ctx,|ui|{
-                ui.label(t("Native classic mid-range profiles; XT 4 MHz. New profiles are experimental, not hardware certified.","Native klasik mid-range profilleri; XT 4 MHz. Yeni profiller deneysel, donanım onaylı değil."));
+                ui.label(t("Native classic mid-range profiles; XT 4 MHz, paged flash. New profiles are experimental, not hardware certified.","Native klasik mid-range profilleri; XT 4 MHz, sayfalı flash. Yeni profiller deneysel, donanım onaylı değil."));
                 ui.add(egui::TextEdit::singleline(&mut self.device_query).hint_text(t("Search device","Cihaz ara")));
                 let q=self.device_query.to_lowercase();
                 egui::Grid::new("devices_grid").striped(true).show(ui,|ui|{
@@ -742,7 +742,8 @@ impl Ide {
                         ui.label(if d.id==rustpic::TARGET{t("Probe verified","Probe doğrulandı")}else{t("Experimental","Deneysel")});ui.end_row();
                     }
                 });
-                ui.separator();ui.label(t("Other PIC16 cores: baseline / enhanced baseline / enhanced mid-range need separate backends. Unsupported targets cannot build.","Diğer PIC16 çekirdekleri: baseline / enhanced baseline / enhanced mid-range ayrı backend ister. Desteklenmeyen hedefler derlenmez."));
+                ui.separator();ui.label(t("Other PIC16 cores require separate backends; not buildable.","Diğer PIC16 çekirdekleri ayrı backend gerektirir; derlenemez."));
+                for (family,example) in [("Baseline","PIC16F54 / PIC16F57 / PIC16F59"),("Enhanced baseline","PIC16F527 / PIC16F570"),("Enhanced mid-range","PIC16F1937 / PIC16F1827 / PIC16F18446")]{ui.label(format!("{family}: {example} — {}",t("Unsupported","Desteklenmiyor")));}
                 ui.hyperlink_to(t("Microchip device families","Microchip cihaz aileleri"),"https://developerhelp.microchip.com/xwiki/bin/view/software-tools/compilers/xc8/families/");
             });self.devices_open=open;
         }
@@ -835,13 +836,14 @@ impl Ide {
             self.suite.debug=open;if !open{self.suite.running=false;}
         }
         if self.suite.programmer{
-            let mut open=true;let mut choose=false;let mut help=false;let mut run=None;
+            let mut open=true;let mut choose=false;let mut help=false;let mut detect=false;let mut run=None;
             egui::Window::new("RS Programmer").open(&mut open).default_width(620.0).show(ctx,|ui|{
                 ui.label(t("Requires installed Microchip MPLAB IPE and a compatible PICkit. External power only; check wiring and voltage. Programming may erase existing firmware.","Microchip MPLAB IPE ve uyumlu PICkit gerekir. Harici besleme; kablo ve gerilimi kontrol et. Programlama mevcut firmware'i silebilir."));
                 ui.horizontal(|ui|{ui.text_edit_singleline(&mut self.suite.ipe_path);if ui.button(t("Choose IPECMD","IPECMD seç")).clicked(){choose=true;}});
                 egui::ComboBox::from_id_salt("programmer_tool").selected_text(&self.suite.tool).show_ui(ui,|ui|{for tool in ["PK3","PK4","PK5"]{if ui.selectable_value(&mut self.suite.tool,tool.into(),tool).changed(){self.suite.confirm_program=false;}}});
                 let busy=self.suite.program_job.is_some();
                 if ui.add_enabled(!busy&&!self.suite.ipe_path.is_empty(),egui::Button::new(t("Show installed CLI help","Kurulu CLI yardımını göster"))).clicked(){help=true;}
+                if ui.add_enabled(!busy&&!self.suite.ipe_path.is_empty(),egui::Button::new(t("Detect programmers","Programlayıcıları tara"))).clicked(){detect=true;}
                 let output=self.artifact.as_ref().and_then(|a|a.output.as_ref().map(|p|(&a.build.target,p)));
                 if let Some((target,path))=output{
                     ui.label(format!("{} | {}",target.to_uppercase(),path.display()));
@@ -853,6 +855,7 @@ impl Ide {
             });self.suite.programmer=open;
             if choose{if let Some(p)=FileDialog::new().pick_file(){self.suite.ipe_path=p.display().to_string();self.suite.confirm_program=false;}}
             if help{self.suite.program_job=Some(suite::start(PathBuf::from(&self.suite.ipe_path),vec!["-?".into()]));}
+            if detect{self.suite.program_job=Some(suite::start(PathBuf::from(&self.suite.ipe_path),vec!["-T".into()]));}
             if let Some(program)=run{
                 self.suite.confirm_program=false;
                 if let Some(a)=&self.artifact{if let Some(path)=&a.output{

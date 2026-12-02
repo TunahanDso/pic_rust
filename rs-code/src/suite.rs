@@ -7,7 +7,7 @@ impl Job {
 pub fn start(exe:PathBuf,args:Vec<String>)->Job{
  let (tx,rx)=mpsc::channel();
  std::thread::spawn(move||{
-  let result=Command::new(exe).args(args).output().map(|o|format!("Exit: {}\n{}\n{}",o.status,String::from_utf8_lossy(&o.stdout),String::from_utf8_lossy(&o.stderr))).unwrap_or_else(|e|format!("Launch failed: {e}"));
+  let result=Command::new(exe).args(args).output().map(|o|format!("Process exit: {} (inspect tool output; exit code alone is not hardware verification)\n{}\n{}",o.status,String::from_utf8_lossy(&o.stdout),String::from_utf8_lossy(&o.stderr))).unwrap_or_else(|e|format!("Launch failed: {e}"));
   let _=tx.send(result.chars().take(100_000).collect());
  });Job{rx}
 }

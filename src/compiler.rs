@@ -16,7 +16,7 @@ struct Function { ast:ItemFn, param:Option<String>, returns:bool }
 #[derive(Default)]
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8,
-    depth:u8, breaks:Vec<Vec<usize>>, delays:Vec<usize>, high:u8,
+    depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
@@ -91,7 +91,7 @@ impl Compiler{
     fn expr_inner(&mut self,e:&Expr)->R<()>{
         match e {
             Expr::Lit(_)=>self.byte(number(e)?),
-            Expr::Path(_)=>{let v=self.var(&ident(e)?)?;self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
+            Expr::Path(_)=>{let name=ident(e)?;if let Ok(v)=self.var(&name){self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}else if let Some(&n)=self.constants.get(&name){self.byte(n as u16)}else{Err(format!("unknown variable {name}"))}}
             Expr::Paren(p)=>self.expr(&p.expr),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{self.expr(&u.expr)?;self.emit(I::Literal(L::Xorlw,255));Ok(())}
             Expr::Binary(b)=>{
@@ -129,7 +129,8 @@ impl Compiler{
             BinOp::Gt(_)=>(O::Subwf,0,B::Btfsc),BinOp::Le(_)=>(O::Subwf,0,B::Btfss),
             _=>return err("unsupported comparison; use == != < > <= >=")
         };
-        let f=if matches!(b.op,BinOp::Gt(_)|BinOp::Le(_)){self.operands(&b.right,&b.left)?}else{self.operands(&b.left,&b.right)?};self.emit(I::Byte(op,f,Dest::W));
+        let f=self.operands(&b.left,&b.right)?;
+        if matches!(b.op,BinOp::Gt(_)|BinOp::Le(_)){self.emit(I::Movwf(0x72));self.emit(I::Byte(O::Movf,f,Dest::W));self.emit(I::Byte(op,0x72,Dest::W));}else{self.emit(I::Byte(op,f,Dest::W));}
         self.emit(I::Bit(skip,d::STATUS,bit));Ok(self.jump())
     }
     fn block(&mut self,b:&syn::Block)->R<()>{
@@ -196,14 +197,15 @@ impl Compiler{
             Expr::Block(b) if b.label.is_none() && b.attrs.is_empty()=>self.block(&b.block),
             Expr::Loop(l)=>{
                 if l.label.is_some() || !l.attrs.is_empty(){return err("loop labels/attributes unsupported");}
-                let start=self.pos();self.breaks.push(Vec::new());self.block(&l.body)?;self.back(start)?;
-                let end=self.pos();for p in self.breaks.pop().unwrap(){self.patch(p,end)?;}Ok(())
+                let start=self.pos();self.breaks.push(Vec::new());self.loop_heads.push(start);self.block(&l.body)?;self.back(start)?;
+                self.loop_heads.pop();let end=self.pos();for p in self.breaks.pop().unwrap(){self.patch(p,end)?;}Ok(())
             }
             Expr::While(w)=>{
                 if w.label.is_some() || !w.attrs.is_empty(){return err("while labels/attributes unsupported");}
-                let start=self.pos();let no=self.condition(&w.cond)?;self.breaks.push(Vec::new());self.block(&w.body)?;self.back(start)?;
-                let end=self.pos();self.patch(no,end)?;for p in self.breaks.pop().unwrap(){self.patch(p,end)?;}Ok(())
+                let start=self.pos();let no=self.condition(&w.cond)?;self.breaks.push(Vec::new());self.loop_heads.push(start);self.block(&w.body)?;self.back(start)?;
+                self.loop_heads.pop();let end=self.pos();self.patch(no,end)?;for p in self.breaks.pop().unwrap(){self.patch(p,end)?;}Ok(())
             }
+            Expr::Continue(b) if b.label.is_none() && b.attrs.is_empty()=>{let head=*self.loop_heads.last().ok_or("continue outside loop")?;self.back(head)}
             Expr::Break(b) if b.label.is_none() && b.expr.is_none() && b.attrs.is_empty()=>{
                 if self.breaks.is_empty(){return err("break outside loop");}let p=self.jump();self.breaks.last_mut().unwrap().push(p);Ok(())
             }
@@ -237,7 +239,12 @@ pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{
     if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
     let mut c=Compiler{device,code:d::startup_for(device),next:0x20,high:0x20,current:"main".into(),..Default::default()};
     for item in &ast.items{
-        let Item::Fn(f)=item else{return err("only functions supported at module scope");};
+        if let Item::Const(k)=item{
+            if !k.attrs.is_empty()||!matches!(k.vis,syn::Visibility::Inherited)||!is_u8(&k.ty)||!k.generics.params.is_empty(){return err("only private literal u8 constants supported");}
+            let n=number(&k.expr)?;if n>255{return err("u8 constant out of range");}
+            if c.constants.insert(k.ident.to_string(),n as u8).is_some(){return err("duplicate constant");}continue;
+        }
+        let Item::Fn(f)=item else{return err("only functions and literal u8 constants supported at module scope");};
         let name=f.sig.ident.to_string();
         if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg"].contains(&name.as_str()){return err("reserved intrinsic name");}
         if c.functions.insert(name,signature(f)?).is_some(){return err("duplicate function");}
@@ -273,7 +280,8 @@ pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{
         if routine+10>device.flash_words{return err("program exceeds target flash");}
         for p in c.delays{c.code[p]=I::Call(routine as u16);}
         // 997 cycles including CALL/RETURN; loop control adds ~3 cycles.
-        c.code.extend([I::Literal(L::Movlw,247),I::Movwf(d::DELAY_COUNTER),I::Nop,
+        let inner=if routine+10>2048{164}else{247};
+        c.code.extend([I::Literal(L::Movlw,inner),I::Movwf(d::DELAY_COUNTER),I::Nop,
             I::Byte(O::Decfsz,d::DELAY_COUNTER,Dest::F),I::Goto((routine+2) as u16),
             I::Nop,I::Nop,I::Nop,I::Nop,I::Return]);
     }

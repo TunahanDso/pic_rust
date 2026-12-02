@@ -55,3 +55,7 @@ Nine classic native PIC profiles, device catalog, target-aware completions, live
 ### Multi-source and native listing
 
 TRS schema 1 accepts optional `sources` array of up to 64 relative .rs paths; F5 builds entry plus those files in order in a flat function namespace, including open unsaved buffers. No Rust modules, use imports, separate object files or source-level linker. F7 checks only active file; live diagnostics may report unresolved helpers in multi-source projects. View → Instruction listing shows decoded emitted native words; not a source-level debugger. Previous .trs projects remain compatible.
+
+## v2.0.0-rc.1
+
+See [Suite architecture and acceptance tests](docs/suite-v2.md). The v2 debugger/simulator, programmer bridge, offline marketplace and optional Ollama assistant are in Tools. Native large-program paging and language additions are experimental. Historical v0.1/0.2 and v1 limits above describe older versions, not current classic flash support.

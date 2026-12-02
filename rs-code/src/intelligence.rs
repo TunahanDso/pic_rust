@@ -38,11 +38,12 @@ pub fn suggestions(source:&str,position:usize,target:&str,extensions:&[Extension
  // Don't offer auto-completion inside a line comment.
  if !all && (p.is_empty() || source[..end].rsplit('\n').next().unwrap_or("").contains("//")){return vec![];}
  let mut candidates=Vec::new();
- for (name,desc) in [("fn","function"),("let","local binding"),("mut","mutable"),("u8","8-bit unsigned"),("if","condition"),("else","alternative"),("while","loop condition"),("loop","infinite loop"),("break","exit loop"),("gpio_high","target GPIO high"),("gpio_low","target GPIO low"),("delay_ms","1..1000 ms literal"),("read_reg","read SFR"),("write_reg","write SFR"),("wrapping_add","modulo 256"),("wrapping_sub","modulo 256"),("true","condition"),("false","condition")] {
+ for (name,desc) in [("fn","function"),("let","local binding"),("mut","mutable"),("u8","8-bit unsigned"),("if","condition"),("else","alternative"),("while","loop condition"),("loop","infinite loop"),("break","exit loop"),("continue","next iteration"),("const","literal u8 constant"),("gpio_high","target GPIO high"),("gpio_low","target GPIO low"),("delay_ms","1..1000 ms literal"),("read_reg","read SFR"),("write_reg","write SFR"),("wrapping_add","modulo 256"),("wrapping_sub","modulo 256"),("true","condition"),("false","condition")] {
   candidates.push(Proposal{label:name.into(),body:name.into(),description:desc.into()});
  }
  if let Some(d)=rustpic::device_info(target){for &n in rustpic::REGISTER_NAMES {if let Some(a)=d.register(n){candidates.push(Proposal{label:n.into(),body:n.into(),description:format!("SFR 0x{a:03X}")});}}}
- // Local identifiers are lexical hints, not a scope-aware type checker.
+ for s in rustpic::semantic_symbols(source){candidates.push(Proposal{label:s.name.clone(),body:s.name,description:s.signature});}
+ // Incomplete source falls back to lexical hints, not a scope-aware type checker.
  let mut words=source.split(|c:char|!c.is_ascii_alphanumeric()&&c!='_');
  while let Some(w)=words.next(){if w=="fn"||w=="let"{let mut name=words.find(|s|!s.is_empty()).unwrap_or("");if name=="mut"{name=words.find(|s|!s.is_empty()).unwrap_or("");}if !name.is_empty(){candidates.push(Proposal{label:name.into(),body:name.into(),description:"source symbol".into()});}}}
  for e in extensions{if disabled.contains(&e.id){continue;}for s in &e.snippets{candidates.push(Proposal{label:s.prefix.clone(),body:s.body.clone(),description:format!("{} · {}",e.name,s.description)});}}

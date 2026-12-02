@@ -126,3 +126,15 @@ pub fn symbols(source:&str)->Vec<(String,usize)>{
 #[cfg(test)]mod diagnostic_tests{use super::*;#[test]fn source_location(){let e=build("fn main(){\nlet a:u8=1;\na=2;\n}",TARGET,CLOCK_HZ).unwrap_err();assert!(e.contains("[line 3, col 1]"),"{e}");assert_eq!(symbols("\nfn main(){}\nfn helper(){}"),vec![("main".to_string(),2),("helper".to_string(),3)]);}}
 
 #[cfg(test)]mod large_program_tests{use super::*;#[test]fn cross_page_execution(){let source=format!("fn main(){{{} let a:u8=7;if a>6{{helper();}}else{{gpio_low();}}loop{{}}}} fn helper(){{gpio_high();}}","write_reg(PORTD,0);".repeat(400));let b=build(&source,TARGET,CLOCK_HZ).unwrap();assert!(b.words>2048);let mut m=simulator::Machine::from_build(&b).unwrap();m.run(10000).unwrap();assert_eq!(m.memory(8)&1,1);assert!(m.stack.is_empty());assert!(build(&source,"pic16f882",CLOCK_HZ).is_err());}}
+
+/// Semantic declarations for the supported subset. Parsed AST rather than raw token matching.
+#[derive(Clone,Debug)]pub struct SemanticSymbol{pub name:String,pub kind:String,pub line:usize,pub signature:String}
+pub fn semantic_symbols(source:&str)->Vec<SemanticSymbol>{
+ use syn::spanned::Spanned;
+ let Ok(file)=syn::parse_file(source)else{return vec![]};let mut out=Vec::new();
+ for item in file.items{match item{
+  syn::Item::Fn(f)=>{let name=f.sig.ident.to_string();let args=f.sig.inputs.iter().filter_map(|a|if let syn::FnArg::Typed(t)=a{if let syn::Pat::Ident(p)=&*t.pat{Some(format!("{}: u8",p.ident))}else{None}}else{None}).collect::<Vec<_>>().join(", ");let ret=if matches!(f.sig.output,syn::ReturnType::Default){""}else{" -> u8"};out.push(SemanticSymbol{name:name.clone(),kind:"function".into(),line:f.sig.ident.span().start().line,signature:format!("fn {name}({args}){ret}")});},
+  syn::Item::Const(c)=>{out.push(SemanticSymbol{name:c.ident.to_string(),kind:"constant".into(),line:c.span().start().line,signature:format!("const {}: u8",c.ident)});},_=>{}
+ }}out
+}
+#[cfg(test)]mod language_v2_tests{use super::*;#[test]fn const_continue_comparisons(){let s="const LIMIT:u8=3; fn main(){let mut n:u8=0;while n<LIMIT{n=n.wrapping_add(1);if n<=2{continue;}gpio_high();}loop{}}";let b=build(s,TARGET,CLOCK_HZ).unwrap();let mut m=simulator::Machine::from_build(&b).unwrap();m.run(500).unwrap();assert_eq!(m.memory(8)&1,1);assert_eq!(m.memory(0x20),3);assert_eq!(semantic_symbols(s).len(),2);}}
