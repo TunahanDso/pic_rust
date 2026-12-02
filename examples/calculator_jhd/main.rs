@@ -1,50 +1,77 @@
-// Proteus 8 JHD-2X16-I2C / AiP31068L, 0x7C write address, XT 4 MHz.
-fn wait_ssp() {
-    let mut timeout: u8 = 255;
-    while (read_reg(PIR1) & 8) == 0 {
-        timeout = timeout.wrapping_sub(1);
-        if timeout == 0 { loop {} }
-    }
-    write_reg(PIR1, read_reg(PIR1) & 247);
+// Experiment 4: '*' adds, '#' executes. JHD native I2C at write address 0x7C.
+// Software I2C driver derived from the Proteus-tested jhd_soft_probe.
+fn stage(value: u8) {
+    write_reg(TRISD, 255);
+    write_reg(PORTD, value);
+    write_reg(TRISD, !value);
 }
-fn send_byte(value: u8) {
-    write_reg(SSPBUF, value);
-    wait_ssp();
-    if (read_reg(SSPCON2) & 64) != 0 {
-        write_reg(SSPCON2, 4);
-        wait_ssp();
-        loop {}
+fn scl_high() {
+    write_reg(TRISC, read_reg(TRISC) | 8);
+    let mut timeout: u8 = 255;
+    while (read_reg(PORTC) & 8) == 0 {
+        timeout = timeout.wrapping_sub(1);
+        if timeout == 0 { stage(1); loop {} }
     }
+}
+fn scl_low() { write_reg(TRISC, read_reg(TRISC) & 247); }
+fn sda_high() { write_reg(TRISC, read_reg(TRISC) | 16); }
+fn sda_low() { write_reg(TRISC, read_reg(TRISC) & 239); }
+fn start() {
+    sda_high();
+    scl_high();
+    if (read_reg(PORTC) & 16) == 0 { stage(1); loop {} }
+    sda_low();
+    scl_low();
+}
+fn stop() {
+    scl_low();
+    sda_low();
+    scl_high();
+    sda_high();
+}
+fn tx(value: u8) -> u8 {
+    let mut b: u8 = value;
+    let mut n: u8 = 8;
+    while n != 0 {
+        scl_low();
+        if (b & 128) == 0 { sda_low(); } else { sda_high(); }
+        scl_high();
+        scl_low();
+        b = b.wrapping_add(b);
+        n = n.wrapping_sub(1);
+    }
+    sda_high();
+    scl_high();
+    let ack: u8 = read_reg(PORTC) & 16;
+    scl_low();
+    ack
+}
+fn send(value: u8) {
+    let ack: u8 = tx(value);
+    if ack != 0 { stop(); stage(2); loop {} }
 }
 fn command(value: u8) {
-    write_reg(SSPCON2, 1);
-    wait_ssp();
-    send_byte(124);
-    send_byte(0);
-    send_byte(value);
-    write_reg(SSPCON2, 4);
-    wait_ssp();
+    start();
+    send(124);
+    send(128);
+    send(value);
+    stop();
     delay_ms(5);
 }
 fn character(value: u8) {
-    write_reg(SSPCON2, 1);
-    wait_ssp();
-    send_byte(124);
-    send_byte(64);
-    send_byte(value);
-    write_reg(SSPCON2, 4);
-    wait_ssp();
+    start();
+    send(124);
+    send(64);
+    send(value);
+    stop();
     delay_ms(1);
 }
 fn lcd_init() {
     write_reg(TRISD, 255);
+    write_reg(SSPCON, 0);
     write_reg(TRISC, 255);
-    write_reg(SSPSTAT, 128);
-    write_reg(SSPADD, 9);
-    write_reg(SSPCON2, 0);
-    write_reg(PIR1, read_reg(PIR1) & 247);
-    write_reg(SSPCON, 40);
-    delay_ms(50);
+    write_reg(PORTC, 0);
+    delay_ms(100);
     command(56);
     command(8);
     command(1);
@@ -158,6 +185,21 @@ fn warning(kind: u8) {
 }
 fn main() {
     lcd_init();
+    character(82);
+    character(85);
+    character(83);
+    character(84);
+    character(80);
+    character(73);
+    character(67);
+    character(32);
+    character(82);
+    character(69);
+    character(65);
+    character(68);
+    character(89);
+    delay_ms(1000);
+    command(1);
     loop {
         let mut a: u8 = 0;
         let mut b: u8 = 0;
