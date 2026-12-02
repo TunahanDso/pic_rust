@@ -9,7 +9,7 @@ jobs:
       - run: cargo test
       - run: |
           mkdir -p firmware
-          for example in blink arithmetic keypad_scan lcd; do
+          for example in blink arithmetic keypad_scan lcd calculator; do
             cargo run -- examples/$example/main.rs firmware/$example.hex
           done
       - uses: actions/upload-artifact@v4

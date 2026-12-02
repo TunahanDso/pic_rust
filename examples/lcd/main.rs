@@ -9,7 +9,11 @@ fn wait_ssp() {
 fn send_byte(value: u8) {
     write_reg(SSPBUF, value);
     wait_ssp();
-    if (read_reg(SSPCON2) & 64) != 0 { loop {} }
+    if (read_reg(SSPCON2) & 64) != 0 {
+        write_reg(SSPCON2, 4);
+        wait_ssp();
+        loop {}
+    }
 }
 fn expander(value: u8) {
     write_reg(SSPCON2, 1);
@@ -20,6 +24,7 @@ fn expander(value: u8) {
     wait_ssp();
 }
 fn nibble(value: u8) {
+    expander((value | 8) & 251);
     expander(value | 12);
     expander((value | 8) & 251);
 }
@@ -43,7 +48,7 @@ fn character(value: u8) {
     nibble(lo | 1);
     delay_ms(1);
 }
-fn main() {
+fn lcd_init() {
     write_reg(TRISD, 255);
     write_reg(TRISC, 255);
     write_reg(SSPSTAT, 128);
@@ -63,6 +68,9 @@ fn main() {
     command(12);
     command(6);
     command(1);
+}
+fn main() {
+    lcd_init();
     character(82);
     character(85);
     character(83);
