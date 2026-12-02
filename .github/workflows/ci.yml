@@ -9,7 +9,7 @@ jobs:
       - run: cargo test
       - run: |
           mkdir -p firmware
-          for example in blink arithmetic keypad_scan lcd calculator; do
+          for example in blink arithmetic keypad_scan lcd calculator calculator_jhd; do
             cargo run -- examples/$example/main.rs firmware/$example.hex
           done
       - run: python3 tests/verify_firmware.py firmware
