@@ -1,5 +1,7 @@
 use std::{env, fs, process::ExitCode};
 use syn::{Expr, Item, Stmt};
+mod pic16;
+use pic16::{Instruction as I, BitOp as B};
 
 fn compile(source: &str) -> Result<Vec<u16>, String> {
     let ast = syn::parse_file(source).map_err(|e| e.to_string())?;
@@ -11,14 +13,14 @@ fn compile(source: &str) -> Result<Vec<u16>, String> {
     let Item::Fn(main) = &ast.items[0] else { unreachable!() };
     let Stmt::Expr(Expr::Loop(body), _) = &main.block.stmts[0] else { unreachable!() };
     // PIC16F887: select bank 1, clear TRISD bit 0, select bank 0.
-    let mut words = vec![0x1283, 0x1303, 0x1683, 0x1008, 0x1283, 0x0188];
+    let mut words = [I::Bit(B::Bcf,3,5), I::Bit(B::Bcf,3,6), I::Bit(B::Bsf,3,5), I::Bit(B::Bcf,8,0), I::Bit(B::Bcf,3,5), I::Clrf(8)].into_iter().map(I::encode).collect::<Result<Vec<_>,_>>()?;
     let start = words.len() as u16;
     for stmt in &body.body.stmts {
         let Stmt::Expr(Expr::Call(call), _) = stmt else { unreachable!() };
         let Expr::Path(path) = &*call.func else { unreachable!() };
-        words.push(if path.path.is_ident("gpio_high") { 0x1408 } else { 0x1008 });
+        words.push(I::Bit(if path.path.is_ident("gpio_high") { B::Bsf } else { B::Bcf },8,0).encode()?);
     }
-    words.push(0x2800 | start);
+    words.push(I::Goto(start).encode()?);
     Ok(words)
 }
 
