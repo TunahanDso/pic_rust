@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.1
+
+Nine native device profiles, target-aware source suggestions, compiler diagnostics, reviewed quick fixes, local RSEXT snippet extension management, explicit multi-source projects, decoded native instruction listing. Windows and new device validation gates apply.
+
 ## 0.2.0
 
 Modernized Tunix visual system; default Turkish and optional English UI; two bilingual offline books (17 chapters) with search and compiler-tested examples; command palette, focus mode, drag and drop, output directory shortcut. Preserves .trs schema 1 and the native compiler.

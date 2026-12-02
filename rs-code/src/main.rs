@@ -44,7 +44,7 @@ struct Ide {
     settings:Settings, docs:Vec<Doc>, active:usize, next_id:u64,
     project:Option<Project>, files:Vec<PathBuf>, artifact:Option<Artifact>,
     logs:Vec<(String,bool)>, last_status:String,
-    new_project:bool, project_name:String, template:usize,
+    new_project:bool, project_name:String, template:usize, new_target:String,
     editing_manifest:Option<Manifest>,
     close:Option<CloseAction>, allow_exit:bool,
     about:bool, search:bool, find:String, replacement:String, show_hex:bool,show_listing:bool,
@@ -60,7 +60,7 @@ impl Ide {
         let turkish=settings.turkish;
         let mut app=Self{settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
             logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
-            last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,
+            last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,new_target:rustpic::TARGET.into(),
             editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
         app.apply_theme(&cc.egui_ctx);
         if let Some(arg)=std::env::args_os().nth(1){
@@ -237,7 +237,7 @@ impl Ide {
         let tr=self.settings.turkish;
         let result:R<()>=match a{
             Action::NewFile=>{self.add_doc(None,EMPTY.into(),String::new());self.invalidate();Ok(())}
-            Action::NewProject=>{self.new_project=true;Ok(())}
+            Action::NewProject=>{self.new_target=self.selected_target.clone();self.new_project=true;Ok(())}
             Action::OpenFile=>{if let Some(p)=self.file_dialog().add_filter("Rust source",&["rs"]).pick_file(){self.open_doc(&p).map(|_|())}else{Ok(())}}
             Action::OpenProject=>{if let Some(p)=self.file_dialog().add_filter("Tunix Rust project",&["trs"]).pick_file(){self.load_project(&p)}else{Ok(())}}
             Action::CloseProject=>{self.project=None;self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
@@ -520,14 +520,16 @@ impl Ide {
                     if out.response.changed(){edited=true;}
                     if let Some(range)=out.cursor_range{self.caret=range.primary.ccursor.index;}
                     if out.response.has_focus() && ctx.input_mut(|i|i.consume_key(Modifiers::CTRL,Key::Space)){self.complete=true;}
+                    if ctx.input(|i|i.key_pressed(Key::Escape)){self.complete=false;}
+                    if out.response.changed() && self.settings.completion{self.complete=false;}
                     let options=if self.settings.completion||self.complete{intelligence::suggestions(&d.text,self.caret,&self.selected_target,&packs,&self.settings.disabled_extensions,self.complete)}else{Vec::new()};
                     if !options.is_empty() && (out.response.has_focus()||self.complete){
                         egui::Window::new(t("Suggestions","Kod önerileri")).id(egui::Id::new("completion")).collapsible(false).resizable(false).default_width(350.0).show(ctx,|ui|{
                             for p in options{if ui.button(format!("{}  ·  {}",p.label,p.description)).clicked(){
                                 self.caret=intelligence::replace_prefix(&mut d.text,self.caret,&p.body);
-                                out.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.caret))));out.state.store(ctx,out.response.id);out.response.request_focus();self.complete=false;edited=true;
+                                out.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.caret))));out.state.store(ctx,out.response.id);out.response.request_focus();self.complete=false;edited=true;break;
                             }}
-                            if ui.button(t("Dismiss","Kapat")).clicked(){self.complete=false;}
+                            if ui.button(t("Dismiss","Kapat")).clicked(){self.complete=false;out.response.surrender_focus();}
                         });
                     }
                 });
@@ -545,14 +547,16 @@ impl Ide {
                 ui.label(t("Project name (ASCII letters, numbers, - or _)","Proje adı (ASCII harf, rakam, - veya _)"));
                 ui.text_edit_singleline(&mut self.project_name);
                 egui::ComboBox::from_id_salt("template").selected_text(template_name(self.template,tr)).show_ui(ui,|ui|{for i in 0..TEMPLATES.len(){ui.selectable_value(&mut self.template,i,template_name(i,tr));}});
-                egui::ComboBox::from_id_salt("new_target").selected_text(self.selected_target.to_uppercase()).show_ui(ui,|ui|{for d in rustpic::DEVICES{ui.selectable_value(&mut self.selected_target,d.id.into(),d.id.to_uppercase());}});
+                egui::ComboBox::from_id_salt("new_target").selected_text(self.new_target.to_uppercase()).show_ui(ui,|ui|{for d in rustpic::DEVICES{ui.selectable_value(&mut self.new_target,d.id.into(),d.id.to_uppercase());}});
                 ui.label("XT 4 MHz");ui.label(t("Version: 0.1.0 | manifest schema: 1","Proje sürümü: 0.1.0 | şema: 1"));
                 ui.label(t("A new project folder will be created in the selected location.","Seçilen konumda yeni proje klasörü oluşturulur."));
-                create=ui.add_enabled(project::valid_name(&self.project_name),egui::Button::new(t("Choose folder and create","Klasörü seç ve oluştur"))).clicked();
+                let compatible=self.template<3||rustpic::device_info(&self.new_target).is_some_and(|d|d.port_d);
+                if !compatible{ui.label(RichText::new(t("Calculator template requires PORTD; choose a 40-pin target.","Hesap makinesi şablonu PORTD gerektirir; 40 pinli hedef seç.")).color(Color32::LIGHT_RED));}
+                create=ui.add_enabled(project::valid_name(&self.project_name)&&compatible,egui::Button::new(t("Choose folder and create","Klasörü seç ve oluştur"))).clicked();
             });
             if !open{self.new_project=false;}
             if create{if let Some(parent)=FileDialog::new().pick_folder(){
-                let result=Project::create_target(&parent,&self.project_name,TEMPLATES[self.template].1,&self.selected_target).and_then(|p|self.attach_project(p));
+                let result=Project::create_target(&parent,&self.project_name,TEMPLATES[self.template].1,&self.new_target).and_then(|p|self.attach_project(p));
                 match result{Ok(())=>self.new_project=false,Err(e)=>self.log(e,true)}
             }}
         }
