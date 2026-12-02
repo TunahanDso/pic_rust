@@ -86,3 +86,5 @@ mod tests{
  #[test]fn fixes(){let s="fn main(){let a:u8=1;a=2;}";let (_,f)=quick_fix(s,"pic16f887").unwrap();assert!(check(&f,"pic16f887").ok);}
  #[test]fn extension_schema(){let mut e=builtin().remove(0);assert!(e.validate().is_ok());e.schema_version=2;assert!(e.validate().is_err());}
 }
+
+pub fn diagnostic_line(message:&str)->Option<usize>{message.strip_prefix("[line ")?.split(',').next()?.parse::<usize>().ok().filter(|n|*n>0)}

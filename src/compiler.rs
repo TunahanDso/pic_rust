@@ -2,6 +2,11 @@
 use crate::{device as d, pic16::{Instruction as I, BitOp as B, ByteOp as O, LiteralOp as L, Dest}};
 use syn::{BinOp, Expr, Item, Stmt, Lit, Pat, Type, FnArg, ReturnType, ItemFn};
 use std::collections::BTreeMap;
+use syn::spanned::Spanned;
+fn located(message:String,span:proc_macro2::Span)->String{
+    if message.starts_with("[line "){return message;}
+    let p=span.start();format!("[line {}, col {}] {}",p.line,p.column+1,message)
+}
 
 type R<T> = Result<T,String>;
 #[derive(Clone,Copy)]
@@ -82,7 +87,8 @@ impl Compiler{
         self.emit(I::Movwf(slot));self.depth+=1;
         self.expr(b)?;self.depth-=1;Ok(slot)
     }
-    fn expr(&mut self,e:&Expr)->R<()>{
+    fn expr(&mut self,e:&Expr)->R<()>{self.expr_inner(e).map_err(|error|located(error,e.span()))}
+    fn expr_inner(&mut self,e:&Expr)->R<()>{
         match e {
             Expr::Lit(_)=>self.byte(number(e)?),
             Expr::Path(_)=>{let v=self.var(&ident(e)?)?;self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
@@ -138,7 +144,8 @@ impl Compiler{
             self.emit(I::Byte(O::Decfsz,0x71,Dest::F));self.back(p)?;
         }Ok(())
     }
-    fn stmt(&mut self,s:&Stmt)->R<()>{
+    fn stmt(&mut self,s:&Stmt)->R<()>{self.stmt_inner(s).map_err(|e|located(e,s.span()))}
+    fn stmt_inner(&mut self,s:&Stmt)->R<()>{
         match s{
             Stmt::Local(l)=>{
                 if !l.attrs.is_empty(){return err("local attributes unsupported");}
@@ -225,7 +232,7 @@ fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<Stri
 }
 pub fn compile(source:&str)->R<Vec<u16>>{compile_for(source,d::Device::default())}
 pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{
-    let ast=syn::parse_file(source).map_err(|e|e.to_string())?;
+    let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
     if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
     let mut c=Compiler{device,code:d::startup_for(device),next:0x20,high:0x20,current:"main".into(),..Default::default()};
     for item in &ast.items{

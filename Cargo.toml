@@ -6,3 +6,4 @@ autoexamples = false
 
 [dependencies]
 syn = { version = "2", features = ["full", "extra-traits"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }

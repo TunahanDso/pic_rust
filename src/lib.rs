@@ -114,3 +114,10 @@ use super::*;
 }
 
 #[cfg(test)]mod listing_tests{use super::*;#[test]fn decodes_emitted_instructions(){let b=build("fn main(){gpio_high();delay_ms(10);}",TARGET,CLOCK_HZ).unwrap();assert!(b.listing.contains("0000  2805  GOTO 0x0005"));assert!(b.listing.contains("CALL"));assert!(b.listing.contains("RETURN"));assert!(!b.listing.contains("DW "));}}
+
+/// Top-level function outline, with one-based lines. Empty when source cannot be parsed.
+pub fn symbols(source:&str)->Vec<(String,usize)>{
+    let Ok(file)=syn::parse_file(source)else{return Vec::new()};
+    file.items.into_iter().filter_map(|item|match item{syn::Item::Fn(f)=>Some((f.sig.ident.to_string(),f.sig.ident.span().start().line)),_=>None}).collect()
+}
+#[cfg(test)]mod diagnostic_tests{use super::*;#[test]fn source_location(){let e=build("fn main(){\nlet a:u8=1;\na=2;\n}",TARGET,CLOCK_HZ).unwrap_err();assert!(e.contains("[line 3, col 1]"),"{e}");assert_eq!(symbols("\nfn main(){}\nfn helper(){}"),vec![("main".to_string(),2),("helper".to_string(),3)]);}}
