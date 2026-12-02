@@ -1,15 +1,18 @@
 //! Restricted u8 language, lexical scopes, symbolic control flow and native PIC16 lowering.
 use crate::{device as d, pic16::{Instruction as I, BitOp as B, ByteOp as O, LiteralOp as L, Dest}};
-use syn::{BinOp, Expr, Item, Stmt, Lit, Pat, Type};
+use syn::{BinOp, Expr, Item, Stmt, Lit, Pat, Type, FnArg, ReturnType, ItemFn};
 use std::collections::BTreeMap;
 
 type R<T> = Result<T,String>;
 #[derive(Clone,Copy)]
 struct Var { addr:u8, mutable:bool }
+#[derive(Clone)]
+struct Function { ast:ItemFn, param:Option<String>, returns:bool }
 #[derive(Default)]
 struct Compiler {
     code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8,
-    depth:u8, breaks:Vec<Vec<usize>>, delays:Vec<usize>,
+    depth:u8, breaks:Vec<Vec<usize>>, delays:Vec<usize>, high:u8,
+    functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
 fn ident(e:&Expr)->R<String>{
@@ -32,6 +35,7 @@ fn number(e:&Expr)->R<u16>{
     }
     err("expected integer literal")
 }
+fn is_u8(t:&Type)->bool{matches!(t,Type::Path(p) if p.qself.is_none() && p.path.is_ident("u8"))}
 fn register(e:&Expr)->R<u16>{
     Ok(match ident(e)?.as_str(){
         "PORTD"=>d::PORTD, "TRISD"=>d::TRISD, "PORTC"=>d::PORTC, "TRISC"=>d::TRISC,
@@ -51,6 +55,19 @@ impl Compiler{
     fn back(&mut self,to:usize)->R<()>{let p=self.jump();self.patch(p,to)}
     fn var(&self,n:&str)->R<Var>{
         self.scopes.iter().rev().find_map(|s|s.get(n).copied()).ok_or_else(||format!("unknown variable {n}"))
+    }
+    fn alloc(&mut self)->R<u8>{
+        if self.next>=0x70{return err("bank-zero variable RAM exhausted");}
+        let a=self.next;self.next+=1;self.high=self.high.max(self.next);Ok(a)
+    }
+    fn user_call(&mut self,c:&syn::ExprCall,wants_value:bool)->R<()>{
+        if !c.attrs.is_empty() || self.depth!=0{return err("user call inside live binary expression unsupported; use a local first");}
+        let name=ident(&c.func)?;
+        let f=self.functions.get(&name).cloned().ok_or_else(||format!("unknown function {name}"))?;
+        if f.returns!=wants_value || c.args.len()!=usize::from(f.param.is_some()){return err("function argument or return mismatch");}
+        if let Some(a)=c.args.first(){self.expr(a)?;}
+        let p=self.pos();self.emit(I::Nop);self.calls.push((p,name.clone()));
+        self.edges.entry(self.current.clone()).or_default().push(name);Ok(())
     }
     fn enter(&mut self){self.scopes.push(BTreeMap::new());}
     fn leave(&mut self){
@@ -89,6 +106,7 @@ impl Compiler{
                 let f=self.operands(&m.receiver,&m.args[0])?;self.emit(I::Byte(op,f,Dest::W));Ok(())
             }
             Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(register(&c.args[0])?),
+            Expr::Call(c)=>self.user_call(c,true),
             _=>err("unsupported u8 expression"),
         }
     }
@@ -141,8 +159,7 @@ impl Compiler{
                 let init=l.init.as_ref().ok_or("initializer required")?;
                 if init.diverge.is_some(){return err("let-else unsupported");}
                 self.expr(&init.expr)?;
-                if self.next>=0x70{return err("bank-zero variable RAM exhausted");}
-                let addr=self.next;self.next+=1;
+                let addr=self.alloc()?;
                 self.scopes.last_mut().unwrap().insert(n,Var{addr,mutable:p.mutability.is_some()});
                 self.emit(I::Movwf(addr));Ok(())
             }
@@ -165,7 +182,7 @@ impl Compiler{
                     }
                     "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
                     "write_reg" if c.args.len()==2=>{let a=register(&c.args[0])?;self.expr(&c.args[1])?;self.write_reg(a)}
-                    _=>err("unsupported statement intrinsic"),
+                    _=>self.user_call(c,false),
                 }
             }
             Expr::If(i)=>{
@@ -193,15 +210,62 @@ impl Compiler{
         }
     }
 }
+fn signature(f:&ItemFn)->R<Function>{
+    let s=&f.sig;
+    if !f.attrs.is_empty() || !matches!(f.vis,syn::Visibility::Inherited) || s.constness.is_some() || s.asyncness.is_some() || s.unsafety.is_some() || s.abi.is_some() || s.variadic.is_some() || !s.generics.params.is_empty() || s.generics.where_clause.is_some() || s.inputs.len()>1{return err("unsupported function signature");}
+    let param=if let Some(a)=s.inputs.first(){
+        let FnArg::Typed(t)=a else{return err("expected u8 parameter");};
+        let Pat::Ident(p)=&*t.pat else{return err("expected named parameter");};
+        if !is_u8(&t.ty) || p.by_ref.is_some() || p.mutability.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("expected immutable u8 parameter");}
+        Some(p.ident.to_string())
+    }else{None};
+    let returns=match &s.output{ReturnType::Default=>false,ReturnType::Type(_,t) if is_u8(t)=>true,_=>return err("expected unit or u8 return")};
+    Ok(Function{ast:f.clone(),param,returns})
+}
+fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<String>)->R<()>{
+    if stack.iter().any(|n|n==name){return err("recursive calls unsupported");}
+    // Reserve one hardware stack level for the delay routine.
+    if stack.len()>=8{return err("call depth exceeds seven user calls");}
+    stack.push(name.into());
+    if let Some(next)=edges.get(name){for n in next{check_depth(n,edges,stack)?;}}
+    stack.pop();Ok(())
+}
 pub fn compile(source:&str)->R<Vec<u16>>{
     let ast=syn::parse_file(source).map_err(|e|e.to_string())?;
-    if !ast.attrs.is_empty() || ast.items.len()!=1{return err("expected only fn main()");}
-    let Item::Fn(f)=&ast.items[0] else{return err("expected fn main()");};
-    let sig:syn::Signature=syn::parse_quote!(fn main());
-    if f.sig!=sig || !f.attrs.is_empty() || !matches!(f.vis,syn::Visibility::Inherited){return err("expected fn main()");}
-    let mut c=Compiler{code:d::startup(),next:0x20,..Default::default()};
-    c.block(&f.block)?;
+    if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
+    let mut c=Compiler{code:d::startup(),next:0x20,high:0x20,current:"main".into(),..Default::default()};
+    for item in &ast.items{
+        let Item::Fn(f)=item else{return err("only functions supported at module scope");};
+        let name=f.sig.ident.to_string();
+        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg"].contains(&name.as_str()){return err("reserved intrinsic name");}
+        if c.functions.insert(name,signature(f)?).is_some(){return err("duplicate function");}
+    }
+    let main=c.functions.remove("main").ok_or("missing fn main()")?;
+    if main.param.is_some() || main.returns{return err("main must have no arguments or return");}
+    c.block(&main.ast.block)?;
     let halt=c.pos();c.back(halt)?;
+    let funcs:Vec<_>=c.functions.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
+    for (name,f) in funcs{
+        c.current=name.clone();c.addresses.insert(name,c.pos());c.next=c.high;c.enter();
+        if let Some(p)=f.param{
+            let addr=c.alloc()?;c.scopes.last_mut().unwrap().insert(p,Var{addr,mutable:false});c.emit(I::Movwf(addr));
+        }
+        let stmts=&f.ast.block.stmts;
+        if f.returns {
+            let Some((last,rest))=stmts.split_last() else{return err("missing u8 tail expression");};
+            for s in rest{c.stmt(s)?;}
+            let Stmt::Expr(e,None)=last else{return err("u8 function must end in a tail expression");};
+            c.expr(e)?;
+        }else{for s in stmts{c.stmt(s)?;}}
+        c.leave();c.emit(I::Return);
+    }
+    check_depth("main",&c.edges,&mut Vec::new())?;
+    for name in c.functions.keys(){check_depth(name,&c.edges,&mut Vec::new())?;}
+    for (p,name) in &c.calls{
+        let a=*c.addresses.get(name).ok_or("unresolved function")?;
+        if a>=2048{return err("program exceeds page zero");}
+        c.code[*p]=I::Call(a as u16);
+    }
     if !c.delays.is_empty(){
         let routine=c.pos();
         if routine+10>2048{return err("program exceeds page zero");}
@@ -219,5 +283,10 @@ mod tests{
     use super::*;
     #[test]fn accepts_core(){assert!(compile("fn main(){let mut a:u8=12;let b:u8=56;a=a.wrapping_add(b);if a==68{gpio_high();}else{gpio_low();}while a>=1{a=a.wrapping_sub(1);}loop{break;}}").is_ok());}
     #[test]fn rejects_bad(){for s in ["fn main(){let a:u8=256;}","fn main(){let a:u8=1;a=2;}","fn main(){let a:u8=1;let b:u8=a+1;}","fn main(){break;}","fn main(){write_reg(UNKNOWN,1);}","fn main(){let a:u16=1;}"]{assert!(compile(s).is_err(),"{s}");}}
+    #[test]fn functions(){
+        assert!(compile("fn add(a:u8)->u8{a.wrapping_add(1)} fn main(){let b:u8=add(7);if b==8{gpio_high();}}").is_ok());
+        assert!(compile("fn f(){f();} fn main(){f();}").is_err());
+        assert!(compile("fn f(a:u8){} fn main(){f();}").is_err());
+    }
     #[test]fn compact_delay(){let w=compile("fn main(){loop{gpio_high();delay_ms(500);gpio_low();delay_ms(500);}}").unwrap();assert!(w.len()<100);assert_eq!(w[0],0x2805);}
 }

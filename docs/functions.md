@@ -1,0 +1,3 @@
+# Native subroutines (experimental)
+
+One immutable u8 argument or none; unit or u8 result (tail expression). CALL/RETURN generated directly, argument/result in W. Each function has its own statically allocated RAM slots; no recursion, reentrancy or interrupts. Calls in live binary right-hand expressions rejected to protect shared scratch RAM. Call depth checked, one level reserved for delay. All code stays in page zero. LCD example uses PIC MSSP master at 100 kHz (4 MHz), PCF8574A write address 0x70, conventional P0=RS/P1=RW/P2=E/P3=BL/P4..7=data mapping, with bounded flag wait and NACK trap. Mapping and protocol need Proteus and hardware verification. LCD example is not a calculator and no hardware result is claimed.
