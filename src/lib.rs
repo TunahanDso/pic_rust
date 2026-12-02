@@ -138,3 +138,5 @@ pub fn semantic_symbols(source:&str)->Vec<SemanticSymbol>{
  }}out
 }
 #[cfg(test)]mod language_v2_tests{use super::*;#[test]fn const_continue_comparisons(){let s="const LIMIT:u8=3; fn main(){let mut n:u8=0;while n<LIMIT{n=n.wrapping_add(1);if n<=2{continue;}gpio_high();}loop{}}";let b=build(s,TARGET,CLOCK_HZ).unwrap();let mut m=simulator::Machine::from_build(&b).unwrap();m.run(500).unwrap();assert_eq!(m.memory(8)&1,1);assert_eq!(m.memory(0x20),3);assert_eq!(semantic_symbols(s).len(),2);}}
+
+#[cfg(test)]mod experiment6_tests{use super::*;#[test]fn motor_pwm_registers(){let b=build(include_str!("../examples/experiment6/main.rs"),TARGET,CLOCK_HZ).unwrap();let mut m=simulator::Machine::from_build(&b).unwrap();m.run(20000).unwrap();assert_eq!(m.latch(0x92),249);assert_eq!(m.latch(0x1d),12);assert_eq!(m.latch(0x12),6);assert_eq!(m.latch(0x1b),0);assert_eq!(m.latch(0x87),241);assert_eq!(m.latch(7),8);}}

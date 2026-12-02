@@ -71,6 +71,7 @@ impl Device {
             "PIR1"=>0x0c,"PIR2"=>0x0d,"TMR0"=>0x01,"TMR1L"=>0x0e,"TMR1H"=>0x0f,
             "T1CON"=>0x10,"TMR2"=>0x11,"T2CON"=>0x12,"PR2"=>0x92,
             "CCPR1L"=>0x15,"CCPR1H"=>0x16,"CCP1CON"=>0x17,
+            "CCPR2L"=>0x1b,"CCPR2H"=>0x1c,"CCP2CON"=>0x1d,
             "RCSTA"=>0x18,"TXSTA"=>0x98,"TXREG"=>0x19,"RCREG"=>0x1a,"SPBRG"=>0x99,
             "ADRESH"=>0x1e,"ADRESL"=>0x9e,"ADCON0"=>0x1f,"ADCON1"=>0x9f,
             "ANSEL" if !self.legacy=>0x188,"ANSELH" if !self.legacy=>0x189,
@@ -79,7 +80,7 @@ impl Device {
         })
     }
 }
-pub const REGISTER_NAMES:&[&str]=&["PORTA","PORTB","PORTC","PORTD","TRISA","TRISB","TRISC","TRISD","SSPBUF","SSPCON","SSPCON2","SSPADD","SSPSTAT","PIR1","PIR2","TMR0","TMR1L","TMR1H","T1CON","TMR2","T2CON","PR2","CCPR1L","CCPR1H","CCP1CON","RCSTA","TXSTA","TXREG","RCREG","SPBRG","ADRESH","ADRESL","ADCON0","ADCON1","ANSEL","ANSELH","CMCON"];
+pub const REGISTER_NAMES:&[&str]=&["PORTA","PORTB","PORTC","PORTD","TRISA","TRISB","TRISC","TRISD","SSPBUF","SSPCON","SSPCON2","SSPADD","SSPSTAT","PIR1","PIR2","TMR0","TMR1L","TMR1H","T1CON","TMR2","T2CON","PR2","CCPR1L","CCPR1H","CCP1CON","CCPR2L","CCPR2H","CCP2CON","RCSTA","TXSTA","TXREG","RCREG","SPBRG","ADRESH","ADRESL","ADCON0","ADCON1","ANSEL","ANSELH","CMCON"];
 
 pub fn startup() -> Vec<I> { startup_for(Device::default()) }
 pub fn startup_for(device:Device) -> Vec<I> {
