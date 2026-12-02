@@ -4,6 +4,7 @@ mod pic16;
 mod device;
 mod compiler;
 
+pub use device::{Device, DEVICES, REGISTER_NAMES, lookup as device_info};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const TARGET: &str = "pic16f887";
 pub const CLOCK_HZ: u32 = device::CLOCK_HZ;
@@ -16,10 +17,10 @@ pub struct Build {
     pub flash_words: usize,
 }
 pub fn build(source: &str, target: &str, clock_hz: u32) -> Result<Build, String> {
-    if target != TARGET { return Err(format!("Unsupported target: {target}; PIC16F887 only")); }
+    let device=*device_info(target).ok_or_else(||format!("Unsupported native target: {target}; see device catalog"))?;
     if clock_hz != CLOCK_HZ { return Err("Only XT 4 MHz is supported by this compiler".into()); }
-    let words = compiler::compile(source)?;
-    Ok(Build { hex: hex(&words)?, words: words.len(), page_limit: 2048, flash_words: device::FLASH_WORDS })
+    let words = compiler::compile_for(source,device)?;
+    Ok(Build { hex: hex_for(&words,device)?, words: words.len(), page_limit: 2048, flash_words: device.flash_words })
 }
 
 fn record(address: u16, kind: u8, data: &[u8]) -> String {
@@ -30,7 +31,10 @@ fn record(address: u16, kind: u8, data: &[u8]) -> String {
     format!(":{}\n", bytes.iter().map(|b| format!("{b:02X}")).collect::<String>())
 }
 fn hex(words: &[u16]) -> Result<String,String> {
-    if words.len()>device::FLASH_WORDS || words.iter().any(|w| *w>0x3fff) {
+    hex_for(words,Device::default())
+}
+fn hex_for(words:&[u16],device:Device)->Result<String,String>{
+    if words.len()>device.flash_words || words.iter().any(|w| *w>0x3fff) {
         return Err("invalid PIC16 program image".into());
     }
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -38,8 +42,7 @@ fn hex(words: &[u16]) -> Result<String,String> {
     for (i, chunk) in bytes.chunks(16).enumerate() {
         out.push_str(&record((i * 16) as u16, 0, chunk));
     }
-    out.push_str(&record(device::CONFIG1*2,0,&device::CONFIG1_XT.to_le_bytes()));
-    out.push_str(&record(device::CONFIG2*2,0,&device::CONFIG2_DEFAULT.to_le_bytes()));
+    for (addr,value) in device.config(){out.push_str(&record(addr*2,0,&value.to_le_bytes()));}
     out.push_str(&record(0, 1, &[]));
     Ok(out)
 }
@@ -65,4 +68,20 @@ mod api_tests {
         assert!(build("fn main(){}", "pic18f4550", CLOCK_HZ).is_err());
         assert!(build("fn main(){}", TARGET, 8_000_000).is_err());
     }
+}
+
+#[cfg(test)]
+mod profile_tests{
+use super::*;
+#[test]fn every_device_builds(){
+ for d in DEVICES{
+   let b=build("fn main(){loop{gpio_high();delay_ms(500);gpio_low();delay_ms(500);}}",d.id,CLOCK_HZ).unwrap();
+   assert_eq!(b.flash_words,d.flash_words);
+   assert!(b.hex.contains(if d.legacy{":02400E00713F00"}else{":02400E00E123AC"}));
+   assert_eq!(b.hex.contains(":02401000FF3F70"),!d.legacy);
+   assert_eq!(build("fn main(){write_reg(PORTD,1);}",d.id,CLOCK_HZ).is_ok(),d.port_d);
+   assert_eq!(build("fn main(){write_reg(ANSEL,0);}",d.id,CLOCK_HZ).is_ok(),!d.legacy);
+ }
+}
+#[test]fn legacy_config_exact(){let h=hex_for(&[0],*device_info("pic16f877a").unwrap()).unwrap();assert!(h.contains(":02400E00713F00"));assert!(!h.lines().any(|l|l.starts_with(":024010")));}
 }

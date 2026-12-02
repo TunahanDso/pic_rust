@@ -10,7 +10,7 @@ struct Var { addr:u8, mutable:bool }
 struct Function { ast:ItemFn, param:Option<String>, returns:bool }
 #[derive(Default)]
 struct Compiler {
-    code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8,
+    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8,
     depth:u8, breaks:Vec<Vec<usize>>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
 }
@@ -36,15 +36,8 @@ fn number(e:&Expr)->R<u16>{
     err("expected integer literal")
 }
 fn is_u8(t:&Type)->bool{matches!(t,Type::Path(p) if p.qself.is_none() && p.path.is_ident("u8"))}
-fn register(e:&Expr)->R<u16>{
-    Ok(match ident(e)?.as_str(){
-        "PORTD"=>d::PORTD, "TRISD"=>d::TRISD, "PORTC"=>d::PORTC, "TRISC"=>d::TRISC,
-        "SSPBUF"=>d::SSPBUF, "SSPCON"=>d::SSPCON, "SSPCON2"=>d::SSPCON2,
-        "SSPADD"=>d::SSPADD, "SSPSTAT"=>d::SSPSTAT, "PIR1"=>0x0c,
-        _=>return err("register not in PIC16F887 allowlist"),
-    })
-}
 impl Compiler{
+    fn register(&self,e:&Expr)->R<u16>{let n=ident(e)?;self.device.register(&n).ok_or_else(||format!("Register {n} unavailable on {}",self.device.id))}
     fn emit(&mut self,i:I){self.code.push(i)}
     fn pos(&self)->usize{self.code.len()}
     fn jump(&mut self)->usize{let p=self.pos();self.emit(I::Nop);p}
@@ -105,7 +98,7 @@ impl Compiler{
                 let op=match m.method.to_string().as_str(){"wrapping_add"=>O::Addwf,"wrapping_sub"=>O::Subwf,_=>return err("unsupported method")};
                 let f=self.operands(&m.receiver,&m.args[0])?;self.emit(I::Byte(op,f,Dest::W));Ok(())
             }
-            Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(register(&c.args[0])?),
+            Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(self.register(&c.args[0])?),
             Expr::Call(c)=>self.user_call(c,true),
             _=>err("unsupported u8 expression"),
         }
@@ -178,10 +171,10 @@ impl Compiler{
                 if !c.attrs.is_empty(){return err("call attributes unsupported");}
                 match ident(&c.func)?.as_str(){
                     "gpio_high"|"gpio_low" if c.args.is_empty()=>{
-                        self.byte(if ident(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(d::PORTD)
+                        self.byte(if ident(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(self.device.gpio_port())
                     }
                     "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
-                    "write_reg" if c.args.len()==2=>{let a=register(&c.args[0])?;self.expr(&c.args[1])?;self.write_reg(a)}
+                    "write_reg" if c.args.len()==2=>{let a=self.register(&c.args[0])?;self.expr(&c.args[1])?;self.write_reg(a)}
                     _=>self.user_call(c,false),
                 }
             }
@@ -230,10 +223,11 @@ fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<Stri
     if let Some(next)=edges.get(name){for n in next{check_depth(n,edges,stack)?;}}
     stack.pop();Ok(())
 }
-pub fn compile(source:&str)->R<Vec<u16>>{
+pub fn compile(source:&str)->R<Vec<u16>>{compile_for(source,d::Device::default())}
+pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{
     let ast=syn::parse_file(source).map_err(|e|e.to_string())?;
     if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
-    let mut c=Compiler{code:d::startup(),next:0x20,high:0x20,current:"main".into(),..Default::default()};
+    let mut c=Compiler{device,code:d::startup_for(device),next:0x20,high:0x20,current:"main".into(),..Default::default()};
     for item in &ast.items{
         let Item::Fn(f)=item else{return err("only functions supported at module scope");};
         let name=f.sig.ident.to_string();
