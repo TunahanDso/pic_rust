@@ -1,0 +1,45 @@
+# TUNIX | RS Code 0.1.0
+
+Native desktop IDE for the experimental RustPIC compiler. Written in Rust with eframe/egui; the compiler is linked as a library. No Node.js, C compiler for firmware, external rustpic executable or web server required at runtime.
+
+## Windows
+From the repository root:
+
+```cmd
+cargo run --release --manifest-path rs-code/Cargo.toml
+```
+
+To create a portable Windows executable:
+```cmd
+cargo build --release --manifest-path rs-code/Cargo.toml
+```
+Run `rs-code/target/release/rs-code.exe`. The Windows GitHub Actions workflow also packages an EXE and README in a ZIP, when successful. No signed installer or automatic file association yet. Rust and the MSVC build tools are needed to compile from source; the packaged app does not need Cargo.
+
+## Workflow
+1. Create a project or open a .trs file; choose a template.
+2. Edit any .rs file in tabs; save with Ctrl+S. Open external sources with Ctrl+O.
+3. F5 builds the project entry (including unsaved editor contents), writing its configured HEX output. F7 builds the active file in memory. Export HEX writes a successful build to a chosen location.
+4. Load the HEX in Proteus or a compatible programmer. RS Code does not flash hardware or simulate PICs yet.
+
+### .trs schema v1
+UTF-8 JSON manifest, relative paths, project version MAJOR.MINOR.PATCH. Example:
+
+```json
+{
+  "schema_version": 1,
+  "name": "calculator",
+  "version": "0.1.0",
+  "target": "pic16f887",
+  "clock_hz": 4000000,
+  "entry": "src/main.rs",
+  "output": "build/calculator.hex"
+}
+```
+
+### Features
+Native file dialogs, project explorer, multiple editor tabs, basic Rust syntax coloring, line numbers, built-in undo/redo and clipboard, literal find/replace-all, unsaved-close protection, three themes (Tunix, Dark, Light), adjustable font, persisted recent projects/settings, compiler console, HEX preview and usage meter, project and compiler version display. Templates: empty, blink, arithmetic, JHD calculator, PCF8574 calculator.
+
+### Limits
+Only PIC16F887 at 4 MHz XT and page zero (2048 words) supported. Other PICs are shown as planned, not selectable. RustPIC is a limited Rust subset compiler, not a full Rust implementation. Project explorer can open multiple files but compilation is single-entry-source; module imports/multi-file linking are not supported. No debugger, language server, live completion, hardware flashing, installer or Windows association in 0.1.0. Basic lexical highlighting is not a complete Rust lexer. CI proves compilation/tests, not GUI interaction or hardware behavior.
+
+Versioning: IDE 0.1.0, RustPIC library version independently shown in About, .trs schema 1, user project version separately editable. See CHANGELOG.md.

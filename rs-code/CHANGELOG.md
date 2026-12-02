@@ -1,0 +1,1 @@
+# Changelog\n\n## 0.1.0\n\nInitial desktop IDE: Tunix branding, project schema 1, editor, templates, native compiler integration, Intel HEX export, build console, themes, settings persistence and Windows portable build workflow.\n

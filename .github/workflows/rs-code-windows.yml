@@ -1,0 +1,25 @@
+name: RS Code Windows
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Core compiler tests
+        run: cargo test
+      - name: IDE tests
+        run: cargo test --manifest-path rs-code/Cargo.toml
+      - name: Build native desktop EXE
+        run: cargo build --release --manifest-path rs-code/Cargo.toml
+      - name: Package portable application
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist
+          Copy-Item rs-code/target/release/rs-code.exe dist/RSCode.exe
+          Copy-Item rs-code/README.md dist/README.md
+          Compress-Archive -Path dist/* -DestinationPath RSCode-v0.1.0-windows.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RSCode-v0.1.0-windows
+          path: RSCode-v0.1.0-windows.zip
