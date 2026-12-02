@@ -1,0 +1,223 @@
+//! Restricted u8 language, lexical scopes, symbolic control flow and native PIC16 lowering.
+use crate::{device as d, pic16::{Instruction as I, BitOp as B, ByteOp as O, LiteralOp as L, Dest}};
+use syn::{BinOp, Expr, Item, Stmt, Lit, Pat, Type};
+use std::collections::BTreeMap;
+
+type R<T> = Result<T,String>;
+#[derive(Clone,Copy)]
+struct Var { addr:u8, mutable:bool }
+#[derive(Default)]
+struct Compiler {
+    code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8,
+    depth:u8, breaks:Vec<Vec<usize>>, delays:Vec<usize>,
+}
+fn err<T>(s:&str)->R<T>{Err(s.into())}
+fn ident(e:&Expr)->R<String>{
+    if let Expr::Path(p)=e {
+        if p.qself.is_none() && p.attrs.is_empty() {
+            if let Some(i)=p.path.get_ident(){return Ok(i.to_string());}
+        }
+    }
+    err("expected simple identifier")
+}
+fn number(e:&Expr)->R<u16>{
+    if let Expr::Lit(l)=e {
+        if l.attrs.is_empty() {
+            if let Lit::Int(n)=&l.lit {
+                if n.suffix().is_empty() || n.suffix()=="u8" {
+                    return n.base10_parse::<u16>().map_err(|e|e.to_string());
+                }
+            }
+        }
+    }
+    err("expected integer literal")
+}
+fn register(e:&Expr)->R<u16>{
+    Ok(match ident(e)?.as_str(){
+        "PORTD"=>d::PORTD, "TRISD"=>d::TRISD, "PORTC"=>d::PORTC, "TRISC"=>d::TRISC,
+        "SSPBUF"=>d::SSPBUF, "SSPCON"=>d::SSPCON, "SSPCON2"=>d::SSPCON2,
+        "SSPADD"=>d::SSPADD, "SSPSTAT"=>d::SSPSTAT, "PIR1"=>0x0c,
+        _=>return err("register not in PIC16F887 allowlist"),
+    })
+}
+impl Compiler{
+    fn emit(&mut self,i:I){self.code.push(i)}
+    fn pos(&self)->usize{self.code.len()}
+    fn jump(&mut self)->usize{let p=self.pos();self.emit(I::Nop);p}
+    fn patch(&mut self,p:usize,to:usize)->R<()>{
+        if to>=2048{return err("program exceeds page zero");}
+        self.code[p]=I::Goto(to as u16);Ok(())
+    }
+    fn back(&mut self,to:usize)->R<()>{let p=self.jump();self.patch(p,to)}
+    fn var(&self,n:&str)->R<Var>{
+        self.scopes.iter().rev().find_map(|s|s.get(n).copied()).ok_or_else(||format!("unknown variable {n}"))
+    }
+    fn enter(&mut self){self.scopes.push(BTreeMap::new());}
+    fn leave(&mut self){
+        let count=self.scopes.pop().unwrap().len() as u8;
+        self.next-=count;
+    }
+    fn bank(&mut self,a:u16)->R<()>{self.code.extend(d::bank_select(a)?);Ok(())}
+    fn write_reg(&mut self,a:u16)->R<()>{self.bank(a)?;self.emit(I::Movwf(d::file(a)));self.bank(0)}
+    fn read_reg(&mut self,a:u16)->R<()>{self.bank(a)?;self.emit(I::Byte(O::Movf,d::file(a),Dest::W));self.bank(0)}
+    fn byte(&mut self,n:u16)->R<()>{
+        if n>255{return err("u8 literal out of range");}
+        self.emit(I::Literal(L::Movlw,n as u8));Ok(())
+    }
+    // left operand saved in common RAM; right operand ends in W.
+    fn operands(&mut self,a:&Expr,b:&Expr)->R<u8>{
+        self.expr(a)?;
+        if self.depth>=13{return err("expression nesting exceeds scratch RAM");}
+        let slot=0x73+self.depth;
+        self.emit(I::Movwf(slot));self.depth+=1;
+        self.expr(b)?;self.depth-=1;Ok(slot)
+    }
+    fn expr(&mut self,e:&Expr)->R<()>{
+        match e {
+            Expr::Lit(_)=>self.byte(number(e)?),
+            Expr::Path(_)=>{let v=self.var(&ident(e)?)?;self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
+            Expr::Paren(p)=>self.expr(&p.expr),
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{self.expr(&u.expr)?;self.emit(I::Literal(L::Xorlw,255));Ok(())}
+            Expr::Binary(b)=>{
+                let op=match b.op{BinOp::BitAnd(_)=>O::Andwf,BinOp::BitOr(_)=>O::Iorwf,BinOp::BitXor(_)=>O::Xorwf,
+                    _=>return err("use wrapping_add/wrapping_sub for arithmetic; comparisons only in conditions")};
+                let f=self.operands(&b.left,&b.right)?;self.emit(I::Byte(op,f,Dest::W));Ok(())
+            }
+            Expr::MethodCall(m)=>{
+                if m.args.len()!=1 || m.turbofish.is_some() || !m.attrs.is_empty(){return err("expected one argument to u8 wrapping method");}
+                let op=match m.method.to_string().as_str(){"wrapping_add"=>O::Addwf,"wrapping_sub"=>O::Subwf,_=>return err("unsupported method")};
+                let f=self.operands(&m.receiver,&m.args[0])?;self.emit(I::Byte(op,f,Dest::W));Ok(())
+            }
+            Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(register(&c.args[0])?),
+            _=>err("unsupported u8 expression"),
+        }
+    }
+    // Emit a branch taken only when condition is false.
+    fn condition(&mut self,e:&Expr)->R<usize>{
+        if let Expr::Paren(p)=e{return self.condition(&p.expr);}
+        if let Expr::Lit(l)=e {
+            if let Lit::Bool(b)=&l.lit{
+                if b.value {
+                    // always skip false branch by setting Z from MOVF of known zero using XORLW
+                    self.emit(I::Literal(L::Movlw,0));self.emit(I::Literal(L::Xorlw,0));
+                    self.emit(I::Bit(B::Btfss,d::STATUS,2));return Ok(self.jump());
+                }
+                return Ok(self.jump());
+            }
+        }
+        let Expr::Binary(b)=e else{return err("condition requires ==, !=, <, >= or boolean literal");};
+        let (op,bit,skip)=match b.op{
+            BinOp::Eq(_)=>(O::Xorwf,2,B::Btfss),BinOp::Ne(_)=>(O::Xorwf,2,B::Btfsc),
+            BinOp::Lt(_)=>(O::Subwf,0,B::Btfsc),BinOp::Ge(_)=>(O::Subwf,0,B::Btfss),
+            _=>return err("unsupported comparison; use == != < >=")
+        };
+        let f=self.operands(&b.left,&b.right)?;self.emit(I::Byte(op,f,Dest::W));
+        self.emit(I::Bit(skip,d::STATUS,bit));Ok(self.jump())
+    }
+    fn block(&mut self,b:&syn::Block)->R<()>{
+        self.enter();for s in &b.stmts{self.stmt(s)?;}self.leave();Ok(())
+    }
+    fn delay(&mut self,n:u16)->R<()>{
+        if n==0 || n>1000{return err("delay_ms requires 1..=1000");}
+        let mut left=n;
+        while left>0{
+            let count=left.min(250);left-=count;
+            self.byte(count)?;self.emit(I::Movwf(0x71));
+            let p=self.pos();self.delays.push(p);self.emit(I::Nop);
+            self.emit(I::Byte(O::Decfsz,0x71,Dest::F));self.back(p)?;
+        }Ok(())
+    }
+    fn stmt(&mut self,s:&Stmt)->R<()>{
+        match s{
+            Stmt::Local(l)=>{
+                if !l.attrs.is_empty(){return err("local attributes unsupported");}
+                let (p,ty)=match &l.pat{Pat::Type(t)=>(&*t.pat,&*t.ty),_=>return err("declare variables with explicit u8 type")};
+                let Type::Path(t)=ty else{return err("only u8 variables supported");};
+                if t.qself.is_some() || !t.path.is_ident("u8"){return err("only u8 variables supported");}
+                let Pat::Ident(p)=p else{return err("expected simple local binding");};
+                if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
+                let n=p.ident.to_string();
+                if self.scopes.last().unwrap().contains_key(&n){return err("same-scope shadowing unsupported");}
+                let init=l.init.as_ref().ok_or("initializer required")?;
+                if init.diverge.is_some(){return err("let-else unsupported");}
+                self.expr(&init.expr)?;
+                if self.next>=0x70{return err("bank-zero variable RAM exhausted");}
+                let addr=self.next;self.next+=1;
+                self.scopes.last_mut().unwrap().insert(n,Var{addr,mutable:p.mutability.is_some()});
+                self.emit(I::Movwf(addr));Ok(())
+            }
+            Stmt::Expr(e,_)=>self.statement_expr(e),
+            _=>err("unsupported statement"),
+        }
+    }
+    fn statement_expr(&mut self,e:&Expr)->R<()>{
+        match e {
+            Expr::Assign(a)=>{
+                let v=self.var(&ident(&a.left)?)?;
+                if !v.mutable{return err("assignment to immutable variable");}
+                self.expr(&a.right)?;self.emit(I::Movwf(v.addr));Ok(())
+            }
+            Expr::Call(c)=>{
+                if !c.attrs.is_empty(){return err("call attributes unsupported");}
+                match ident(&c.func)?.as_str(){
+                    "gpio_high"|"gpio_low" if c.args.is_empty()=>{
+                        self.byte(if ident(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(d::PORTD)
+                    }
+                    "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
+                    "write_reg" if c.args.len()==2=>{let a=register(&c.args[0])?;self.expr(&c.args[1])?;self.write_reg(a)}
+                    _=>err("unsupported statement intrinsic"),
+                }
+            }
+            Expr::If(i)=>{
+                if !i.attrs.is_empty(){return err("if attributes unsupported");}
+                let no=self.condition(&i.cond)?;self.block(&i.then_branch)?;
+                if let Some((_,other))=&i.else_branch{
+                    let end=self.jump();self.patch(no,self.pos())?;self.statement_expr(other)?;self.patch(end,self.pos())?;
+                }else{self.patch(no,self.pos())?;}Ok(())
+            }
+            Expr::Block(b) if b.label.is_none() && b.attrs.is_empty()=>self.block(&b.block),
+            Expr::Loop(l)=>{
+                if l.label.is_some() || !l.attrs.is_empty(){return err("loop labels/attributes unsupported");}
+                let start=self.pos();self.breaks.push(Vec::new());self.block(&l.body)?;self.back(start)?;
+                let end=self.pos();for p in self.breaks.pop().unwrap(){self.patch(p,end)?;}Ok(())
+            }
+            Expr::While(w)=>{
+                if w.label.is_some() || !w.attrs.is_empty(){return err("while labels/attributes unsupported");}
+                let start=self.pos();let no=self.condition(&w.cond)?;self.breaks.push(Vec::new());self.block(&w.body)?;self.back(start)?;
+                let end=self.pos();self.patch(no,end)?;for p in self.breaks.pop().unwrap(){self.patch(p,end)?;}Ok(())
+            }
+            Expr::Break(b) if b.label.is_none() && b.expr.is_none() && b.attrs.is_empty()=>{
+                if self.breaks.is_empty(){return err("break outside loop");}let p=self.jump();self.breaks.last_mut().unwrap().push(p);Ok(())
+            }
+            _=>err("unsupported statement expression"),
+        }
+    }
+}
+pub fn compile(source:&str)->R<Vec<u16>>{
+    let ast=syn::parse_file(source).map_err(|e|e.to_string())?;
+    if !ast.attrs.is_empty() || ast.items.len()!=1{return err("expected only fn main()");}
+    let Item::Fn(f)=&ast.items[0] else{return err("expected fn main()");};
+    let sig:syn::Signature=syn::parse_quote!(fn main());
+    if f.sig!=sig || !f.attrs.is_empty() || !matches!(f.vis,syn::Visibility::Inherited){return err("expected fn main()");}
+    let mut c=Compiler{code:d::startup(),next:0x20,..Default::default()};
+    c.block(&f.block)?;
+    let halt=c.pos();c.back(halt)?;
+    if !c.delays.is_empty(){
+        let routine=c.pos();
+        if routine+10>2048{return err("program exceeds page zero");}
+        for p in c.delays{c.code[p]=I::Call(routine as u16);}
+        // 997 cycles including CALL/RETURN; loop control adds ~3 cycles.
+        c.code.extend([I::Literal(L::Movlw,247),I::Movwf(d::DELAY_COUNTER),I::Nop,
+            I::Byte(O::Decfsz,d::DELAY_COUNTER,Dest::F),I::Goto((routine+2) as u16),
+            I::Nop,I::Nop,I::Nop,I::Nop,I::Return]);
+    }
+    if c.code.len()>2048{return err("program exceeds page zero");}
+    c.code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect()
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn accepts_core(){assert!(compile("fn main(){let mut a:u8=12;let b:u8=56;a=a.wrapping_add(b);if a==68{gpio_high();}else{gpio_low();}while a>=1{a=a.wrapping_sub(1);}loop{break;}}").is_ok());}
+    #[test]fn rejects_bad(){for s in ["fn main(){let a:u8=256;}","fn main(){let a:u8=1;a=2;}","fn main(){let a:u8=1;let b:u8=a+1;}","fn main(){break;}","fn main(){write_reg(UNKNOWN,1);}","fn main(){let a:u16=1;}"]{assert!(compile(s).is_err(),"{s}");}}
+    #[test]fn compact_delay(){let w=compile("fn main(){loop{gpio_high();delay_ms(500);gpio_low();delay_ms(500);}}").unwrap();assert!(w.len()<100);assert_eq!(w[0],0x2805);}
+}

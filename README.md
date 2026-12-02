@@ -1,10 +1,15 @@
 # RustPIC
 
-Experimental Rust-subset compiler for PIC16F887; emits native PIC16 instructions and Intel HEX directly, without C. Not a full Rust compiler or rustc backend.
+Experimental Rust-subset compiler targeting PIC16F887. Direct native PIC16 instructions and Intel HEX without C. Not a full Rust compiler or rustc backend.
 
-## v0.0.2
-`cargo test` and `cargo run -- examples/blink/main.rs blink.hex`.
+## 0.0.3 — compiler core
 
-Accepts one `fn main()` with a loop containing `gpio_high()`, `gpio_low()` and `delay_ms(1..=1000)` literal calls in arbitrary order within page capacity. RD0 only, XT 4 MHz. Emits configuration words and a minimal reset startup. Timing is calculated, not measured. No hardware validation yet; test with a separate LED circuit in Proteus first, not the calculator keypad.
+`cargo test`
 
-See docs/architecture.md and docs/device.md.
+`cargo run -- examples/blink/main.rs blink.hex`
+
+`cargo run -- examples/arithmetic/main.rs arithmetic.hex`
+
+`cargo run -- examples/keypad_scan/main.rs keypad.hex`
+
+Supports explicit u8 locals, mutable assignments, lexical blocks, wrapping arithmetic, bitwise operations, comparisons, conditionals, loops, break, register intrinsics and compact delays. XT 4 MHz, first 2048 words only. Not tested on physical hardware. See docs/language.md. Keypad scanning is a test fixture, not the final calculator. Next: independent simulator/assembler checks, function support, I2C/LCD drivers, calculator and Proteus validation before 0.1.
