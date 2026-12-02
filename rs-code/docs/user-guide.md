@@ -23,3 +23,53 @@ Load the new HEX into PIC16F887 Program File and set 4 MHz. Verify RD0 with blin
 ## 06 · Versions, themes and shortcuts
 
 View controls Tunix, Dark and Light themes, font size, syntax colors, HEX preview, language and focus mode. Ctrl+Shift+P searches commands. IDE version, RustPIC version, .trs schema and project version are separate. Existing schema-1 projects remain compatible. Inspect versions in About. Distinguish UI failures from firmware/compiler errors.
+
+# Practical notes and exercises
+
+## 01
+
+First session
+1. Create a GPIO Blink project.
+2. F5 builds; console should show SUCCESS.
+3. Find HEX in build.
+4. Load it in Proteus and watch RD0 pin 19 change roughly every 500 ms.
+
+Source is .rs, manifest is .trs, artifact is HEX. The Windows IDE itself is not PIC firmware.
+
+## 02
+
+Example tree
+calculator/
+  calculator.trs
+  src/main.rs
+  build/calculator.hex
+
+Manifest keys: schema_version=1, name, version, target=pic16f887, clock_hz=4000000, entry=src/main.rs, output=build/calculator.hex. Version 1.2.3 means major, minor, patch. Missing entry files prevent reopening. Creation does not overwrite an existing directory.
+
+## 03
+
+Tip: edit multiple .rs files, but F5 builds only the manifest entry. Opening a lesson creates a new unsaved tab, without changing your existing project. Use Save As for a new filename. Closing dirty tabs asks save/discard/cancel. Sources must be UTF-8.
+
+## 04
+
+Common diagnostics
+• missing fn main(): no entry function.
+• unsupported u8 expression: consult the language chapter.
+• assignment to immutable variable: use let mut.
+• program exceeds page zero: over 2048 words.
+• bank-zero variable RAM exhausted: reduce local slots or functions.
+• Stale HEX: check build success and file path. HEX preview is read-only; manual editing can break checksums.
+
+## 05
+
+Isolation sequence
+1. If blink fails, check program file, clock, reset, power.
+2. If blink works but LCD is blank, check address, protocol, pull-ups and SDA/SCL.
+3. If LCD works but keypad does not, check RD0–3/RD4–7 order and resistors.
+4. Hold and release keys for more than 20 ms; input is processed on release.
+5. Complete boundary/error tests. Simulation is not a complete electrical model.
+
+## 06
+
+Shortcut reference
+Ctrl+N new; Ctrl+O open; Ctrl+S save; Ctrl+F find/replace; Ctrl+Shift+P commands; F5 project; F7 file; F11 focus; Ctrl+Z/Y undo/redo. Home and Help open learning. Compile example opens a new tab and runs the F7 equivalent; export HEX to write the file.

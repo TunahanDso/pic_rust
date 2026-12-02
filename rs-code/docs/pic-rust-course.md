@@ -43,3 +43,63 @@ Lab protocol a*b#: * adds, # evaluates. Max two digits; 99+99=198. State machine
 ## 11 · Memory limits and safety
 
 Backend limited to the first 2048 program words; 80 variable slots in bank zero and shared scratch RAM. Compiler rejects immutable assignment, some invalid expressions and recursion. Full Rust memory safety is not provided. Raw register writes can create electrical hazards; check direction and wiring. Arrays, references, modules, interrupts, general u16/u32, ownership and debugger are not supported. Passing compiler tests does not prove hardware correctness.
+
+# Practical notes and exercises
+
+## 01
+
+Harvard architecture separates code and data. W is the working register; STATUS carries flags and bank selection; TRIS controls direction. CALL pushes a return address; RETURN pops it. Compiler emits reset vector 0x0000, interrupt vector 0x0004 and configuration words; unused interrupt vector traps.
+
+Check: 1000 single-cycle instructions at 4 MHz? 1 ms excluding extra branch cycles.
+
+## 02
+
+Code reading: gpio_high/low write the full PORTD latch as 1 and 0, unsuitable for independent outputs. delay_ms accepts only literals 1..1000. Requires 4 MHz. T≈1000 ms; f≈1 Hz, with overhead.
+
+Experiment: 100 ms high, 900 ms low. Expect ~1 Hz and 10% duty cycle.
+
+## 03
+
+Example: 250.wrapping_add(10) → 4; 0.wrapping_sub(1) → 255. Check bounds before arithmetic if overflow is unwanted (e.g. do not add 10 when a >= 246). let a:u8=256 fails. Assigning an immutable local fails. Wide arithmetic needs multiple bytes on this CPU; this release does not implement it.
+
+## 04
+
+Mask: 0b00010000=16 selects RD4. 240=0b11110000 selects the high nibble. 255=0xFF all bits set; !1=254. n!=0 prevents underflow when decrementing. break exits the innermost loop.
+
+Check: 0xA5 & 0xF0? 0xA0. 0xA0 | 0x05? 0xA5.
+
+## 05
+
+Leave the final value expression without a semicolon; explicit return is unsupported. W passes the parameter, then it is stored in static RAM. Frames use separate slots. The compiler checks call graph cycles. No automatic program-page expansion.
+
+Exercise: increment(255) should return 0.
+
+## 06
+
+Pin table: RD0=19, RD1=20, RD2=21, RD3=22, RD4=27, RD5=28, RD6=29, RD7=30. RC3=18, RC4=23. VDD=11,32; VSS=12,31; MCLR=1; OSC1=13, OSC2=14. 254=11111110b makes only RD0 output. Whole-port writes affect the latch. Use a pull resistor on real inputs.
+
+## 07
+
+Layout
+1 2 3 A
+4 5 6 B
+7 8 9 C
+* 0 # D
+
+Column masks 1,2,4,8; row masks 16,32,64,128. 5 → ROW2+COL2 → 32|2=34. 0→128|2=130. First three columns valid; A-D rejected. Never drive opposite column levels together; two pressed keys can short outputs. Release other columns as inputs.
+
+## 08
+
+Transaction example: START → 0x7C → ACK → 0x80 → ACK → 0x01 → ACK → STOP clears JHD. Send MSB first. Shift the 7-bit address left; low bit selects write/read. Idle is HIGH with pull-ups; never drive HIGH against a low device. Handle SCL timeout. Probe indicators: RD0 bus stuck, RD1 NACK, RD3 complete.
+
+## 09
+
+JHD init example: command(56), command(8), command(1), command(6), command(12), command(128). Then character(82) → R. ASCII 48..57 digits, 42 *, 35 #. PCF8574 mapping assumes P0 RS, P1 RW, P2 E, P3 backlight; hardware may differ. PCF and A variants have different address ranges. Check device properties.
+
+## 10
+
+State machine: phase=0 first number, phase=1 second. Digit: previous×10+new; count limits to two. * requires first operand; # requires second. Convert result with hundreds/tens/remainder to ASCII. Extend tests with 5*7#→12, 12**→INVALID INPUT, 12*345→MAX 2 DIGITS. Verify reset after display.
+
+## 11
+
+Common mistake: hardware has 8K flash but current compiler is limited to 2K. A Rust library compiling on a PC does not imply it works on PIC. RustPIC intrinsics are lowered by its own backend, not C or std. Verification layers: AST/encoder unit tests → HEX execution model → Proteus → physical PIC. Stable release needs all layers.
