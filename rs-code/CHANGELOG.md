@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.18
+
+Interactive assembly workspace: projected reference components, editable visual placement, camera, net highlighting and terminal inspector; layout saved with the board. Simulator read-only build snapshot with virtual MCU pin colors. No implicit wiring, PCB routing or analog simulation.
+
 ## 5.0.0-alpha.17
 
 Project-local Proteus link metadata, restored references without automatic execution, clickable window scan results, Windows extended-path normalization, worker polling while bridge is hidden, and offline measurement studio with numeric CSV/TSV import, peak-preserving envelope, statistics and timing cursors. Real Proteus export variants require local qualification.

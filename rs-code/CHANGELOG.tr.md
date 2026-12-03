@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.18
+
+Etkileşimli montaj çalışma alanı: izdüşümlü referans bileşenler, düzenlenebilir konum, kamera, hat vurgulama ve uç denetçisi; şemayla saklanan yerleşim. Simülatörde salt okunur derleme kopyası ve sanal MCU pin renkleri. Otomatik elektrik bağlantısı, PCB rotalama veya analog simülasyon yoktur.
+
 ## 5.0.0-alpha.17
 
 Projeye özel Proteus bağlantısı, otomatik çalıştırma olmadan referansları açma, tıklanabilir pencere taraması, Windows uzun yol normalleştirme, kapalı köprüde işçi denetimi ve çevrimdışı ölçüm stüdyosu: sayısal CSV/TSV, tepe koruyan grafik, istatistik ve zaman imleçleri. Proteus dışa aktarım biçimleri yerel test gerektirir.

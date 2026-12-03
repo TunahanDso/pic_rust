@@ -23,6 +23,8 @@ pub struct Board{
  pub lcd:Lcd,pub lcd_address:u8,pub loads:Vec<Load>,pub external_limit_ma:Option<f32>,
  pub decoupling:bool,pub mclr_pullup:bool,pub i2c_pullups:bool,pub row_pulldowns:bool,
  pub crystal_caps:bool,pub notes:String,
+ #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+ pub layout:BTreeMap<String,[f32;2]>,
 }
 #[derive(Clone,Debug)]
 pub struct Finding{pub error:bool,pub code:&'static str,pub detail:String}
@@ -31,7 +33,7 @@ pub const PINS:[&str;40]=["MCLR/VPP","RA0","RA1","RA2","RA3","RA4","RA5","RE0","
 fn base_pins()->BTreeMap<u8,String>{[(1,"MCLR"),(11,"+5V"),(32,"+5V"),(12,"GND"),(31,"GND"),(13,"XTAL1"),(14,"XTAL2"),(39,"PGC"),(40,"PGD")].into_iter().map(|(p,n)|(p,n.into())).collect()}
 impl Board{
  pub fn new(profile:Profile)->Self{
-  let mut b=Self{schema_version:1,target:"pic16f887".into(),profile,clock_hz:4_000_000,pins:base_pins(),columns:[19,20,21,22],rows:[27,28,29,30],lcd:Lcd::JhdNative,lcd_address:0x3e,loads:vec![Load{name:"PIC16F887".into(),max_ma:None}],external_limit_ma:None,decoupling:true,mclr_pullup:true,i2c_pullups:true,row_pulldowns:true,crystal_caps:true,notes:"Design intent only; verify physical wiring and measured current before programming.".into()};
+  let mut b=Self{schema_version:1,target:"pic16f887".into(),profile,clock_hz:4_000_000,pins:base_pins(),columns:[19,20,21,22],rows:[27,28,29,30],lcd:Lcd::JhdNative,lcd_address:0x3e,loads:vec![Load{name:"PIC16F887".into(),max_ma:None}],external_limit_ma:None,decoupling:true,mclr_pullup:true,i2c_pullups:true,row_pulldowns:true,crystal_caps:true,layout:BTreeMap::new(),notes:"Design intent only; verify physical wiring and measured current before programming.".into()};
   match profile{Profile::Blink=>{b.pins.insert(19,"LED".into());b.loads.push(Load{name:"LED with series resistor".into(),max_ma:None});},Profile::Calculator=>{b.pins.insert(18,"SCL".into());b.pins.insert(23,"SDA".into());b.loads.push(Load{name:"LCD including backlight".into(),max_ma:None});b.loads.push(Load{name:"Keypad/pull resistors".into(),max_ma:None});b.sync_keypad();},Profile::Custom=>{}}
   b
  }
@@ -43,6 +45,7 @@ impl Board{
  pub fn shape(&self)->R<()>{
   if self.schema_version!=1||self.target!="pic16f887"||self.clock_hz!=4_000_000{return Err("Hardware schema 1 supports PIC16F887 DIP-40, XT 4 MHz only".into());}
   if self.pins.len()>40||self.pins.iter().any(|(p,n)|!(1..=40).contains(p)||n.len()>48||n.chars().any(char::is_control))||self.notes.len()>8192||self.loads.len()>64{return Err("Hardware document exceeds field limits or invalid pin".into());}
+  if self.layout.len()>64||self.layout.iter().any(|(id,xy)|id.is_empty()||id.len()>16||!id.bytes().all(|c|c.is_ascii_alphanumeric())||!xy[0].is_finite()||!xy[1].is_finite()||xy[0].abs()>100.||xy[1].abs()>80.){return Err("Invalid assembly layout".into());}
   if self.loads.iter().any(|l|l.name.trim().is_empty()||l.name.len()>96||l.name.chars().any(char::is_control)||l.max_ma.is_some_and(|v|!v.is_finite()||!(0.0..=10000.0).contains(&v)))||self.external_limit_ma.is_some_and(|v|!v.is_finite()||!(0.1..=10000.0).contains(&v)){return Err("Invalid current budget".into());}
   Ok(())
  }
@@ -189,7 +192,7 @@ pub fn build_check(p:&Project,source:&str)->R<Option<Board>>{
  b.source_check(source)?;Ok(Some(b))
 }
 #[derive(Default)]
-pub struct View{pub open:bool,pub proteus_requested:bool,pub project:Option<PathBuf>,pub board:Option<Board>,pub saved:Option<Board>,pub status:String,pub confirm_replace:bool,pub virtual_log:String}
+pub struct View{pub open:bool,pub proteus_requested:bool,pub project:Option<PathBuf>,pub board:Option<Board>,pub saved:Option<Board>,pub status:String,pub confirm_replace:bool,pub virtual_log:String,pub scene:crate::assembly_scene::View,pub scene_tab:usize}
 impl View{
  pub fn attach(&mut self,p:&Project){
   if self.project.as_ref()==Some(&p.path){return;}
@@ -214,7 +217,7 @@ pub enum Effect{None,Saved,Source(String)}
 pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
  let t=|en,tr_text|crate::loc(tr,en,tr_text);let mut effect=Effect::None;let mut open=view.open;
  let mut save_now=false;let mut reload=false;let mut imported=false;let mut export=false;let mut generate=false;let mut test=false;let mut reference=false;let mut report=false;
- egui::Window::new("RS Hardware Designer").open(&mut open).default_width(760.).max_height((ctx.screen_rect().height()-60.).max(200.)).vscroll(true).show(ctx,|ui|{
+ egui::Window::new(t("RS Hardware Designer","RS Donanım Tasarımcısı")).open(&mut open).default_width(760.).max_height((ctx.screen_rect().height()-60.).max(200.)).vscroll(true).show(ctx,|ui|{
   ui.horizontal_wrapped(|ui|{ui.heading(&p.manifest.name);if ui.button(t("Open Proteus Bridge","Proteus Köprüsünü aç")).clicked(){view.proteus_requested=true;}});ui.small(t("PIC16F887 DIP-40 design intent · no physical wiring detection or SPICE claim","PIC16F887 DIP-40 tasarım verisi · fiziksel kablo tespiti veya SPICE değildir"));
   if p.manifest.target!="pic16f887"{ui.colored_label(Color32::YELLOW,t("This first designer profile supports PIC16F887 only.","İlk tasarım profili yalnız PIC16F887 destekler."));return;}
   ui.horizontal_wrapped(|ui|{
@@ -228,7 +231,8 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
   ui.horizontal_wrapped(|ui|{ui.label(format!("{:?} · XT {} MHz",b.profile,b.clock_hz/1_000_000));if ui.button(t("Save schematic","Şemayı kaydet")).clicked(){save_now=true;}if ui.button(t("Export pin netlist CSV","Pin netlist CSV dışa aktar")).clicked(){export=true;}if ui.button(t("Assembly report / BOM","Montaj raporu / BOM")).clicked(){report=true;}});
   let findings=b.findings(&p.manifest.target);let errors=findings.iter().filter(|x|x.error).count();
   ui.horizontal_wrapped(|ui|{ui.group(|ui|{ui.small(t("Connected pins","Bağlı pinler"));ui.heading(b.pins.values().filter(|n|!n.is_empty()).count().to_string());});ui.group(|ui|{ui.small(t("ERC errors","ERC hataları"));ui.colored_label(if errors==0{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},errors.to_string());});ui.group(|ui|{ui.small(t("Load estimate","Yük tahmini"));ui.heading(b.total_ma().map(|v|format!("{v:.1} mA")).unwrap_or_else(||t("Unknown","Bilinmiyor").into()));});});
-  diagram(ui,b);
+  ui.horizontal_wrapped(|ui|{ui.selectable_value(&mut view.scene_tab,0,t("3D assembly","3D montaj"));ui.selectable_value(&mut view.scene_tab,1,t("Pin diagram","Pin şeması"));});
+  if view.scene_tab==0{if let Some((id,xy))=view.scene.show(ui,b,None,true,tr){b.layout.insert(id,xy);}if ui.button(t("Reset component positions","Bileşen konumlarını sıfırla")).clicked(){b.layout.clear();}}else{diagram(ui,b);}
   if b.profile==Profile::Calculator{
    ui.collapsing(t("Keypad & LCD mapping","Keypad ve LCD eşleme"),|ui|{
     let mut changed=false;
