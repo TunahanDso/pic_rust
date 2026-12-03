@@ -117,10 +117,36 @@ impl VoltageMismatch{
 pub fn power_error(output:&str)->Option<String>{
  let l=output.to_ascii_lowercase();
  if let Some(v)=voltage_mismatch(output){return Some(format!("{}\nDisconnect target power safely; check for shorts and excess load, disconnect LCD/backlight and other peripherals, use direct USB/data cable, or use one regulated external supply. Do not override the tool's voltage fault.",v.description()));}
+ if let Err(e)=validate_reported_vdd(output){return Some(e);}
  if l.contains("target circuit may require more power")||l.contains("target vdd is measured to be")||l.contains("target voltage is out of range")||l.contains("vdd voltage is too low")||l.contains("vdd voltage is too high"){
   return Some("Target VDD/power fault: stop and check supply, load and wiring; use a single external regulated source if needed. No actual voltage inferred.".into());
  }
  None
+}
+/// Evidence from a tool transcript, never a direct electrical measurement.
+#[derive(Clone,Debug,PartialEq)]
+pub struct DiagnosticFinding{pub category:&'static str,pub detail:String,pub action:String}
+pub fn diagnostic_findings(output:&str)->Vec<DiagnosticFinding>{
+ let mut findings=Vec::new();
+ if let Some(reason)=power_error(output){findings.push(DiagnosticFinding{category:"Target power / VDD",detail:reason,action:"Disconnect power before changing wiring. Isolate the MCU, inspect supply and ground, measure VDD at the PIC pins. Use a regulated external supply if unstable.".into()});}
+ if let Some((category,action))=fail_reason(output){findings.push(DiagnosticFinding{category,detail:"Recognized failure evidence in transcript; success is not established.".into(),action:action.into()});}
+ let l=output.to_ascii_lowercase();
+ if ["verify failed","verification failed","failed to verify","verify unsuccessful","verification mismatch"].iter().any(|p|l.contains(p))&&!findings.iter().any(|f|f.category=="Verify failed"){findings.push(DiagnosticFinding{category:"Verify failed",detail:"Verification failed or was blocked by an earlier fault. Firmware validity is not established.".into(),action:"Resolve the earlier fault and perform fresh physical diagnosis before verification.".into()});}
+ findings
+}
+/// Parse explicit measured-VDD statements only; do not treat setpoints or
+/// 'power enabled - VDD =' as measured values.
+pub fn measured_vdd(output:&str)->Option<f32>{
+ output.lines().filter_map(|line|{
+  let l=line.to_ascii_lowercase();
+  ["target vdd is measured to be ","measured target vdd: ","measured target vdd = ","measured vdd: ","measured vdd = "].iter().find_map(|marker|number_after(&l,marker))
+ }).last()
+}
+fn validate_reported_vdd(output:&str)->R<()>{
+ // A missing numeric measurement is not evidence of good or bad VDD.
+ // Explicit out-of-policy measurements are always a blocker.
+ for line in output.lines(){if let Some(v)=measured_vdd(line){if !(4.75..=5.25).contains(&v){return Err(format!("Programmer-reported measured VDD {v:.3} V outside 4.75–5.25 V lab policy. Stop and inspect power. No success asserted."));}}}
+ Ok(())
 }
 pub fn electrical_check(req:&Request)->R<Option<String>>{
  if !req.wiring{return Err("Confirm ICSP, common ground, only one power source and no competing IPE client.".into());}
@@ -189,6 +215,7 @@ fn run_step(exe:&Path,args:Vec<String>,seconds:u64,label:&str,log:&mut String,tx
 }
 fn require_clean(o:&Output)->R<()>{
  if let Some(reason)=power_error(&o.text){return Err(reason);}
+ validate_reported_vdd(&o.text)?;
  if let Some((title,advice))=fail_reason(&o.text){return Err(format!("{title}: {advice}"));}
  if !o.success{return Err(format!("IPECMD exit {:?}; inspect output. No operation success asserted.",o.code));}Ok(())
 }
@@ -353,5 +380,17 @@ mod tests{
   assert!(discovery_serial(&out(&format!("{log}2 PICkit4 S.No : ABCD1234\n")),"PK3").is_err());
   assert!(discovery_serial(&out(&format!("{log}Connection Failed.\n")),"PK3").is_err());
   assert!(discovery_serial(&Output{success:false,code:Some(99),text:log.into()},"PK3").is_err());
+ }
+
+ #[test]fn measured_vdd_evidence_and_multiple_faults(){
+  let log="PICkit 3 is trying to supply 5,000000 volts from the USB port, but the target VDD is measured to be 4,625000 volts.\nConnection Failed.\nVerify failed";
+  assert_eq!(measured_vdd(log),Some(4.625));
+  let f=diagnostic_findings(log);assert!(f.iter().any(|x|x.category=="Target power / VDD"));assert!(f.iter().any(|x|x.category=="Connection/USB error"));assert!(f.iter().any(|x|x.category=="Verify failed"));
+  assert_eq!(measured_vdd("Programmer to target power is enabled - VDD = 5.000000 volts."),None);
+  assert_eq!(measured_vdd("Measured target VDD: 4,98 V"),Some(4.98));
+  assert!(require_clean(&Output{success:true,code:Some(0),text:"Measured VDD: 4.60 V\nVerify Succeeded.".into()}).is_err());
+  assert!(require_clean(&Output{success:true,code:Some(0),text:"Measured VDD: 4.90 V\nVerify Succeeded.".into()}).is_ok());
+  assert!(validate_reported_vdd("Measured VDD: 4.60 V\nMeasured VDD: 5.00 V").is_err());
+  assert!(diagnostic_findings("No voltage evidence.").is_empty());
  }
 }

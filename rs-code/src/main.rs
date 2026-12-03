@@ -994,20 +994,14 @@ impl Ide {
                 if let Some(report)=&self.suite.program_report{
                     ui.colored_label(if report.ok{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},&report.summary);
                     ui.small(format!("{:?} | {} ms",report.mode,report.elapsed_ms));
-                    if let Some(v)=programmer::voltage_mismatch(&report.log){
-                        ui.colored_label(Color32::LIGHT_RED,v.description());
-                        ui.label(t("Reported by programmer, not measured independently by RS Code.","Programlayıcının bildirdiği ölçüm; RS Code bağımsız ölçmedi."));
-                    }
+                    if let Some((_,target_log))=report.log.split_once("=== Read physical Device ID"){show_program_diagnostics(ui,target_log);}
+                    else if !report.ok{ui.small(t("Target telemetry unavailable; inspect session result.","Hedef ölçümü yok; oturum sonucunu incele."));}
                     if report.ok&&matches!(report.mode,programmer::Mode::Program|programmer::Mode::Verify){ui.checkbox(&mut self.suite.program_runtime,t("Operator observed expected physical behavior (not measured by IDE)","Beklenen fiziksel davranışı gözlemledim (IDE ölçümü değildir)"));}
                     if ui.button(t("Save session report","Oturum raporunu kaydet")).clicked(){save_report=true;}
                 }
                 ui.collapsing(t("Analyze external MPLAB log (offline)","Harici MPLAB logunu analiz et (çevrimdışı)"),|ui|{
                     ui.add(egui::TextEdit::multiline(&mut self.suite.program_pasted_log).desired_rows(4).hint_text(t("Paste Microchip log here","Microchip logunu buraya yapıştır")));
-                    if let Some(v)=programmer::voltage_mismatch(&self.suite.program_pasted_log){
-                        ui.colored_label(Color32::LIGHT_RED,format!("{}: {:.3} V | {}: {:.3} V | Δ: {:.3} V",t("Requested","İstenen"),v.requested,t("Measured by tool","Araç ölçümü"),v.measured,v.requested-v.measured));
-                    }
-                    if let Some(reason)=programmer::power_error(&self.suite.program_pasted_log){ui.label(reason);}
-                    else if !self.suite.program_pasted_log.is_empty(){ui.small(t("No recognized voltage fault. This does not prove success.","Tanınan gerilim hatası yok. Bu, başarı kanıtı değildir."));}
+                    show_program_diagnostics(ui,&self.suite.program_pasted_log);
                 });
                 egui::ScrollArea::vertical().max_height(300.0).stick_to_bottom(true).show(ui,|ui|{ui.monospace(&self.suite.program_log);});
             });self.suite.programmer=open||busy;
@@ -1220,4 +1214,28 @@ impl eframe::App for Ide{
 fn main()->eframe::Result<()>{
     let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_app_id("Tunix RS Code 3").with_inner_size([1280.0,800.0]).with_min_inner_size([850.0,560.0]),..Default::default()};
     eframe::run_native(&format!("Tunix RS Code {IDE_VERSION}"),options,Box::new(|cc|Ok(Box::new(Ide::new(cc)))))
+}
+
+fn show_program_diagnostics(ui:&mut egui::Ui,log:&str){
+ if log.trim().is_empty(){return;}
+ ui.group(|ui|{
+  ui.strong("VDD / Hardware evidence");
+  if let Some(v)=programmer::voltage_mismatch(log){
+   ui.horizontal_wrapped(|ui|{
+    ui.label(format!("Setpoint: {:.3} V",v.requested));
+    ui.colored_label(egui::Color32::LIGHT_RED,format!("Measured: {:.3} V",v.measured));
+    ui.label(format!("Delta: {:+.0} mV",1000.0*(v.requested-v.measured)));
+   });
+   ui.small(v.description());
+  }else if let Some(v)=programmer::measured_vdd(log){
+   ui.label(format!("Last explicit tool-reported VDD: {v:.3} V"));
+  }else{ui.small("No explicit measured VDD in this transcript / Açık VDD ölçümü yok.");}
+  ui.small("Tool-reported evidence, not independent or continuous measurement / Araç raporu, bağımsız veya sürekli ölçüm değildir.");
+  let findings=programmer::diagnostic_findings(log);
+  if findings.is_empty(){ui.small("No recognized fault; not proof of success / Tanınan hata yok; başarı kanıtı değil.");}
+  for f in findings{
+   ui.separator();ui.colored_label(egui::Color32::LIGHT_RED,f.category);
+   ui.label(f.detail);ui.label(f.action);
+  }
+ });
 }
