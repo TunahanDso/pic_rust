@@ -50,7 +50,12 @@ impl Board{
   if self.loads.is_empty(){return None;}
   self.loads.iter().try_fold(0.0,|sum,l|l.max_ma.map(|v|sum+v))
  }
- pub fn probe_allowed(&self)->bool{self.profile==Profile::Blink&&self.total_ma().is_some_and(|v|v<=20.0)}
+ pub fn probe_allowed(&self)->bool{
+  self.profile==Profile::Blink&&self.loads.iter().any(|l|l.name=="PIC16F887"&&l.max_ma.is_some_and(|v|v>0.0))
+  &&self.loads.iter().any(|l|l.name=="LED with series resistor"&&l.max_ma.is_some_and(|v|v>0.0))
+  &&self.total_ma().is_some_and(|v|v<=20.0)
+  &&!self.findings(&self.target).iter().any(|f|f.error||f.code=="CUSTOM_NET")
+ }
  pub fn findings(&self,target:&str)->Vec<Finding>{
   let mut out=Vec::new();if let Err(e)=self.shape(){finding(&mut out,true,"SCHEMA",e);return out;}
   if self.target!=target{finding(&mut out,true,"TARGET","Hardware target differs from project target.");}
@@ -79,6 +84,19 @@ impl Board{
  }
  pub fn net_csv(&self)->String{
   let mut out=String::from("pin,signal,net\n");for (&p,n) in &self.pins{if !n.is_empty(){let signal=PINS.get(p.saturating_sub(1) as usize).unwrap_or(&"?");out.push_str(&format!("{p},{signal},\"{}\"\n",n.replace('"',"\"\"")));}}out
+ }
+ pub fn assembly_report(&self)->String{
+  let mut s=String::from("# RS Hardware Designer — assembly report\n\nDesign intent only. Verify every connection with the unpowered circuit, then measure VDD and current. No physical pass is asserted.\n\n");
+  s.push_str(&format!("Target: {} | XT {} Hz | {:?}\n\n## Bill of materials (reference design)\n\n- PIC16F887 DIP-40 ×1\n- 4 MHz crystal ×1, load capacitors ×2 (22 pF typical; verify crystal datasheet)\n- 100 nF decoupling ×2, 10 µF bulk ×1\n- 10 kΩ MCLR pull-up ×1\n- Regulated 5 V supply, PICkit/ICSP header, breadboard and wires\n",self.target,self.clock_hz,self.profile));
+  match self.profile{Profile::Blink=>s.push_str("- LED ×1, 330 Ω series resistor ×1\n"),Profile::Calculator=>s.push_str(&format!("- 4×4 passive keypad ×1; 10 kΩ row pull-down ×4\n- LCD {:?} at 7-bit 0x{:02X} ×1\n- 4.7 kΩ SCL/SDA pull-ups ×2 (check module already has pull-ups)\n",self.lcd,self.lcd_address)),Profile::Custom=>s.push_str("- Add custom components manually; their electrical behavior is not modeled.\n")}
+  s.push_str("\n## ICSP (power off when wiring)\n\n| PICkit | PIC16F887 |\n|---|---|\n| 1 VPP | 1 MCLR |\n| 2 VDD | 11 and 32 |\n| 3 VSS | 12 and 31 |\n| 4 PGD | 40 RB7 |\n| 5 PGC | 39 RB6 |\n| 6 AUX | NC |\n\nUse only one target supply. Never enable PICkit power when external VDD is connected.\n\n## Pin netlist\n\n");
+  s.push_str("    ");s.push_str(&self.net_csv().replace('\n',"\n    "));s.push_str("\n\n## Power budget (user-supplied bounds, not measurements)\n\n");
+  for l in &self.loads{s.push_str(&format!("- {}: {}\n",l.name,l.max_ma.map(|v|format!("{v:.1} mA")).unwrap_or("unknown".into())));}
+  s.push_str(&format!("\nTotal: {}\n\n## ERC\n\n",self.total_ma().map(|v|format!("{v:.1} mA")).unwrap_or("unknown".into())));
+  for f in self.findings(&self.target){s.push_str(&format!("- {} {}: {}\n",if f.error{"ERROR"}else{"WARNING"},f.code,f.detail));}
+  s.push_str("\n## Physical acceptance (manual)\n\n- [ ] Both VDD/VSS pairs, MCLR, crystal, decoupling checked\n- [ ] Supply measured; current within supply limits\n- [ ] PICkit enumerated; actual Device ID matched\n- [ ] Current F5 HEX programmed and independently verified\n- [ ] Runtime function observed on real hardware\n");
+  if self.profile==Profile::Calculator{s.push_str("- [ ] LCD protocol/address and backpack mapping confirmed\n- [ ] 12*56# = 68; 99*99# = 198; invalid fourth-column key handled\n");}
+  s.push_str("\n## Notes\n\n");s.push_str(&self.notes);s
  }
  pub fn decode(&self)->R<String>{
   if self.columns.iter().any(|p|!(19..=22).contains(p))||self.rows.iter().any(|p|!(27..=30).contains(p)){return Err("Keypad mapping outside PORTD".into());}
@@ -127,7 +145,7 @@ impl Board{
 }
 fn safe_dir(p:&Project,create:bool)->R<PathBuf>{
  let dir=p.root().join("hardware");
- if !dir.exists(){if !create{return Ok(dir);}fs::create_dir(&dir).map_err(|e|e.to_string())?;}
+ match fs::symlink_metadata(&dir){Ok(_)=>{},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{if !create{return Ok(dir);}fs::create_dir(&dir).map_err(|e|e.to_string())?;},Err(e)=>return Err(e.to_string())}
  let meta=fs::symlink_metadata(&dir).map_err(|e|e.to_string())?;
  if !meta.is_dir()||meta.file_type().is_symlink()||dir.canonicalize().map_err(|e|e.to_string())?.parent()!=Some(p.root()){return Err("Hardware directory is not a regular project-local directory".into());}
  Ok(dir)
@@ -151,6 +169,17 @@ pub fn save(p:&Project,b:&Board)->R<()>{
  let json=serde_json::to_string_pretty(b).map_err(|e|e.to_string())?;
  let mut temp=tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e|e.to_string())?;
  temp.write_all(json.as_bytes()).map_err(|e|e.to_string())?;temp.as_file().sync_all().map_err(|e|e.to_string())?;temp.persist(&path).map_err(|e|e.to_string())?;Ok(())
+}
+pub fn attach_reference(p:&Project,source:&Path)->R<PathBuf>{
+ let ext=source.extension().and_then(|e|e.to_str()).unwrap_or("").to_ascii_lowercase();
+ if !["pdsprj","dsn","pdf","png","jpg","jpeg"].contains(&ext.as_str()){return Err("Reference must be Proteus .pdsprj/.dsn, PDF or image".into());}
+ let m=fs::symlink_metadata(source).map_err(|e|e.to_string())?;if !m.is_file()||m.file_type().is_symlink()||m.len()>32*1024*1024{return Err("Reference must be regular file <=32 MiB".into());}
+ let dir=safe_dir(p,true)?;let dest=dir.join(format!("reference.{ext}"));
+ let mut input=fs::File::open(source).map_err(|e|e.to_string())?.take(32*1024*1024+1);
+ let mut temp=tempfile::NamedTempFile::new_in(&dir).map_err(|e|e.to_string())?;
+ if std::io::copy(&mut input,&mut temp).map_err(|e|e.to_string())?>32*1024*1024{return Err("Reference too large".into());}
+ temp.persist_noclobber(&dest).map_err(|e|format!("Reference already exists or cannot be saved: {e}"))?;
+ Ok(dest)
 }
 pub fn import(path:&Path)->R<Board>{let b:Board=serde_json::from_str(&read_bounded(path)?).map_err(|e|e.to_string())?;b.shape()?;Ok(b)}
 pub fn build_check(p:&Project,source:&str)->R<Option<Board>>{
@@ -184,7 +213,7 @@ fn diagram(ui:&mut egui::Ui,b:&Board){
 pub enum Effect{None,Saved,Source(String)}
 pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
  let t=|en,tr_text|crate::loc(tr,en,tr_text);let mut effect=Effect::None;let mut open=view.open;
- let mut save_now=false;let mut reload=false;let mut imported=false;let mut export=false;let mut generate=false;let mut test=false;
+ let mut save_now=false;let mut reload=false;let mut imported=false;let mut export=false;let mut generate=false;let mut test=false;let mut reference=false;let mut report=false;
  egui::Window::new("RS Hardware Designer").open(&mut open).default_width(760.).max_height((ctx.screen_rect().height()-60.).max(200.)).vscroll(true).show(ctx,|ui|{
   ui.heading(&p.manifest.name);ui.small(t("PIC16F887 DIP-40 design intent · no physical wiring detection or SPICE claim","PIC16F887 DIP-40 tasarım verisi · fiziksel kablo tespiti veya SPICE değildir"));
   if p.manifest.target!="pic16f887"{ui.colored_label(Color32::YELLOW,t("This first designer profile supports PIC16F887 only.","İlk tasarım profili yalnız PIC16F887 destekler."));return;}
@@ -196,7 +225,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
   ui.small(t("Template/load actions replace the draft, not saved files. Save is explicit.","Şablon/yükleme taslağı değiştirir, kayıtlı dosyayı değil. Kaydetme açık onaylıdır."));
   let Some(b)=&mut view.board else{ui.label(t("Select a template or import a schematic.","Bir şablon seç veya şema içe aktar."));ui.label(&view.status);return;};
   ui.separator();
-  ui.horizontal_wrapped(|ui|{ui.label(format!("{:?} · XT {} MHz",b.profile,b.clock_hz/1_000_000));if ui.button(t("Save schematic","Şemayı kaydet")).clicked(){save_now=true;}if ui.button(t("Export pin netlist CSV","Pin netlist CSV dışa aktar")).clicked(){export=true;}});
+  ui.horizontal_wrapped(|ui|{ui.label(format!("{:?} · XT {} MHz",b.profile,b.clock_hz/1_000_000));if ui.button(t("Save schematic","Şemayı kaydet")).clicked(){save_now=true;}if ui.button(t("Export pin netlist CSV","Pin netlist CSV dışa aktar")).clicked(){export=true;}if ui.button(t("Assembly report / BOM","Montaj raporu / BOM")).clicked(){report=true;}});
   diagram(ui,b);
   if b.profile==Profile::Calculator{
    ui.collapsing(t("Keypad & LCD mapping","Keypad ve LCD eşleme"),|ui|{
@@ -225,7 +254,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
   });
   ui.collapsing(t("Power budget — worst case mA","Güç bütçesi — en kötü durum mA"),|ui|{
    let mut remove=None;
-   for (i,l) in b.loads.iter_mut().enumerate(){ui.horizontal_wrapped(|ui|{ui.text_edit_singleline(&mut l.name);let mut known=l.max_ma.is_some();if ui.checkbox(&mut known,t("Known","Biliniyor")).changed(){l.max_ma=if known{Some(0.)}else{None};}if let Some(v)=&mut l.max_ma{ui.add(egui::DragValue::new(v).range(0.0..=10000.0).suffix(" mA"));}if ui.small_button("×").clicked(){remove=Some(i);}});}
+   for (i,l) in b.loads.iter_mut().enumerate(){ui.horizontal_wrapped(|ui|{ui.text_edit_singleline(&mut l.name);let mut known=l.max_ma.is_some();if ui.checkbox(&mut known,t("Known","Biliniyor")).changed(){l.max_ma=if known{Some(1.)}else{None};}if let Some(v)=&mut l.max_ma{ui.add(egui::DragValue::new(v).range(0.0..=10000.0).suffix(" mA"));}if ui.small_button("×").clicked(){remove=Some(i);}});}
    if let Some(i)=remove{b.loads.remove(i);}
    if b.loads.len()<64&&ui.button(t("Add load","Yük ekle")).clicked(){b.loads.push(Load{name:"Component".into(),max_ma:None});}
    let mut known=b.external_limit_ma.is_some();if ui.checkbox(&mut known,t("External supply rating known","Harici kaynak kapasitesi biliniyor")).changed(){b.external_limit_ma=if known{Some(100.)}else{None};}
@@ -233,7 +262,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
    ui.label(format!("Worst-case estimate: {}",b.total_ma().map(|v|format!("{v:.1} mA")).unwrap_or("unknown".into())));
    ui.label(if b.probe_allowed(){t("Eligible for probe-power policy; physical checks still required.","PICkit güç politikasına uygun; fiziksel kontrol yine gerekli.")}else{t("Use external power; probe-power eligibility not established.","Harici besleme kullan; PICkit besleme uygunluğu doğrulanmadı.")});
   });
-  ui.collapsing(t("Assembly notes / external schematic reference","Montaj notları / harici şema referansı"),|ui|{ui.text_edit_multiline(&mut b.notes);ui.small(t("Proteus file may be referenced here; native .pdsprj parsing is not implemented.","Proteus dosyasını burada referansla; yerel .pdsprj ayrıştırma henüz yok."));});
+  ui.collapsing(t("Assembly notes / external schematic reference","Montaj notları / harici şema referansı"),|ui|{ui.text_edit_multiline(&mut b.notes);if ui.button(t("Attach Proteus / PDF / image reference","Proteus / PDF / görsel referansı ekle")).clicked(){reference=true;}ui.small(t("Copies reference into hardware/ without parsing or overwriting. Native Proteus parsing is not implemented.","Referansı hardware/ içine kopyalar; ayrıştırmaz, üzerine yazmaz. Proteus yerel ayrıştırması henüz yok."));});
   ui.separator();ui.strong("ERC / design checks");
   let findings=b.findings(&p.manifest.target);
   if findings.is_empty(){ui.label(t("No modeled rule violations; physical verification still required.","Modellenen kural ihlali yok; fiziksel doğrulama yine gerekli."));}
@@ -249,6 +278,8 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
  if imported{if let Some(path)=rfd::FileDialog::new().add_filter("Open schematic JSON",&["json"]).pick_file(){match import(&path){Ok(b)=>{view.board=Some(b);view.status="Imported draft; save explicitly".into();view.virtual_log.clear();view.confirm_replace=false;},Err(e)=>view.status=e}}}
  if save_now{if let Some(b)=&view.board{match save(p,b){Ok(())=>{view.saved=Some(b.clone());view.status=format!("Saved {FILE}");effect=Effect::Saved;},Err(e)=>view.status=e}}}
  if export{if let Some(b)=&view.board{if let Some(path)=rfd::FileDialog::new().set_file_name("pin-netlist.csv").save_file(){view.status=match fs::write(path,b.net_csv()){Ok(())=>"CSV exported".into(),Err(e)=>e.to_string()};}}}
+ if reference{if let Some(path)=rfd::FileDialog::new().add_filter("Schematic reference",&["pdsprj","dsn","pdf","png","jpg","jpeg"]).pick_file(){view.status=match attach_reference(p,&path){Ok(p)=>format!("Reference copied to {} (not parsed)",p.display()),Err(e)=>e};}}
+ if report{if let Some(b)=&view.board{if let Some(path)=rfd::FileDialog::new().set_file_name("assembly-report.md").save_file(){view.status=match fs::write(path,b.assembly_report()){Ok(())=>"Assembly report exported".into(),Err(e)=>e.to_string()};}}}
  if generate{if let Some(b)=&view.board{match b.source(){Ok(source)=>{effect=Effect::Source(source);view.confirm_replace=false;view.status="Generated source sent to editor; save and build F5".into();},Err(e)=>view.status=e}}}
  if test{if let Some(b)=&view.board{view.virtual_log=match b.virtual_keypad(){Ok(s)=>s,Err(e)=>format!("FAIL: {e}")};}}
  effect
@@ -257,8 +288,9 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
 mod tests{
  use super::*;
  #[test]fn reversed_mapping_and_generation(){let mut b=Board::new(Profile::Calculator);b.columns.reverse();b.sync_keypad();let src=b.source().unwrap();assert!(src.contains("if raw == 24 { key = 49; }"));assert!(src.contains("if raw == 130 { key = 35; }"));assert!(b.source_check(JHD).is_err());assert!(b.source_check(&src).is_ok());assert!(rustpic::build(&src,"pic16f887",4_000_000).is_ok());b.lcd=Lcd::Pcf8574;b.lcd_address=0x27;let src=b.source().unwrap();assert!(src.contains("send_byte(78);"));assert!(rustpic::build(&src,"pic16f887",4_000_000).is_ok());}
- #[test]fn electrical_errors_and_power(){let mut b=Board::new(Profile::Calculator);assert!(!b.findings("pic16f887").iter().any(|f|f.error));assert_eq!(b.total_ma(),None);assert!(!b.probe_allowed());b.pins.insert(11,"GND".into());b.columns=[19,19,21,22];b.sync_keypad();b.i2c_pullups=false;assert!(b.findings("pic16f887").iter().filter(|f|f.error).count()>=3);let mut b=Board::new(Profile::Blink);for l in &mut b.loads{l.max_ma=Some(5.);}assert!(b.probe_allowed());b.external_limit_ma=Some(9.);assert!(b.findings("pic16f887").iter().any(|f|f.code=="POWER_OVER_BUDGET"));}
+ #[test]fn electrical_errors_and_power(){let mut b=Board::new(Profile::Calculator);assert!(!b.findings("pic16f887").iter().any(|f|f.error));assert_eq!(b.total_ma(),None);assert!(!b.probe_allowed());b.pins.insert(11,"GND".into());b.columns=[19,19,21,22];b.sync_keypad();b.i2c_pullups=false;assert!(b.findings("pic16f887").iter().filter(|f|f.error).count()>=3);let mut b=Board::new(Profile::Blink);for l in &mut b.loads{l.max_ma=Some(5.);}assert!(b.probe_allowed());assert!(b.assembly_report().contains("ICSP"));b.loads.remove(0);assert!(!b.probe_allowed());b.loads.push(Load{name:"PIC16F887".into(),max_ma:Some(5.)});b.external_limit_ma=Some(9.);assert!(b.findings("pic16f887").iter().any(|f|f.code=="POWER_OVER_BUDGET"));}
  #[test]fn old_project_and_roundtrip(){let d=tempfile::tempdir().unwrap();let p=Project::create(d.path(),"hwtest",BLINK).unwrap();assert!(build_check(&p,BLINK).unwrap().is_none());let b=Board::new(Profile::Blink);save(&p,&b).unwrap();assert_eq!(load(&p).unwrap(),Some(b.clone()));assert_eq!(build_check(&p,BLINK).unwrap(),Some(b.clone()));assert!(build_check(&p,"fn main(){}").is_err());save(&p,&b).unwrap();fs::write(p.root().join(FILE),"bad json").unwrap();assert!(build_check(&p,BLINK).is_err());}
  #[test]fn isolated_keypad_machine(){let mut b=Board::new(Profile::Calculator);assert!(b.virtual_keypad().unwrap().contains("16/16"));b.columns.reverse();b.rows.reverse();b.sync_keypad();assert!(b.virtual_keypad().unwrap().contains("16/16"));}
+ #[test]fn reference_copy_no_overwrite(){let d=tempfile::tempdir().unwrap();let p=Project::create(d.path(),"hwtest",BLINK).unwrap();let source=d.path().join("reference.pdsprj");fs::write(&source,b"opaque").unwrap();let dest=attach_reference(&p,&source).unwrap();assert_eq!(fs::read(dest).unwrap(),b"opaque");assert!(attach_reference(&p,&source).is_err());}
  #[cfg(unix)]#[test]fn symlink_rejected(){let d=tempfile::tempdir().unwrap();let p=Project::create(d.path(),"hwtest",BLINK).unwrap();let outside=tempfile::tempdir().unwrap();std::os::unix::fs::symlink(outside.path(),p.root().join("hardware")).unwrap();assert!(save(&p,&Board::new(Profile::Blink)).is_err());assert!(load(&p).is_err());}
 }

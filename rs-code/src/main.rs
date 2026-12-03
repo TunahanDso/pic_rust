@@ -182,13 +182,14 @@ impl Ide {
     }
     fn refresh(&mut self){self.files=self.project.as_ref().map(Project::sources).unwrap_or_default();}
     fn attach_project(&mut self,p:Project)->R<()>{
+        if self.hardware.dirty(){self.hardware.open=true;return Err("Save or reload hardware draft before changing project".into());}
         self.lab.stream=None;
         let entry=p.entry()?;self.open_doc(&entry)?;
         self.selected_target=p.manifest.target.clone();
         self.settings.recent.retain(|x|x!=&p.path);
         self.settings.recent.insert(0,p.path.clone());self.settings.recent.truncate(10);
         self.log(format!("Project {} v{}",p.manifest.name,p.manifest.version),false);
-        if self.hardware.dirty(){self.log("Previous unsaved hardware draft discarded on project change",false);}self.hardware=hardware::View::default();self.project=Some(p);self.refresh();self.invalidate();Ok(())
+        self.hardware=hardware::View::default();self.project=Some(p);self.refresh();self.invalidate();Ok(())
     }
     fn load_project(&mut self,path:&Path)->R<()>{self.attach_project(Project::open(path)?)}
     fn file_dialog(&self)->FileDialog{
@@ -309,7 +310,8 @@ impl Ide {
             Action::NewProject=>{self.new_target=self.selected_target.clone();self.new_project=true;Ok(())}
             Action::OpenFile=>{if let Some(p)=self.file_dialog().add_filter("Rust source",&["rs"]).pick_file(){self.open_doc(&p).map(|_|())}else{Ok(())}}
             Action::OpenProject=>{if let Some(p)=self.file_dialog().add_filter("Tunix Rust project",&["trs"]).pick_file(){self.load_project(&p)}else{Ok(())}}
-            Action::CloseProject=>{self.lab.stream=None;if self.hardware.dirty(){self.log("Unsaved hardware draft discarded",false);}self.hardware=hardware::View::default();self.project=None;self.selected_target=rustpic::TARGET.into();self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
+            Action::CloseProject if self.hardware.dirty()=>{self.hardware.open=true;Err("Save or reload hardware draft before closing project".into())}
+            Action::CloseProject=>{self.lab.stream=None;self.hardware=hardware::View::default();self.project=None;self.selected_target=rustpic::TARGET.into();self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
             Action::Save=>self.save_doc(self.active,false).map(|_|()),
             Action::SaveAs=>self.save_doc(self.active,true).map(|_|()),
             Action::SaveAll=>self.save_all().map(|_|()),
@@ -937,6 +939,7 @@ impl Ide {
             let mut open=true;let mut choose=false;let mut scan=false;let mut run=None;let mut save_report=false;
             let busy=self.suite.program_job.is_some();
             let output=self.artifact.as_ref().and_then(|a|a.output.as_ref().map(|p|(a.build.target.clone(),p.clone(),a.build.hex.clone())));
+            let hardware_electrical=match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty(),Err(_)=>false},None=>true};
             let hardware_ready=match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_none_or(|a|a.hardware.is_none()),Err(_)=>false},None=>true};
             let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
             egui::Window::new("RS Hardware Diagnostics / Programmer").open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
@@ -969,7 +972,7 @@ impl Ide {
                     ui.small(t("4.75–5.25 V measured write policy; diagnosis with probe power can start without a reading. Never enter guessed voltage.","Yazma politikası: ölçülen 4,75–5,25 V. PICkit beslemeli teşhis ölçüm girmeden başlayabilir. Tahmini voltaj girme."));
                     let check=|mode|programmer::electrical_check(&programmer::Request{exe:PathBuf::new(),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex:None,voltage:self.suite.program_voltage.clone(),tool_power:self.suite.program_tool_power,setpoint:self.suite.program_setpoint.clone(),low_load:self.suite.program_low_load,wiring:self.suite.program_wiring,confirmed:false,release:false}).is_ok();
                     let base=!self.suite.ipe_path.is_empty()&&rustpic::device_info(&self.selected_target).is_some();
-                    let enabled=base&&check(programmer::Mode::Program);
+                    let enabled=base&&hardware_electrical&&check(programmer::Mode::Program);
                     if ui.add_enabled(base&&check(programmer::Mode::Diagnose),egui::Button::new(t("Diagnose / read physical Device ID","Teşhis / fiziksel Device ID oku"))).clicked(){run=Some(programmer::Mode::Diagnose);}
                     ui.separator();ui.strong(t("3 / Firmware & authorization","3 / Firmware ve onay"));
                     if !hardware_ready{ui.colored_label(Color32::LIGHT_RED,t("Hardware model changed, invalid, or incompatible with selected power. Save model and rebuild F5.","Donanım modeli değişti, geçersiz veya besleme seçimiyle uyumsuz. Şemayı kaydet ve F5 ile derle."));}
@@ -1181,7 +1184,8 @@ impl eframe::App for Ide{
             egui::CentralPanel::default().show(ctx,|ui|{ui.vertical_centered(|ui|{ui.heading("RS Hardware Diagnostics");ui.label(loc(self.settings.turkish,"Programming session active — workspace locked","Programlama oturumu aktif — çalışma alanı kilitli"));});});
             self.suite_windows(ctx);return;
         }
-        if ctx.input(|i|i.viewport().close_requested()) && !self.allow_exit && self.docs.iter().any(Doc::dirty){
+        if ctx.input(|i|i.viewport().close_requested())&&self.hardware.dirty(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.hardware.open=true;self.hardware.status="Save schematic or reload saved version before exiting".into();}
+        else if ctx.input(|i|i.viewport().close_requested()) && !self.allow_exit && self.docs.iter().any(Doc::dirty){
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close=Some(CloseAction::Exit);
         }
         if self.close.is_none()&&!self.new_project&&self.editing_manifest.is_none()&&!self.palette&&!self.shell.trust_open{

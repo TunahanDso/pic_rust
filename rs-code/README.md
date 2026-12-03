@@ -83,3 +83,7 @@ In the PIC simulator load a successful build, expand **3D PIC**, run or step, th
 ## Hardware diagnostics (5.0.0-alpha.2)
 
 See [safe PIC programming](docs/hardware-diagnostics.md). The new panel supersedes the original raw programmer bridge. PICkit hardware validation remains pending.
+
+## Hardware Designer (v5.0.0-alpha.5)
+
+Project-local PIC16F887 design model, ERC, source generation, logical pin diagram, current budget, isolated virtual keypad tests, BOM and assembly report, open JSON/CSV exchange and opaque Proteus attachments. See [Hardware Designer](docs/hardware-designer.md). Physical validation remains pending.
