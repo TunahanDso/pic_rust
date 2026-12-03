@@ -185,10 +185,11 @@ pub fn electrical_check(req:&Request)->R<Option<String>>{
   if !req.low_load{return Err("PICkit power requires isolated low-current target; disconnect LCD/backlight, motors and external supplies. Confirm load below 30 mA (RS Code policy <=20 mA).".into());}
   let v=req.setpoint.trim().replace(',',".").parse::<f32>().map_err(|_|"Enter requested PICkit voltage")?;
   if !v.is_finite()||!(4.75..=5.0).contains(&v){return Err("PICkit requested voltage must be 4.75–5.00 V for this 5 V lab profile.".into());}
-  // A probe-powered board may be unpowered before the first connection.
-  // Diagnosis is read-only; all later memory operations require real measurement.
-  if req.mode!=Mode::Diagnose{
-   let measured=req.voltage.trim().replace(',',".").parse::<f32>().map_err(|_|"Measure VDD during powered diagnosis before any memory operation")?;
+  // IPECMD/PICkit manages target power and performs its own voltage checks.
+  // A manual reading is optional for probe power; if supplied it must be valid.
+  // The tool setpoint is never substituted for a measurement.
+  if !req.voltage.trim().is_empty(){
+   let measured=req.voltage.trim().replace(',',".").parse::<f32>().map_err(|_|"Optional measured VDD is invalid; clear the entry or enter a real measurement")?;
    if !measured.is_finite()||!(4.75..=5.25).contains(&measured)||(measured-v).abs()>0.25{return Err("Measured VDD must be 4.75–5.25 V and within 0.25 V of setpoint; use external supply if unstable.".into());}
   }
   Ok(Some(format!("-W{v:.2}")))
@@ -278,7 +279,7 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  let power_arg=if req.mode!=Mode::Discover{
   let arg=electrical_check(&req)?;
   if req.mode.writes()&&!req.confirmed{return Err("Explicit write/erase authorization required".into());}
-  if let Some(flag)=&arg{append(log,tx,&format!("PICkit 3 power requested: {flag}; isolated <=20 mA target attested. Manual measured VDD entry: {:?}. Not an automatic measurement.",req.voltage));}
+  if let Some(flag)=&arg{append(log,tx,&format!("PICkit 3 power requested: {flag}; isolated <=20 mA target attested. IPECMD-managed voltage protection active; manual reading {}. No independent continuous voltage measurement.",if req.voltage.trim().is_empty(){"not supplied".into()}else{format!("supplied by operator: {:?}",req.voltage)}));}
   else{append(log,tx,&format!("External supply; MANUAL measured VDD entry {:?}. Not an automatic measurement.",req.voltage));}
   arg
  }else{None};
@@ -313,7 +314,7 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  let mut args=common.clone();args.push("-I".into());
  let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;require_clean(&id)?;
  append(log,tx,&identity_evidence(&id.text,&req.target)?);
- if req.mode==Mode::Diagnose{return Ok("Programmer and device ID passed. No memory write requested. Requested power is not proof of measured VDD; measure target while powered before writing.".into());}
+ if req.mode==Mode::Diagnose{return Ok(if req.tool_power{"Programmer and device ID passed. No memory write requested. PICkit/IPECMD manages target power; no independent numeric VDD measurement is implied. Manual measurement optional.".into()}else{"Programmer and device ID passed. No memory write requested. External supply measurement is operator-reported.".into()});}
  // No write for ambiguous or stale images; write the immutable session copy.
  if req.mode==Mode::Erase{
   let mut args=common;args.push("-E".into());let o=step(&exe,args,180,"Explicit erase",log,tx)?;require_clean(&o)?;
@@ -383,7 +384,16 @@ mod tests{
   let mut probe=req.clone();probe.tool_power=true;probe.low_load=true;probe.mode=Mode::Diagnose;probe.voltage.clear();
   let (r,calls)=case(probe.clone(),vec![help,discovery,"Device ID: 0x2083"]);assert!(r.is_ok(),"{r:?}");assert_eq!(calls.len(),3);assert!(calls[2].contains(&"-W4.75".into()));
   let (r,calls)=case(probe.clone(),vec![help,discovery,"PICkit 3 is trying to supply 5,000000 volts from the USB port, but the target VDD is measured to be 4,625000 volts.\nConnection Failed."]);assert!(r.unwrap_err().contains("4.625 V"));assert_eq!(calls.len(),3);
-  probe.mode=Mode::Program;let (r,calls)=case(probe.clone(),vec![]);assert!(r.is_err());assert!(calls.is_empty());
+  probe.mode=Mode::Program;
+  let physical="Programmer to target power is enabled - VDD = 4,750000 volts.\nTarget device PIC16F887 found.\nDevice Revision ID = 2\nOperation Succeeded";
+  let (r,calls)=case(probe.clone(),vec![help,discovery,physical,"Program Succeeded.","Verify Succeeded."]);assert!(r.is_ok(),"{r:?}");assert_eq!(calls.len(),5);assert!(calls[3].contains(&"-OV".into()));
+  assert!(calls[2..].iter().all(|a|a.contains(&"-W4.75".into())));
+  let fault="PICkit 3 is trying to supply 5,000000 volts from the USB port, but the target VDD is measured to be 4,625000 volts.\nConnection Failed.";
+  let (r,calls)=case(probe.clone(),vec![help,discovery,fault]);assert!(r.is_err());assert_eq!(calls.len(),3);assert!(!calls.iter().flatten().any(|a|a=="-M"));
+  let (r,calls)=case(probe.clone(),vec![help,discovery,physical,"Program Succeeded.",fault]);assert!(r.is_err());assert_eq!(calls.len(),5);
+  let (r,calls)=case(probe.clone(),vec![help,discovery,physical,"Measured VDD: 4.625 V\nProgram Succeeded."]);assert!(r.is_err());assert_eq!(calls.len(),4);
+  let mut read=probe.clone();read.mode=Mode::Verify;let (r,calls)=case(read,vec![help,discovery,physical,"Verify Succeeded."]);assert!(r.is_ok());assert_eq!(calls.len(),4);
+  let mut external=req.clone();external.voltage.clear();let (r,calls)=case(external,vec![]);assert!(r.is_err());assert!(calls.is_empty());
   probe.voltage="4.625".into();let (r,calls)=case(probe.clone(),vec![]);assert!(r.is_err());assert!(calls.is_empty());
   probe.voltage="4.80".into();let (r,calls)=case(probe.clone(),vec![help,discovery,"Device ID: 0x2083","Program Succeeded.","Verify Succeeded."]);assert!(r.is_ok(),"{r:?}");assert!(calls[2..].iter().all(|args|args.contains(&"-W4.75".into())));
   probe.low_load=false;let (r,calls)=case(probe,vec![]);assert!(r.is_err());assert!(calls.is_empty());
