@@ -44,7 +44,7 @@ impl View{
   });
   ui.group(|ui|{
    ui.strong(t("2. External circuit","2. Harici devre"));
-   if ui.button(t("Select .pdsprj / .dsn reference"," .pdsprj / .dsn referansı seç")).clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Proteus", &["pdsprj","dsn"]).pick_file(){self.native=Some(p);}}
+   if ui.button(t("Select .pdsprj / .dsn reference"," .pdsprj / .dsn referansı seç")).clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Proteus", &["pdsprj","dsn"]).pick_file(){self.native=Some(p);self.automation.invalidate_selection();}}
    if let Some(p)=&self.native{ui.monospace(p.display().to_string());if ui.button(t("Copy project path","Proje yolunu kopyala")).clicked(){ctx.copy_text(p.display().to_string());}}
    if ui.button(t("Import exported SDF / PADS ASCII","Dışa aktarılmış SDF / PADS ASCII içe aktar")).clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Netlist",&["sdf","net","asc","txt"]).pick_file(){match read_netlist(&p){Ok(n)=>{self.nets=n;self.netlist=Some(p);self.status=t("Netlist loaded","Netlist yüklendi").into();},Err(e)=>self.status=e}}}
    if let Some(p)=&self.netlist{ui.small(p.display().to_string());}

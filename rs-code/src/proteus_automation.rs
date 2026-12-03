@@ -14,7 +14,7 @@ fn backup(p:&Path)->Result<PathBuf,String>{
  let mut input=std::fs::File::open(&p).map_err(|e|e.to_string())?;
  if input.metadata().map_err(|e|e.to_string())?.len()>256*1024*1024{return Err("Project exceeds backup limit (256 MiB).".into());}
  let mut out=tempfile::Builder::new().prefix(&format!("{name}.rs-backup-")).suffix(".pdsbak").tempfile_in(parent).map_err(|e|e.to_string())?;
- let n=std::io::copy(&mut input.by_ref().take(256*1024*1024+1),&mut out).map_err(|e|e.to_string())?;
+ let n=std::io::copy(&mut Read::by_ref(&mut input).take(256*1024*1024+1),&mut out).map_err(|e|e.to_string())?;
  if n>256*1024*1024{return Err("Project changed or exceeds backup limit.".into());}
  out.flush().map_err(|e|e.to_string())?;out.as_file().sync_all().map_err(|e|e.to_string())?;
  let (_,path)=out.keep().map_err(|e|e.to_string())?;Ok(path)
@@ -41,6 +41,7 @@ fn execute(env:Vec<(&'static str,String)>)->String{
  })();run.unwrap_or_else(|e|e)
 }
 impl View{
+ pub fn invalidate_selection(&mut self){self.approved=false;self.title.clear();self.dialog.clear();self.field.clear();self.clock_id.clear();}
  #[cfg(windows)]
  fn start(&mut self,op:&str,project:Option<&Path>,hex:Option<&Path>,clock_hz:Option<u32>)->Result<(),String>{
  if self.job.is_some(){return Err("Automation already active.".into());}
