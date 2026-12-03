@@ -99,12 +99,12 @@ fn fail_reason(output:&str)->Option<(&'static str,&'static str)>{
  let cases=[
  (&["overcurrent","over current","short circuit"][..],"Electrical fault","Power off immediately; check shorts and wiring before reconnecting."),
  (&["invalid device id","device id mismatch","does not match the expected","wrong device","device id does not match"][..],"Device ID error","Check actual PIC marking, RB6/PGC, RB7/PGD, MCLR/VPP and both VDD/VSS pairs."),
- (&["target device was not found","target not found","target device not found","target voltage too low","target voltage too high","target device is not powered","target is not powered","no target power","vdd voltage"][..],"Target supply/connection error","Measure VDD to VSS with multimeter; use one external supply and common ground."),
+ (&["target device was not found","target not found","target device not found","target voltage too low","target voltage too high","target device is not powered","target is not powered","no target power"][..],"Target supply/connection error","Measure VDD to VSS with multimeter; use one external supply and common ground."),
  (&["firmware mismatch","firmware download failed","failed to download firmware","firmware update failed","invalid firmware"][..],"Programmer firmware error","Close other tools and consult Microchip's supported recovery procedure; no automatic firmware flash."),
  (&["unsupported programmer","not supported","unsupported tool","unknown option","invalid option","unrecognized option"][..],"Tool/version incompatibility","Use supported IPE and inspect the installed CLI help."),
  (&["unable to connect","connection failed","could not connect","failed to connect","communication failed","communication error","usb communication","no tools found","no tool found","no programmer found"][..],"Connection/USB error","Close MPLAB GUI, check data cable, USB port and programmer detection."),
- (&["verify failed","verification failed","verify unsuccessful","verification unsuccessful","verification error","verify error","failed to verify","verification mismatch"][..],"Verify failed","Do not mark firmware valid. Check power and ICSP; diagnose again before any write."),
- (&["program failed","programming failed","programming error","program unsuccessful","erase failed","erase unsuccessful","operation failed","operation unsuccessful","failed to program","failed to erase","error:","error -"][..],"Operation failed","Inspect raw output; do not retry or erase automatically."),
+ (&["verify failed","verification failed","verify unsuccessful","verification unsuccessful","verification error","verify error","failed to verify","verification mismatch","verify incomplete","verification incomplete","not verified","verification not completed"][..],"Verify failed","Do not mark firmware valid. Check power and ICSP; diagnose again before any write."),
+ (&["program failed","programming failed","programming error","program unsuccessful","erase failed","erase unsuccessful","operation failed","operation unsuccessful","failed to program","failed to erase","programming not completed","programming incomplete","not programmed","error:","error -"][..],"Operation failed","Inspect raw output; do not retry or erase automatically."),
  ];
  for (patterns,title,advice) in cases{if patterns.iter().any(|p|l.contains(p)){return Some((title,advice));}}None
 }
@@ -117,7 +117,7 @@ fn markers(output:&str,mode:Mode)->bool{
  _=>false,
  }
 }
-fn read_limited(mut f:fs::File)->R<String>{let mut b=Vec::new();f.by_ref().take(250_001).read_to_end(&mut b).map_err(|e|e.to_string())?;if b.len()>250_000{return Err("Tool output exceeded safety limit; result unknown".into());}Ok(String::from_utf8_lossy(&b).into_owned())}
+fn read_limited(mut f:fs::File)->R<String>{let mut b=Vec::new();Read::by_ref(&mut f).take(250_001).read_to_end(&mut b).map_err(|e|e.to_string())?;if b.len()>250_000{return Err("Tool output exceeded safety limit; result unknown".into());}Ok(String::from_utf8_lossy(&b).into_owned())}
 fn invoke(exe:&Path,args:&[String],limit:Duration)->R<Output>{
  let dir=tempfile::tempdir().map_err(|e|e.to_string())?;let stdout=dir.path().join("out.txt");let stderr=dir.path().join("err.txt");
  let out=fs::File::create(&stdout).map_err(|e|e.to_string())?;let err=fs::File::create(&stderr).map_err(|e|e.to_string())?;
@@ -128,7 +128,7 @@ fn invoke(exe:&Path,args:&[String],limit:Duration)->R<Output>{
  loop{match child.try_wait(){
   Ok(Some(status))=>{let a=read_limited(fs::File::open(&stdout).map_err(|e|e.to_string())?)?;let b=read_limited(fs::File::open(&stderr).map_err(|e|e.to_string())?)?;return Ok(Output{success:status.success(),code:status.code(),text:format!("{a}\n{b}")});},
   Ok(None) if start.elapsed()<limit=>std::thread::sleep(Duration::from_millis(100)),
-  Ok(None)=>{let _=child.kill();let _=child.wait();return Err(format!("Timeout after {} s. IPECMD stopped; child tool/target state may be unknown. Do not retry automatically; close tools, safely inspect power and reconnect.",limit.as_secs()));},
+  Ok(None)=>{let _=child.kill();let _=child.wait();let partial=fs::File::open(&stdout).ok().and_then(|f|read_limited(f).ok()).unwrap_or_default();let errors=fs::File::open(&stderr).ok().and_then(|f|read_limited(f).ok()).unwrap_or_default();return Err(format!("Timeout after {} s. IPECMD stopped; child tool/target state may be unknown. Do not retry automatically; close tools, safely inspect power and reconnect.\nPartial output:\n{partial}\n{errors}",limit.as_secs()));},
   Err(e)=>{let _=child.kill();let _=child.wait();return Err(format!("IPECMD wait error: {e}; state unknown."));}
  }}
 }
@@ -142,7 +142,8 @@ fn require_clean(o:&Output)->R<()>{
  if let Some((title,advice))=fail_reason(&o.text){return Err(format!("{title}: {advice}"));}
  if !o.success{return Err(format!("IPECMD exit {:?}; inspect output. No operation success asserted.",o.code));}Ok(())
 }
-fn run_request(req:Request,log:&mut String,tx:&Sender<Event>)->R<String>{
+fn run_request(req:Request,log:&mut String,tx:&Sender<Event>)->R<String>{run_request_with(req,log,tx,run_step)}
+fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl FnMut(&Path,Vec<String>,u64,&str,&mut String,&Sender<Event>)->R<Output>)->R<String>{
  let exe=checked_exe(&req.exe)?;
  if !["PK3","PK4","PK5"].contains(&req.tool.as_str()){return Err("Unsupported programmer selection".into());}
  let expected=expected_id(&req.target)?;
@@ -155,13 +156,15 @@ fn run_request(req:Request,log:&mut String,tx:&Sender<Event>)->R<String>{
  if req.mode!=Mode::Discover{
   let voltage=req.voltage.trim().replace(',',".").parse::<f32>().map_err(|_|"Enter measured target voltage in volts")?;
   if !voltage.is_finite()||!(4.75..=5.25).contains(&voltage)||!req.wiring{return Err("5 V lab policy: measure 4.75–5.25 V, confirm one external supply, common ground, ICSP wiring and no other programmer client.".into());}
-  if req.writes()&&!req.confirmed{return Err("Explicit write/erase authorization required".into());}
+  if req.mode.writes()&&!req.confirmed{return Err("Explicit write/erase authorization required".into());}
   append(log,tx,&format!("MANUAL electrical check: {voltage:.2} V entered by operator; not automatically measured. Wiring attested."));
  }
- let help=run_step(&exe,vec!["-?".into()],20,"Installed CLI help",log,tx)?;
+ let help=step(&exe,vec!["-?".into()],20,"Installed CLI help",log,tx)?;
  // Help often exits nonzero; require identifiable option table, not exit alone.
  if !help.text.to_ascii_lowercase().contains("ipecmd")||!has_option(&help.text,"T"){return Err("Cannot recognize installed IPECMD help; inspect installation.".into());}
- let version=banner_version(&help.text).or_else(||path_version(&exe));
+ let banner=banner_version(&help.text);let folder=path_version(&exe);
+ if banner.is_some()&&folder.is_some()&&banner!=folder{return Err("IPECMD version banner and installation folder disagree; choose a consistent official installation.".into());}
+ let version=banner.or(folder);
  if req.tool=="PK3"{
   match version{Some((a,b)) if (a,b)<=(6,20)=>{},Some((a,b))=>return Err(format!("PICkit 3 unsupported by IPE {a}.{b}; install 6.20 or a compatible older version.")),None=>return Err("Cannot establish PICkit 3 compatible IPE version; select official v6.20 installation.".into())}
  }
@@ -170,34 +173,35 @@ fn run_request(req:Request,log:&mut String,tx:&Sender<Event>)->R<String>{
   for opt in ["I","P","T"]{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}; refusing target operation."));}}
   let needed=match req.mode{Mode::Program=>Some("M"),Mode::Verify=>Some("Y"),Mode::Erase=>Some("E"),_=>None};
   if let Some(opt)=needed{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}."));}}
+  if matches!(req.mode,Mode::Program|Mode::Verify)&&!has_option(&help.text,"F"){return Err("CLI lacks HEX file option; operation blocked.".into());}
   if req.mode==Mode::Program&&!has_option(&help.text,"Y"){return Err("CLI lacks verify option; programming blocked.".into());}
   if req.release&&!has_option(&help.text,"OL"){return Err("CLI lacks OL release option; uncheck release after verification.".into());}
  }
- let discovery=run_step(&exe,vec!["-T".into()],30,"USB programmer discovery",log,tx)?;require_clean(&discovery)?;
+ let discovery=step(&exe,vec!["-T".into()],30,"USB programmer discovery",log,tx)?;require_clean(&discovery)?;
  let serial=selected_serial(&discovery.text,&req.tool)?;
  append(log,tx,&format!("Unique selected programmer: {} serial {}",req.tool,serial));
  if req.mode==Mode::Discover{return Ok("Programmer discovered; target not contacted.".into());}
  let common=vec![format!("-P{}",req.target.trim_start_matches("pic").to_ascii_uppercase()),format!("-TP{}",req.tool),format!("-TS{serial}")];
  let mut args=common.clone();args.push("-I".into());
- let id=run_step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;require_clean(&id)?;
+ let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;require_clean(&id)?;
  let actual=actual_id(&id.text)?;
  if actual&0x3fe0!=expected{return Err(format!("Wrong physical device: read 0x{actual:04X}, expected 0x{expected:04X} masked by 0x3FE0. No write performed."));}
  append(log,tx,&format!("Physical device match: 0x{actual:04X}, revision 0x{:02X}",actual&31));
  if req.mode==Mode::Diagnose{return Ok("Programmer and device ID passed. Electrical check is manual; no memory write requested.".into());}
  // No write for ambiguous or stale images; write the immutable session copy.
  if req.mode==Mode::Erase{
-  let mut args=common;args.push("-E".into());let o=run_step(&exe,args,180,"Explicit erase",log,tx)?;require_clean(&o)?;
+  let mut args=common;args.push("-E".into());let o=step(&exe,args,180,"Explicit erase",log,tx)?;require_clean(&o)?;
   if !markers(&o.text,Mode::Erase){return Err("Erase result not confirmed by explicit tool success marker. State unknown.".into());}
   return Ok("Erase reported successful; blank check not performed.".into());
  }
  let (_,path)=snapshot.as_ref().ok_or("Missing firmware snapshot")?;
  let mut args=common.clone();args.push(format!("-F{}",path.display()));
  if req.mode==Mode::Program{
-  args.push("-M".into());let o=run_step(&exe,args,180,"Program (may erase flash and EEPROM)",log,tx)?;require_clean(&o)?;
+  args.push("-M".into());let o=step(&exe,args,180,"Program (may erase flash and EEPROM)",log,tx)?;require_clean(&o)?;
   if !markers(&o.text,Mode::Program){return Err("Programming result ambiguous; separate verification not started. Inspect output.".into());}
  }
  let mut args=common;args.push(format!("-F{}",path.display()));args.push("-Y".into());if req.release{args.push("-OL".into());}
- let o=run_step(&exe,args,120,"Independent memory verification",log,tx)?;require_clean(&o)?;
+ let o=step(&exe,args,120,"Independent memory verification",log,tx)?;require_clean(&o)?;
  if !markers(&o.text,Mode::Verify){return Err("No explicit verification success marker; target state unknown. Do not claim verified.".into());}
  Ok(if req.mode==Mode::Program{"Program and independent verification reported successful; runtime test still required.".into()}else{"Verification reported successful; runtime not tested.".into()})
 }
@@ -209,7 +213,9 @@ pub fn start(req:Request)->Job{
   // Cooperative cross-instance lock. Crash can leave stale lock; never remove automatically.
   let lock=std::env::temp_dir().join("tunix-rs-code-ipecmd.lock");
   let result=match fs::OpenOptions::new().write(true).create_new(true).open(&lock){
-   Ok(mut f)=>{let _=writeln!(f,"pid={} started={stamp}",std::process::id());let r=run_request(req,&mut log,&tx);drop(f);let _=fs::remove_file(&lock);r},
+   Ok(mut f)=>{let _=writeln!(f,"pid={} started={stamp}",std::process::id());let r=run_request(req,&mut log,&tx);drop(f);
+    let uncertain=r.as_ref().err().is_some_and(|e|e.contains("Timeout after")||e.contains("wait error")||e.contains("output exceeded safety limit"));
+    if uncertain{append(&mut log,&tx,&format!("Session lock retained: {}. Inspect and close all tool processes before removing it manually.",lock.display()));}else{let _=fs::remove_file(&lock);}r},
    Err(e)=>Err(format!("Cannot acquire programmer session lock {}: {e}. Close other RS Code sessions; remove stale lock only after confirming no IPECMD process is active.",lock.display())),
   };
   let (ok,summary)=match result{Ok(s)=>(true,s),Err(s)=>(false,s)};
@@ -224,4 +230,30 @@ mod tests{
  #[test]fn hex_rejects_corruption(){let b=rustpic::build("fn main(){loop{}}","pic16f887",4_000_000).unwrap();assert!(validate_hex(&b.hex.replace(":00000001FF",":0000000100"),"pic16f887").is_err());assert!(validate_hex(&b.hex.replace(":00000001FF",""),"pic16f887").is_err());assert!(validate_hex(&b.hex,"pic16f877a").is_err());}
  #[test]fn detection_and_id(){assert_eq!(selected_serial("1 PICkit3 S.No : BUR1234567","PK3").unwrap(),"BUR1234567");assert!(selected_serial("1 PICkit3 S.No : A123\n2 PICkit3 S.No : B123","PK3").is_err());assert!(selected_serial("No tools found","PK3").is_err());assert_eq!(actual_id("Target Device ID: 0x2083").unwrap()&0x3fe0,expected_id("pic16f887").unwrap());assert!(actual_id("Invalid Device ID 0x0000").is_err());assert!(actual_id("Expected Device ID: 0x2080").is_err());assert!(actual_id("Device ID: 0x2081\nDevice ID: 0x2061").is_err());}
  #[test]fn fails_closed(){assert!(fail_reason("Program Succeeded.\nVerify failed").is_some());assert!(fail_reason("Connection Failed.").is_some());assert!(!markers("Operation Succeeded.",Mode::Verify));assert!(markers("Verify Succeeded.",Mode::Verify));assert_eq!(banner_version("IPECMD COMMAND LINE HELP\nVersion v6.20"),Some((6,20)));assert!(has_option(" M<memory region> Program Device","M"));assert!(has_option(" T P = Tool Selection","T"));assert!(!has_option("Not supported","Y"));}
+
+ #[test]fn mock_program_sequence_and_guards(){
+  let dir=tempfile::tempdir().unwrap();
+  let exe=dir.path().join("ipecmd.exe");fs::write(&exe,b"mock").unwrap();
+  let build=rustpic::build("fn main(){loop{gpio_high();delay_ms(10);gpio_low();delay_ms(10);}}","pic16f887",4_000_000).unwrap();
+  let req=Request{exe,tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Program,hex:Some(build.hex),voltage:"5.00".into(),wiring:true,confirmed:true,release:false};
+  let help="IPECMD COMMAND LINE HELP\nVersion v6.20\nT P = tool\nI Display Device ID\nP<part> Part\nF<file> Hex\nM<memory> Program\nY<memory> Verify\nE Erase\nOL Release";
+  let discovery="1 PICkit3 S.No : BUR1234567";
+  let case=|r:Request,transcript:Vec<&str>|{
+   let (tx,_rx)=mpsc::channel();let mut log=String::new();let mut queue=std::collections::VecDeque::from(transcript);let mut calls=Vec::<Vec<String>>::new();
+   let result=run_request_with(r,&mut log,&tx,|_,args,_,_,_,_|{
+    calls.push(args);let text=queue.pop_front().ok_or("Unexpected IPECMD command in mock")?.to_owned();Ok(Output{success:true,code:Some(0),text})
+   });(result,calls)
+  };
+  let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Program Succeeded.","Verify Succeeded."]);assert!(r.is_ok(),"{r:?}");assert_eq!(calls.len(),5);
+  assert!(calls[2].contains(&"-TSBUR1234567".into()));assert!(calls[3].contains(&"-M".into()));assert!(!calls[3].contains(&"-Y".into()));assert!(calls[4].contains(&"-Y".into()));assert!(calls.iter().flatten().all(|a|!a.starts_with("-W")));
+  let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2061"]);assert!(r.is_err());assert_eq!(calls.len(),3);assert!(!calls.iter().flatten().any(|a|a=="-M"));
+  let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Connection Failed."]);assert!(r.is_err());assert_eq!(calls.len(),4);
+  let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Program Succeeded.","Operation Succeeded."]);assert!(r.is_err());assert_eq!(calls.len(),5);
+  let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Program Succeeded.","Verify failed"]);assert!(r.is_err());assert_eq!(calls.len(),5);
+  let mut wrong=req.clone();wrong.voltage="3.3".into();let (r,calls)=case(wrong,vec![]);assert!(r.is_err());assert!(calls.is_empty());
+  let mut denied=req.clone();denied.confirmed=false;let (r,calls)=case(denied,vec![]);assert!(r.is_err());assert!(calls.is_empty());
+  let (r,calls)=case(req.clone(),vec![&help.replace("6.20","6.30")]);assert!(r.is_err());assert_eq!(calls.len(),1);
+  let (r,calls)=case(req,vec![help,"1 PICkit3 S.No : BUR123\n2 PICkit3 S.No : BUR456"]);assert!(r.is_err());assert_eq!(calls.len(),2);
+ }
+
 }

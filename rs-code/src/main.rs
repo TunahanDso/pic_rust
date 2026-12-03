@@ -960,7 +960,7 @@ impl Ide {
                     if ui.button(t("Save session report","Oturum raporunu kaydet")).clicked(){save_report=true;}
                 }
                 egui::ScrollArea::vertical().max_height(300.0).stick_to_bottom(true).show(ui,|ui|{ui.monospace(&self.suite.program_log);});
-            });self.suite.programmer=open;
+            });self.suite.programmer=open||busy;
             if !open{self.lab.erase_confirm=false;self.suite.confirm_program=false;}
             if scan{self.suite.program_paths=programmer::discover_paths();if self.suite.program_paths.is_empty(){self.suite.program_log="No standard installation found. Choose ipecmd.exe manually.".into();}}
             if choose{if let Some(p)=FileDialog::new().add_filter("IPECMD",&["exe"]).pick_file(){self.suite.ipe_path=p.display().to_string();self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}}
@@ -970,6 +970,7 @@ impl Ide {
                 let confirmed=match mode{programmer::Mode::Program=>self.suite.confirm_program,programmer::Mode::Erase=>self.lab.erase_confirm,_=>false};
                 let request=programmer::Request{exe:PathBuf::from(&self.suite.ipe_path),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex,voltage:self.suite.program_voltage.clone(),wiring:self.suite.program_wiring,confirmed,release:self.suite.program_release&&matches!(mode,programmer::Mode::Program|programmer::Mode::Verify)};
                 self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;self.suite.program_log.clear();self.suite.program_runtime=false;
+                self.suite.debug=false;self.suite.running=false;self.suite.market=false;self.suite.assistant=false;
                 self.suite.program_job=Some(programmer::start(request));
             }
         }
@@ -1127,7 +1128,12 @@ impl eframe::App for Ide{
         if let Ok(s)=serde_json::to_string(&self.settings){storage.set_string("rs-code-settings",s);}
     }
     fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
-        if self.suite.program_job.is_some()&&ctx.input(|i|i.viewport().close_requested()){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.suite.programmer=true;}
+        if self.suite.program_job.is_some(){
+            if ctx.input(|i|i.viewport().close_requested()){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);}
+            self.suite.programmer=true;
+            egui::CentralPanel::default().show(ctx,|ui|{ui.vertical_centered(|ui|{ui.heading("RS Hardware Diagnostics");ui.label(loc(self.settings.turkish,"Programming session active — workspace locked","Programlama oturumu aktif — çalışma alanı kilitli"));});});
+            self.suite_windows(ctx);return;
+        }
         if ctx.input(|i|i.viewport().close_requested()) && !self.allow_exit && self.docs.iter().any(Doc::dirty){
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close=Some(CloseAction::Exit);
         }

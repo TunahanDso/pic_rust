@@ -25,3 +25,5 @@ Output parser is conservative and currently targets English IPECMD text. Actual 
 
 ## Acceptance matrix
 Automated: all nine generated HEX profiles; corrupted HEX; missing EOF; mismatched target configuration; USB serial ambiguity; invalid/expected/multiple IDs; explicit verify success and failure precedence; CLI option detection. Hardware: PK3 enumeration, correct device ID, wrong target blocked, measured 5 V, Blink program/verify, runtime LED, calculator LCD compatibility and keypad. No physical pass is claimed by CI.
+
+The workspace and window close are blocked during an active session. Mock transcript tests assert that wrong physical ID, unsafe voltage, missing authorization, incompatible IPE version and ambiguous serial cannot reach a write; successful programming without positive independent verification is not marked complete. A timeout or output-limit uncertainty retains the cooperative lock until manual inspection.
