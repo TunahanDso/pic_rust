@@ -708,12 +708,14 @@ impl Ide {
                 if ui.selectable_label(self.book==Some(Book::Arduino),"Arduino / AVR").clicked(){next_book=Some(Book::Arduino);}
                 if ui.button(t("Reload pages","Sayfaları yenile")).clicked(){next_book=self.book;}
                 if ui.selectable_label(self.book==Some(Book::Pic),t("02  PIC programming with Rust","02  Rust ile PIC programlama")).clicked(){next_book=Some(Book::Pic);}
+                if ui.selectable_label(self.book==Some(Book::Reference),t("04  Archived handbooks","04  Arşiv kılavuzları")).clicked(){next_book=Some(Book::Reference);}
             });
             ui.separator();
-            ui.add(egui::TextEdit::singleline(&mut self.lesson_query).hint_text(t("Search both languages...","Konu veya kavram ara...")).desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::singleline(&mut self.lesson_query).hint_text(t("Search all books in both languages...","Tüm kitaplarda iki dilde ara...")).desired_width(f32::INFINITY));
             for error in &self.page_errors {ui.colored_label(egui::Color32::RED,error);}
-            let found:Vec<usize>=self.pages.iter().enumerate().filter(|(_,l)|Some(l.book)==self.book && l.matches(&self.lesson_query)).map(|(i,_)|i).collect();
-            ui.label(RichText::new(format!("{} {}",found.len(),t("chapters","bölüm"))).small().weak());
+            let global_search=!self.lesson_query.trim().is_empty();
+            let found:Vec<usize>=self.pages.iter().enumerate().filter(|(_,l)|(global_search||Some(l.book)==self.book) && l.matches(self.lesson_query.trim())).map(|(i,_)|i).collect();
+            ui.label(RichText::new(format!("{} {}",found.len(),t("pages","sayfa"))).small().weak());
             if !found.contains(&self.lesson) {if let Some(i)=found.first(){self.lesson=*i;}}
             if found.is_empty(){ui.label(t("No matching chapters.","Eşleşen bölüm yok."));return;}
             let total=ui.available_width();
@@ -721,8 +723,10 @@ impl Ide {
                 ui.vertical(|ui|{
                     ui.set_width((total*0.29).clamp(140.0,250.0));
                     egui::ScrollArea::vertical().id_salt("lesson_list").max_height(ui.available_height()).show(ui,|ui|{
+                        let mut previous=None;
                         for &i in &found{
                             let l=&self.pages[i];
+                            let section=(l.book,l.chapter.as_str());if previous!=Some(section){ui.add_space(8.);ui.small(format!("{} / {}",l.book.label(tr),l.chapter_title(tr)));previous=Some(section);}
                             if ui.selectable_label(self.lesson==i,format!("{}  {}",l.number,l.title(tr))).clicked(){self.lesson=i;}
                         }
                     });
@@ -735,10 +739,11 @@ impl Ide {
                         ui.label(RichText::new(format!("{} / {}",t("CHAPTER","BÖLÜM"),l.number)).color(ACCENT).strong().small());
                         ui.label(RichText::new(l.title(tr)).size(28.0).strong());
                         ui.add_space(9.0);
-                        ui.label(RichText::new(l.body(tr)).size(17.0));
-                        ui.add_space(12.0);
-                        ui.label(RichText::new(t("PRACTICAL NOTES","UYGULAMA NOTLARI")).color(ACCENT).strong().small());
-                        ui.label(l.detail(tr));
+                        ui.small(format!("{} / {}",l.book.label(tr),l.chapter_title(tr)));
+                        ui.small(format!("docs/encyclopedia/{}/{}.md",l.path,if tr{"tr"}else{"en"}));
+                        if l.archived{ui.colored_label(Color32::YELLOW,t("Archived source: older claims may be superseded by current releases.","Arşiv kaynağı: eski bilgiler güncel sürümlerle değişmiş olabilir."));}
+                        learn::render(ui,l.body(tr),17.0);
+                        if !l.detail(tr).is_empty(){ui.add_space(12.0);ui.label(RichText::new(t("PRACTICAL NOTES","UYGULAMA NOTLARI")).color(ACCENT).strong().small());learn::render(ui,l.detail(tr),15.0);}
                         ui.add_space(15.0);
                         if let Some(code)=l.code.as_deref(){
                             ui.horizontal_wrapped(|ui|{

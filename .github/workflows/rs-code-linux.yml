@@ -14,7 +14,9 @@ jobs:
           version=$(cargo metadata --format-version 1 --no-deps --manifest-path rs-code/Cargo.toml | jq -r '.packages[0].version')
           mkdir dist
           cp rs-code/target/release/rs-code rs-code/README.md dist/
-          cp -r rs-code/lessons dist/
+          mkdir -p dist/docs
+          cp -r rs-code/docs/. dist/docs/
+          cp -r docs/encyclopedia dist/docs/
           tar -C dist -czf "RSCode-v${version}-linux-x86_64.tar.gz" .
       - uses: actions/upload-artifact@v4
         with:

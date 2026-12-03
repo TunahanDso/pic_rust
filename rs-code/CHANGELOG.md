@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.13
+
+Moved all 22 existing bilingual lessons and two bilingual long-form handbooks to `docs/encyclopedia`; separate Rust examples, indexed chapters, all-book search, embedded fallback, portable Markdown archive and reload. Historical handbook limitations remain flagged. No network dependency.
+
 ## 5.0.0-alpha.1
 
 Windows launcher installations can open the previous cached package in a separate window from this page. The updated launcher also accepts the offline `--previous` option. Physical acceptance on PIC16F887 and PIC16F877A is pending.

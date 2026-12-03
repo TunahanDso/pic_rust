@@ -19,7 +19,7 @@ jobs:
           Copy-Item rs-code/target/release/rs-code.exe dist/RSCode.exe
           Copy-Item rs-code/README.md dist/README.md
           Copy-Item rs-code/docs dist/docs -Recurse
-          Copy-Item rs-code/lessons dist/lessons -Recurse
+          Copy-Item docs/encyclopedia dist/docs/encyclopedia -Recurse
           $version = (cargo metadata --no-deps --format-version 1 --manifest-path rs-code/Cargo.toml | ConvertFrom-Json).packages[0].version
           "RS_CODE_VERSION=$version" >> $env:GITHUB_ENV
           Compress-Archive -Path dist/* -DestinationPath "RSCode-v$version-windows.zip" -Force
