@@ -102,6 +102,7 @@ fn gpio(wide: bool, p: usize) -> Option<(u16, usize)> {
     }
 }
 impl View {
+    pub fn set_mapping(&mut self,nets:BTreeMap<String,String>,reference:String){self.nets=nets;self.reference=reference;self.status=format!("{} endpoints / bağlantı ucu",self.nets.len());}
     pub fn show(&mut self, ui: &mut egui::Ui, m: &Machine,tr:bool) {
         let t=|en,translation|crate::loc(tr,en,translation);
         let wide = m.device.port_d;
@@ -196,9 +197,7 @@ impl View {
                     .add_filter("Proteus SDF / PADS ASCII", &["sdf", "net", "asc", "txt"])
                     .pick_file()
                 {
-                    match std::fs::read_to_string(p)
-                        .map_err(|e| e.to_string())
-                        .and_then(|s| parse(&s))
+                    match crate::proteus_bridge::read_netlist(&p)
                     {
                         Ok(nets) => {
                             self.status = format!("{} bağlantı ucu", nets.len());

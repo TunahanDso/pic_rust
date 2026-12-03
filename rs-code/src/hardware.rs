@@ -189,7 +189,7 @@ pub fn build_check(p:&Project,source:&str)->R<Option<Board>>{
  b.source_check(source)?;Ok(Some(b))
 }
 #[derive(Default)]
-pub struct View{pub open:bool,pub project:Option<PathBuf>,pub board:Option<Board>,pub saved:Option<Board>,pub status:String,pub confirm_replace:bool,pub virtual_log:String}
+pub struct View{pub open:bool,pub proteus_requested:bool,pub project:Option<PathBuf>,pub board:Option<Board>,pub saved:Option<Board>,pub status:String,pub confirm_replace:bool,pub virtual_log:String}
 impl View{
  pub fn attach(&mut self,p:&Project){
   if self.project.as_ref()==Some(&p.path){return;}
@@ -215,7 +215,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
  let t=|en,tr_text|crate::loc(tr,en,tr_text);let mut effect=Effect::None;let mut open=view.open;
  let mut save_now=false;let mut reload=false;let mut imported=false;let mut export=false;let mut generate=false;let mut test=false;let mut reference=false;let mut report=false;
  egui::Window::new("RS Hardware Designer").open(&mut open).default_width(760.).max_height((ctx.screen_rect().height()-60.).max(200.)).vscroll(true).show(ctx,|ui|{
-  ui.heading(&p.manifest.name);ui.small(t("PIC16F887 DIP-40 design intent · no physical wiring detection or SPICE claim","PIC16F887 DIP-40 tasarım verisi · fiziksel kablo tespiti veya SPICE değildir"));
+  ui.horizontal_wrapped(|ui|{ui.heading(&p.manifest.name);if ui.button(t("Open Proteus Bridge","Proteus Köprüsünü aç")).clicked(){view.proteus_requested=true;}});ui.small(t("PIC16F887 DIP-40 design intent · no physical wiring detection or SPICE claim","PIC16F887 DIP-40 tasarım verisi · fiziksel kablo tespiti veya SPICE değildir"));
   if p.manifest.target!="pic16f887"{ui.colored_label(Color32::YELLOW,t("This first designer profile supports PIC16F887 only.","İlk tasarım profili yalnız PIC16F887 destekler."));return;}
   ui.horizontal_wrapped(|ui|{
    if ui.button(t("Reload saved","Kayıtlı şemayı aç")).clicked(){reload=true;}
@@ -226,6 +226,8 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
   let Some(b)=&mut view.board else{ui.label(t("Select a template or import a schematic.","Bir şablon seç veya şema içe aktar."));ui.label(&view.status);return;};
   ui.separator();
   ui.horizontal_wrapped(|ui|{ui.label(format!("{:?} · XT {} MHz",b.profile,b.clock_hz/1_000_000));if ui.button(t("Save schematic","Şemayı kaydet")).clicked(){save_now=true;}if ui.button(t("Export pin netlist CSV","Pin netlist CSV dışa aktar")).clicked(){export=true;}if ui.button(t("Assembly report / BOM","Montaj raporu / BOM")).clicked(){report=true;}});
+  let findings=b.findings(&p.manifest.target);let errors=findings.iter().filter(|x|x.error).count();
+  ui.horizontal_wrapped(|ui|{ui.group(|ui|{ui.small(t("Connected pins","Bağlı pinler"));ui.heading(b.pins.values().filter(|n|!n.is_empty()).count().to_string());});ui.group(|ui|{ui.small(t("ERC errors","ERC hataları"));ui.colored_label(if errors==0{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},errors.to_string());});ui.group(|ui|{ui.small(t("Load estimate","Yük tahmini"));ui.heading(b.total_ma().map(|v|format!("{v:.1} mA")).unwrap_or_else(||t("Unknown","Bilinmiyor").into()));});});
   diagram(ui,b);
   if b.profile==Profile::Calculator{
    ui.collapsing(t("Keypad & LCD mapping","Keypad ve LCD eşleme"),|ui|{
@@ -249,7 +251,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
    ui.checkbox(&mut b.decoupling,t("100 nF decoupling at both supply pairs","Her iki besleme çiftinde 100 nF"));
    ui.checkbox(&mut b.mclr_pullup,t("MCLR pull-up, VPP-compatible","MCLR pull-up, VPP uyumlu"));
    ui.checkbox(&mut b.crystal_caps,t("4 MHz XT crystal, load capacitors","4 MHz XT kristal, yük kapasitörleri"));
-   if b.profile==Profile::Calculator{ui.checkbox(&mut b.i2c_pullups,"I2C pull-ups");ui.checkbox(&mut b.row_pulldowns,"Keypad row pull-downs");}
+   if b.profile==Profile::Calculator{ui.checkbox(&mut b.i2c_pullups,"I2C pull-ups");ui.small(t("Typical 4.7 kΩ each; 2×10 kΩ parallel per line gives 5 kΩ. Check existing module pull-ups and rise time.","Her hat için tipik 4,7 kΩ; ikişer 10 kΩ paralel ile 5 kΩ. Modülün mevcut pull-up dirençlerini ve yükselme süresini kontrol et."));ui.checkbox(&mut b.row_pulldowns,"Keypad row pull-downs");}
    ui.small(t("Design declarations; not proof of physical assembly.","Tasarım beyanları; fiziksel montaj kanıtı değildir."));
   });
   ui.collapsing(t("Power budget — worst case mA","Güç bütçesi — en kötü durum mA"),|ui|{

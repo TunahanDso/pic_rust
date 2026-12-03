@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.15
+
+Shared Proteus Bridge: bounded SDF/PADS import, explicit HEX handoff, saved-design net-label comparison, ERC findings and CSV report, mapping transfer to 3D. Start and project shortcuts, hardware overview and pull-up guidance. Native Proteus circuit editing and electrical co-simulation are not implemented.
+
 ## 5.0.0-alpha.14
 
 Simulator Studio: bounded instruction-boundary GPIO capture, multi-lane digital signal viewer, CSV, speed controls and CPU/Flash inspection. Projected DIP model improved with zoom, rotation and direction colors. Offline snippet catalog expanded. No analog or full peripheral co-simulation claim.

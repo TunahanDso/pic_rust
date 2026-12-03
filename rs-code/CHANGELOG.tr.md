@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.15
+
+Ortak Proteus Köprüsü: sınırlı SDF/PADS içe aktarma, açık HEX aktarımı, kayıtlı şema hat etiketi karşılaştırması, ERC ve CSV, 3D eşleme aktarımı. Başlangıç/proje kısayolları, donanım özeti ve pull-up önerileri. Proteus yerel devre düzenleme veya elektriksel ortak simülasyon yoktur.
+
 ## 5.0.0-alpha.14
 
 Simülasyon Stüdyosu: sınırlı komut çevrimi GPIO kaydı, çok kanallı dijital sinyal görünümü, CSV, hız ayarı ve CPU/Flash denetimi. İzdüşümlü DIP görünümünde yakınlaştırma, döndürme ve pin yönü renkleri. Çevrimdışı kod eklentileri genişletildi. Analog veya tam çevre birimi simülasyonu değildir.
