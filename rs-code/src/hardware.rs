@@ -127,7 +127,7 @@ impl Board{
  }
  pub fn virtual_keypad(&self)->R<String>{
   if self.profile!=Profile::Calculator{return Err("Virtual keypad is for Calculator profile".into());}
-  let generated=self.source()?;
+  let generated=self.source()?.replace("\r\n","\n");
   let a=generated.find("fn decode(").ok_or("Decoder missing")?;let b=generated[a..].find("fn scan(").ok_or("Scanner missing")?+a;
   // Exact generated scan function; isolate it from the unmodeled LCD bus.
   let end=generated[b..].find("\n}\n").ok_or("Scanner boundary missing")?+b+3;
@@ -243,7 +243,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
    });
   }
   ui.collapsing(t("Editable pin netlist","Düzenlenebilir pin netlist"),|ui|{
-   egui::Grid::new("hardware_pin_grid").striped(true).show(ui,|ui|{ui.strong("Pin");ui.strong("Signal");ui.strong("Net");ui.end_row();for pin in 1..=40u8{ui.label(pin.to_string());ui.label(PINS[pin as usize-1]);ui.text_edit_singleline(b.pins.entry(pin).or_default());ui.end_row();}});
+   egui::Grid::new("hardware_pin_grid").striped(true).show(ui,|ui|{ui.strong("Pin");ui.strong("Signal");ui.strong("Net");ui.end_row();for pin in 1..=40u8{ui.label(pin.to_string());ui.label(PINS[pin as usize-1]);let mut net=b.pins.get(&pin).cloned().unwrap_or_default();if ui.text_edit_singleline(&mut net).changed(){if net.is_empty(){b.pins.remove(&pin);}else{b.pins.insert(pin,net);}}ui.end_row();}});
   });
   ui.collapsing(t("Electrical rules / assembly checklist","Elektrik kuralları / montaj kontrolü"),|ui|{
    ui.checkbox(&mut b.decoupling,t("100 nF decoupling at both supply pairs","Her iki besleme çiftinde 100 nF"));
@@ -254,7 +254,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
   });
   ui.collapsing(t("Power budget — worst case mA","Güç bütçesi — en kötü durum mA"),|ui|{
    let mut remove=None;
-   for (i,l) in b.loads.iter_mut().enumerate(){ui.horizontal_wrapped(|ui|{ui.text_edit_singleline(&mut l.name);let mut known=l.max_ma.is_some();if ui.checkbox(&mut known,t("Known","Biliniyor")).changed(){l.max_ma=if known{Some(1.)}else{None};}if let Some(v)=&mut l.max_ma{ui.add(egui::DragValue::new(v).range(0.0..=10000.0).suffix(" mA"));}if ui.small_button("×").clicked(){remove=Some(i);}});}
+   for (i,l) in b.loads.iter_mut().enumerate(){ui.horizontal_wrapped(|ui|{ui.text_edit_singleline(&mut l.name);let mut known=l.max_ma.is_some();if ui.checkbox(&mut known,t("Known","Biliniyor")).changed(){l.max_ma=if known{Some(0.)}else{None};}if let Some(v)=&mut l.max_ma{ui.add(egui::DragValue::new(v).range(0.0..=10000.0).suffix(" mA"));}if ui.small_button("×").clicked(){remove=Some(i);}});}
    if let Some(i)=remove{b.loads.remove(i);}
    if b.loads.len()<64&&ui.button(t("Add load","Yük ekle")).clicked(){b.loads.push(Load{name:"Component".into(),max_ma:None});}
    let mut known=b.external_limit_ma.is_some();if ui.checkbox(&mut known,t("External supply rating known","Harici kaynak kapasitesi biliniyor")).changed(){b.external_limit_ma=if known{Some(100.)}else{None};}
