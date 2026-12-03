@@ -59,3 +59,7 @@ TRS schema 1 accepts optional `sources` array of up to 64 relative .rs paths; F5
 ## v2.0.0-rc.1
 
 See [Suite architecture and acceptance tests](docs/suite-v2.md). The v2 debugger/simulator, programmer bridge, offline marketplace and optional Ollama assistant are in Tools. Native large-program paging and language additions are experimental. Historical v0.1/0.2 and v1 limits above describe older versions, not current classic flash support.
+
+## v3.0.0-rc.1
+
+See [multi-target workspace and Arduino guide](docs/workspace-v3.md). Eight themes, splash, start hub, settings/update/toolchain center; Arduino Uno R3 and Nano Classic experimental Cargo/AVR backend. PIC projects remain compatible. Windows and hardware validation separate.

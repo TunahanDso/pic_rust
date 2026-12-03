@@ -248,7 +248,7 @@ impl Ide {
             let Some(mut dest)=self.file_dialog().add_filter("Intel HEX",&["hex"]).set_file_name("firmware.hex").save_file()else{return Ok(());};
             if dest.extension().is_none(){dest.set_extension("hex");}
             if dest.extension().and_then(|e|e.to_str())!=Some("hex"){return Err("Use .hex extension".into());}
-            if fs::read_to_string(&p).ok().as_ref()!=self.shell.avr_content.as_ref(){return Err("HEX changed on disk; rebuild".into());}
+            if self.shell.avr_content.is_none()||fs::read_to_string(&p).ok().as_ref()!=self.shell.avr_content.as_ref(){return Err("HEX changed on disk; rebuild".into());}
             if dest!=p{io(fs::copy(&p,&dest))?;}self.log(format!("HEX: {}",dest.display()),false);return Ok(());
         }
         let a=self.artifact.as_ref().ok_or("Build successfully before exporting HEX")?;
@@ -285,11 +285,11 @@ impl Ide {
     fn action(&mut self,a:Action){
         let tr=self.settings.turkish;
         let result:R<()>=match a{
-            Action::NewFile=>{self.add_doc(None,EMPTY.into(),String::new());self.invalidate();Ok(())}
+            Action::NewFile=>{let code=if avr::is_avr(&self.selected_target){"// Rust module\n"}else{EMPTY};self.add_doc(None,code.into(),String::new());self.invalidate();Ok(())}
             Action::NewProject=>{self.new_target=self.selected_target.clone();self.new_project=true;Ok(())}
             Action::OpenFile=>{if let Some(p)=self.file_dialog().add_filter("Rust source",&["rs"]).pick_file(){self.open_doc(&p).map(|_|())}else{Ok(())}}
             Action::OpenProject=>{if let Some(p)=self.file_dialog().add_filter("Tunix Rust project",&["trs"]).pick_file(){self.load_project(&p)}else{Ok(())}}
-            Action::CloseProject=>{self.project=None;self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
+            Action::CloseProject=>{self.project=None;self.selected_target=rustpic::TARGET.into();self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
             Action::Save=>self.save_doc(self.active,false).map(|_|()),
             Action::SaveAs=>self.save_doc(self.active,true).map(|_|()),
             Action::SaveAll=>self.save_all().map(|_|()),
@@ -393,6 +393,7 @@ impl Ide {
                 }
                 ui.small(format!("{} MHz",avr::clock(&self.selected_target)/1_000_000));
                 if avr::is_avr(&self.selected_target)&&ui.button(t("Upload","Yükle")).clicked(){action=Some(Action::AvrUpload);}
+                if ui.button(t("Settings","Ayarlar")).clicked(){action=Some(Action::Preferences);}
                 if ui.button(t("Commands","Komutlar")).on_hover_text("Ctrl+Shift+P").clicked(){self.palette=true;self.command_query.clear();}
                 if ui.button(if tr{"EN"}else{"TR"}).clicked(){action=Some(Action::ToggleLanguage);}
             });
@@ -437,21 +438,17 @@ impl Ide {
                 ui.small(format!("8 bit | {} B RAM | {} flash",d.ram_bytes,d.flash_words));
                 ui.small(format!("GPIO: {} | {} {}",d.gpio_pin(),d.flash_words,t("flash words","flash sözcüğü")));
             }
-            if ui.button(t("Device catalog","PIC kataloğu")).clicked(){action=Some(Action::Devices);}
-            if ui.button(t("Extensions","Eklentiler")).clicked(){action=Some(Action::Extensions);}
-            if ui.button("RS Debugger").clicked(){action=Some(Action::Debug);}
-            if ui.button("RS Programmer").clicked(){action=Some(Action::Programmer);}
-            if ui.button("RS Marketplace").clicked(){action=Some(Action::Market);}
-            if ui.button("RS Intelligence").clicked(){action=Some(Action::Assistant);}
+            ui.collapsing(t("Development tools","Geliştirme araçları"),|ui|{
+                for (label,a) in [(t("PIC catalog","PIC kataloğu"),Action::Devices),(t("Extensions","Eklentiler"),Action::Extensions),("RS Debugger",Action::Debug),("RS Programmer",Action::Programmer),("RS Marketplace",Action::Market),("RS Intelligence",Action::Assistant),(t("Toolchains","Araç zincirleri"),Action::Toolchains)]{if ui.small_button(label).clicked(){action=Some(a);}}
+            });
             if avr::is_avr(&self.selected_target){ui.label(avr::label(&self.selected_target));ui.small("ATmega328P / 16 MHz / Cargo + nightly");}else{ui.small("4 MHz XT; Intel HEX");}
             ui.separator();ui.label(RichText::new(t("OUTLINE","KOD TASLAĞI")).strong());
             if self.outline.is_empty(){ui.small(t("No parsed functions","Ayrıştırılmış fonksiyon yok"));}
             for (name,line) in &self.outline{if ui.small_button(format!("fn {name}  ·  {line}")).clicked(){self.jump_line=Some(*line);self.home=false;self.book=None;self.show_listing=false;self.show_hex=false;}}
-            ui.separator();ui.label(RichText::new(t("RECENT PROJECTS","SON PROJELER")).strong());
-            for path in &self.settings.recent{
+            ui.separator();ui.collapsing(t("Recent projects","Son projeler"),|ui|{for path in &self.settings.recent{
                 if ui.button(path.file_name().unwrap_or_default().to_string_lossy()).on_hover_text(path.display().to_string()).clicked(){recent=Some(path.clone());}
             }
-            ui.separator();ui.label(RichText::new("Tunix Engineering").color(ACCENT));ui.small(t("Native embedded development","Yerel gömülü geliştirme"));
+            });ui.separator();ui.label(RichText::new("Tunix Engineering").color(ACCENT));ui.small(t("Native embedded development","Yerel gömülü geliştirme"));
         });
         if let Some(p)=open{if let Err(e)=self.open_doc(&p){self.log(e,true);}}
         if let Some(p)=recent{if let Err(e)=self.load_project(&p){self.log(e,true);}}
@@ -482,7 +479,7 @@ impl Ide {
             egui::ScrollArea::vertical().stick_to_bottom(true).show(ui,|ui|{
                 for (line,error) in &self.logs{
                     let text=RichText::new(line).monospace().size(12.0);
-                    ui.label(if *error{text.color(if self.settings.theme==Theme::Light{Color32::DARK_RED}else{Color32::LIGHT_RED})}else{text});
+                    ui.label(if *error{text.color(if self.settings.theme.light(){Color32::DARK_RED}else{Color32::LIGHT_RED})}else{text});
                 }
             });
         });
@@ -591,7 +588,12 @@ impl Ide {
         let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         if self.new_project{
             let mut open=true;let mut create=false;
-            egui::Window::new(t("New Tunix Rust project","Yeni Tunix Rust projesi")).open(&mut open).collapsible(false).resizable(false).show(ctx,|ui|{
+            egui::Window::new(t("Create a new project","Yeni proje oluştur")).open(&mut open).collapsible(false).default_width(540.0).resizable(true).show(ctx,|ui|{
+                ui.heading(t("Choose a platform","Platform seç"));ui.label(t("Choose a board and a starting template.","Kart ve başlangıç şablonunu seç."));ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui|{
+                    if ui.add_sized([200.0,60.0],egui::Button::new("Microchip PIC16 / RustPIC").selected(!avr::is_avr(&self.new_target))).clicked(){self.new_target=rustpic::TARGET.into();}
+                    if ui.add_sized([200.0,60.0],egui::Button::new("Arduino / AVR / Rust").selected(avr::is_avr(&self.new_target))).clicked(){self.new_target=avr::UNO.into();}
+                });ui.separator();
                 ui.label(t("Project name (ASCII letters, numbers, - or _)","Proje adı (ASCII harf, rakam, - veya _)"));
                 ui.text_edit_singleline(&mut self.project_name);
                 ui.label(t("Platform / board","Platform / kart"));
@@ -710,7 +712,7 @@ impl Ide {
                         if let Some(code)=l.code{
                             ui.horizontal_wrapped(|ui|{
                                 if ui.button(t("Open example in editor","Örneği editörde aç")).clicked(){open_code=Some(code);}
-                                if ui.button(t("Compile example","Örneği derle")).clicked(){build_code=Some(code);}
+                                if ui.add_enabled(!avr::is_avr(&self.selected_target),egui::Button::new(t("Compile example","Örneği derle"))).clicked(){build_code=Some(code);}
                                 if ui.button(t("Copy code","Kodu kopyala")).clicked(){ctx.copy_text(code.into());}
                             });
                             ui.add_space(4.0);
@@ -905,7 +907,7 @@ impl Ide {
                     if ui.add_enabled(!installed,egui::Button::new(if installed{t("Installed","Kurulu")}else{t("Install package","Paketi kur")})).clicked(){self.settings.extensions.push(p);}
                 }
                 ui.separator();ui.label(t("Theme collection","Tema koleksiyonu"));
-                for (name,theme) in [("Tunix",Theme::Tunix),(t("Dark","Koyu"),Theme::Dark),(t("Light","Açık"),Theme::Light)]{if ui.selectable_value(&mut self.settings.theme,theme,name).changed(){self.apply_theme(ctx);}}
+                for theme in THEMES{if ui.selectable_value(&mut self.settings.theme,theme,theme.name()).changed(){self.apply_theme(ctx);}}
             });self.suite.market=open;
         }
         if self.suite.assistant{
@@ -976,6 +978,7 @@ impl Ide {
                         });right.add_space(5.0);
                     }
                     if !self.docs.is_empty()&&right.button(t("Return to editor","Editöre dön")).clicked(){self.home=false;}
+                    if !self.last_status.is_empty(){right.small(&self.last_status);}
                 });
                 ui.add_space(20.0);ui.separator();ui.horizontal_wrapped(|ui|{
                     for (label,a) in [(t("Learning center","Öğrenme merkezi"),Action::Guide),(t("PIC course","PIC eğitimi"),Action::Course),(t("Toolchains","Araç zincirleri"),Action::Toolchains),(t("Settings","Ayarlar"),Action::Preferences),(t("Updates","Güncellemeler"),Action::Updates)]{if ui.button(label).clicked(){action=Some(a);}}
@@ -1034,6 +1037,9 @@ impl Ide {
                         if ui.add_enabled(self.shell.tool_job.is_none(),egui::Button::new(name)).clicked(){self.shell.tool_job=Some(suite::start(PathBuf::from(exe),args.into_iter().map(str::to_owned).collect()));}
                     }});if self.shell.tool_job.is_some(){ui.spinner();}ui.monospace(&self.shell.tool_log);
                     ui.separator();ui.label(t("More families (ARM, ESP32, RP2040): not implemented in this release.","Diğer aileler (ARM, ESP32, RP2040): bu sürümde henüz yok."));
+                    ui.separator();ui.heading(t("Arduino learning path","Arduino öğrenme rehberi"));
+                    ui.label(t("1. Create an Uno R3 or Nano Classic project. 2. Inspect the Rust no_std blink example (D13/PB5). 3. F5, trust the project, save and build. 4. Export HEX or use Upload with a verified serial port. The Timer0 example assumes a 16 MHz clock. PIC intrinsics are not Rust AVR APIs.","1. Uno R3 veya klasik Nano projesi oluştur. 2. Rust no_std blink örneğini incele (D13/PB5). 3. F5 ile projeye güven, kaydet ve derle. 4. HEX dışa aktar veya doğrulanmış seri portla Yükle. Timer0 örneği 16 MHz varsayar. PIC intrinsics AVR Rust API değildir."));
+                    ui.hyperlink_to("avr-hal examples","https://github.com/Rahix/avr-hal");
                 },Panel::Workspace=>{}
             }
         });});
@@ -1048,7 +1054,7 @@ impl Ide {
     fn poll_shell(&mut self,ctx:&egui::Context){
         if let Some(job)=&self.shell.avr_job{if let Some(result)=job.poll(){
             self.shell.avr_job=None;match result{Ok(path)=>{
-                if !self.shell.avr_stale&&avr::is_avr(&self.selected_target){self.shell.avr_content=fs::read_to_string(&path).ok();self.shell.avr_hex=Some(path.clone());self.log(format!("AVR HEX: {}",path.display()),false);}
+                if !self.shell.avr_stale&&avr::is_avr(&self.selected_target){self.shell.avr_content=fs::read_to_string(&path).ok();if self.shell.avr_content.is_some(){self.shell.avr_hex=Some(path.clone());}self.log(format!("AVR HEX: {}",path.display()),false);}
                 else{self.log("AVR build completed for previous workspace; rebuild active project",false);}
             },Err(e)=>self.log(e,true)}
         }else{ctx.request_repaint_after(std::time::Duration::from_millis(150));}}
@@ -1078,7 +1084,7 @@ impl Ide {
                 upload=ui.add_enabled(self.shell.upload_confirm&&self.shell.avr_hex.is_some()&&self.shell.upload_job.is_none()&&avr::is_avr(&self.selected_target),egui::Button::new(t("Upload firmware","Firmware yükle"))).clicked();
                 if self.shell.upload_job.is_some(){ui.spinner();}ui.monospace(&self.shell.upload_log);
             });self.shell.upload_open=open;
-            if upload{self.shell.upload_confirm=false;if let Some(p)=&self.shell.avr_hex{if fs::read_to_string(p).ok().as_ref()!=self.shell.avr_content.as_ref(){self.shell.upload_log="HEX changed; rebuild".into();}else{match avr::upload_args(&self.selected_target,&self.shell.serial_port,p,self.shell.old_bootloader){Ok(args)=>self.shell.upload_job=Some(suite::start(PathBuf::from("avrdude"),args)),Err(e)=>self.shell.upload_log=e}}}}
+            if upload{self.shell.upload_confirm=false;if let Some(p)=&self.shell.avr_hex{if self.shell.avr_content.is_none()||fs::read_to_string(p).ok().as_ref()!=self.shell.avr_content.as_ref(){self.shell.upload_log="HEX changed; rebuild".into();}else{match avr::upload_args(&self.selected_target,&self.shell.serial_port,p,self.shell.old_bootloader){Ok(args)=>self.shell.upload_job=Some(suite::start(PathBuf::from("avrdude"),args)),Err(e)=>self.shell.upload_log=e}}}}
         }
     }
 
@@ -1095,7 +1101,8 @@ impl eframe::App for Ide{
         if ctx.input(|i|i.viewport().close_requested()) && !self.allow_exit && self.docs.iter().any(Doc::dirty){
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close=Some(CloseAction::Exit);
         }
-        if self.close.is_none()&&!self.new_project&&self.editing_manifest.is_none()&&!self.palette{
+        if self.close.is_none()&&!self.new_project&&self.editing_manifest.is_none()&&!self.palette&&!self.shell.trust_open{
+            if ctx.input_mut(|i|i.consume_key(Modifiers::COMMAND,Key::Comma)){self.action(Action::Preferences);}
             if ctx.input_mut(|i|i.consume_key(Modifiers::COMMAND.plus(Modifiers::SHIFT),Key::P)){self.palette=true;self.command_query.clear();}
             for (mods,key,action) in [(Modifiers::COMMAND,Key::N,Action::NewFile),(Modifiers::COMMAND,Key::O,Action::OpenFile),(Modifiers::COMMAND,Key::S,Action::Save),(Modifiers::COMMAND,Key::F,Action::Find),(Modifiers::NONE,Key::F7,Action::Build),(Modifiers::NONE,Key::F5,Action::BuildProject),(Modifiers::NONE,Key::F11,Action::Focus)]{
                 if ctx.input_mut(|i|i.consume_key(mods,key)){self.action(action);}

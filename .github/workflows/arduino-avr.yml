@@ -1,0 +1,27 @@
+name: Arduino AVR build
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  avr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install AVR cross toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-avr avr-libc binutils-avr
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: Compile the shipped Arduino template
+        shell: bash
+        run: |
+          mkdir -p /tmp/rs-avr/src
+          cp rs-code/templates/avr-blink.rs /tmp/rs-avr/src/main.rs
+          cp rs-code/templates/avr-ci.toml /tmp/rs-avr/Cargo.toml
+          cd /tmp/rs-avr
+          CARGO_TARGET_AVR_NONE_RUSTFLAGS="-C target-cpu=atmega328p" cargo +nightly build --release --target avr-none -Z build-std=core
+          avr-size target/avr-none/release/avr-blink-ci.elf
+          avr-objcopy -O ihex -R .eeprom target/avr-none/release/avr-blink-ci.elf blink.hex
+          grep -q '^:00000001FF' blink.hex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arduino-ATmega328P-blink
+          path: /tmp/rs-avr/blink.hex

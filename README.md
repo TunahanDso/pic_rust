@@ -10,7 +10,7 @@ Experimental Rust-subset compiler targeting PIC16F887. Direct native PIC16 machi
 
 Examples: blink, arithmetic, keypad_scan, lcd, calculator. Explicit u8 locals, mutability, wrapping arithmetic, conditions, loops, nonrecursive native subroutines, selected SFR intrinsics, XT 4 MHz, page zero only. Calculator follows the Experiment 4 addition protocol. GPIO blink and JHD software-I2C probe have been observed working in Proteus; full calculator and silicon validation remain separate. See docs/calculator.md, docs/functions.md, docs/language.md. Cargo examples are disabled because these inputs use compiler intrinsics.
 
-## Tunix RS Code desktop IDE (2.0.0-rc.1)
+## Tunix RS Code desktop IDE (3.0.0-rc.1)
 
 The IDE embeds RustPIC as a Rust library, while the original CLI remains available. Open/new .trs projects, edit source tabs, select the supported PIC target, build and export HEX. Windows-first native UI, no separate web runtime.
 
@@ -21,3 +21,5 @@ See [RS Code documentation](rs-code/README.md), [example project](rs-code/demo/b
 Native target profiles: PIC16F882/883/884/886/887 and PIC16F873A/874A/876A/877A (experimental except observed F887 probe). See docs/device-profiles.md. Other PIC16 architectures are not supported yet.
 
 See [v2 suite](rs-code/docs/suite-v2.md) for current features and limitations.
+
+RS Code v3 includes an experimental AVR Cargo adapter for Uno R3 and classic Nano; see rs-code/docs/workspace-v3.md.

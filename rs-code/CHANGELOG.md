@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.0-rc.1
+
+Modern startup and workspace shell, eight themes, settings and release update center, toolchain probes, Arduino Uno R3/Nano Classic Cargo projects, ELF to HEX conversion and AVRDUDE bridge. Experimental AVR validation.
+
 ## 2.0.0-rc.1
 
 Instruction-level simulator/debugger, experimental multipage relocation, literal u8 constants, continue and comparisons, PICkit IPECMD bridge, offline marketplace, optional Ollama and AST declaration suggestions. Full device-family and hardware acceptance remain open.
