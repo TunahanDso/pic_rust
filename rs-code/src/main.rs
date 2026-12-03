@@ -16,6 +16,7 @@ mod start_center;
 mod intelligence;
 mod suite;
 mod programmer;
+mod localization;
 mod hardware;
 mod avr;
 mod updates;
@@ -463,7 +464,7 @@ impl Ide {
             ui.horizontal(|ui|{
                 ui.label("RS Code");ui.separator();ui.label(format!("{} / {} MHz",avr::label(&self.selected_target),avr::clock(&self.selected_target)/1_000_000));
                 if let Some(d)=self.active_doc(){ui.separator();ui.label(format!("{} {} | {} {}{}",d.text.lines().count().max(1),t("lines","satır"),d.text.len(),t("bytes","bayt"),if d.dirty(){t(" | unsaved"," | kaydedilmedi")}else{""}));}
-                ui.separator();ui.label(RichText::new(&self.last_status).small());
+                ui.separator();ui.label(RichText::new(localization::message(&self.last_status,tr)).small());
             });
         });
         egui::TopBottomPanel::bottom("console").resizable(true).default_height(175.0).min_height(90.0).show(ctx,|ui|{
@@ -484,7 +485,7 @@ impl Ide {
             egui::ScrollArea::vertical().stick_to_bottom(true).show(ui,|ui|{
                 if self.shell.errors_only && !self.logs.iter().any(|(_,err)|*err){ui.weak(t("No errors recorded","Kayıtlı hata yok"));}
                 for (line,error) in self.logs.iter().filter(|(_,err)|!self.shell.errors_only || *err){
-                    let text=RichText::new(line).monospace().size(12.0);
+                    let text=RichText::new(localization::message(line,tr)).monospace().size(12.0);
                     ui.label(if *error{text.color(if self.settings.theme.light(){Color32::DARK_RED}else{Color32::LIGHT_RED})}else{text});
                 }
             });
@@ -538,7 +539,7 @@ impl Ide {
             let mut fix=None;
             if let Some(c)=check{
                 ui.horizontal_wrapped(|ui|{
-                    let label=if c.ok{format!("{} · {}",t("Check passed","Kontrol başarılı"),c.message)}else{format!("{} · {}",t("Problem","Sorun"),c.message)};
+                    let label=if c.ok{format!("{} · {}",t("Check passed","Kontrol başarılı"),localization::message(&c.message,tr))}else{format!("{} · {}",t("Problem","Sorun"),localization::message(&c.message,tr))};
                     ui.label(RichText::new(label).color(if c.ok{Color32::from_rgb(55,175,116)}else{Color32::LIGHT_RED}).small());
                     if !c.ok {if let Some(line)=intelligence::diagnostic_line(&c.message){if ui.button(t("Go to line","Satıra git")).clicked(){self.jump_line=Some(line);}}}
                     if !c.ok && ui.button(t("Find quick fix","Hızlı düzeltme bul")).clicked(){fix=intelligence::quick_fix(&self.docs[self.active].text,&self.selected_target);}
@@ -942,7 +943,7 @@ impl Ide {
             let hardware_electrical=match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty(),Err(_)=>false},None=>true};
             let hardware_ready=match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_none_or(|a|a.hardware.is_none()),Err(_)=>false},None=>true};
             let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
-            egui::Window::new("RS Hardware Diagnostics / Programmer").open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
+            egui::Window::new(t("RS Hardware Diagnostics / Programmer","RS Donanım Teşhisi / Programlayıcı")).open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
                 ui.heading(t("Safe programming session","Güvenli programlama oturumu"));
                 ui.label(t("External 5 V recommended. PICkit 3 power for isolated low-current target only. Never power from two sources. Close MPLAB IPE/IDE before connecting. Tool firmware may be updated by Microchip during connection; no automatic RS Code retry.","Harici 5 V önerilir. PICkit 3 beslemesi yalnız izole düşük akımlı hedef içindir. İki kaynaktan besleme yapma. MPLAB IPE/IDE'yi kapat. Microchip bağlantıda programlayıcı firmware'ini güncelleyebilir; RS Code otomatik tekrar denemez."));
                 ui.add_enabled_ui(!busy,|ui|{
@@ -994,18 +995,20 @@ impl Ide {
                 ui.separator();
                 if busy{ui.spinner();ui.label(t("Session active. Do not unplug or close RS Code.","Oturum aktif. Kabloyu çekme veya RS Code'u kapatma."));}
                 if let Some(report)=&self.suite.program_report{
-                    ui.colored_label(if report.ok{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},&report.summary);
-                    ui.small(format!("{:?} | {} ms",report.mode,report.elapsed_ms));
-                    if let Some((_,target_log))=report.log.split_once("=== Read physical Device ID"){show_program_diagnostics(ui,target_log);}
+                    ui.colored_label(if report.ok{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},localization::message(&report.summary,tr));
+                    ui.small(format!("{} | {} ms",match report.mode{programmer::Mode::Discover=>t("Discover","Tarama"),programmer::Mode::Diagnose=>t("Diagnose","Teşhis"),programmer::Mode::Program=>t("Program","Programlama"),programmer::Mode::Verify=>t("Verify","Doğrulama"),programmer::Mode::Erase=>t("Erase","Silme")},report.elapsed_ms));
+                    if let Some((_,target_log))=report.log.split_once("=== Read physical Device ID"){show_program_diagnostics(ui,target_log,tr);}
                     else if !report.ok{ui.small(t("Target telemetry unavailable; inspect session result.","Hedef ölçümü yok; oturum sonucunu incele."));}
                     if report.ok&&matches!(report.mode,programmer::Mode::Program|programmer::Mode::Verify){ui.checkbox(&mut self.suite.program_runtime,t("Operator observed expected physical behavior (not measured by IDE)","Beklenen fiziksel davranışı gözlemledim (IDE ölçümü değildir)"));}
                     if ui.button(t("Save session report","Oturum raporunu kaydet")).clicked(){save_report=true;}
                 }
                 ui.collapsing(t("Analyze external MPLAB log (offline)","Harici MPLAB logunu analiz et (çevrimdışı)"),|ui|{
                     ui.add(egui::TextEdit::multiline(&mut self.suite.program_pasted_log).desired_rows(4).hint_text(t("Paste Microchip log here","Microchip logunu buraya yapıştır")));
-                    show_program_diagnostics(ui,&self.suite.program_pasted_log);
+                    show_program_diagnostics(ui,&self.suite.program_pasted_log,tr);
                 });
-                egui::ScrollArea::vertical().max_height(300.0).stick_to_bottom(true).show(ui,|ui|{ui.monospace(&self.suite.program_log);});
+                ui.strong(t("Session output","Oturum çıktısı"));
+                egui::ScrollArea::vertical().id_salt("localized_program_log").max_height(300.0).stick_to_bottom(true).show(ui,|ui|{ui.monospace(localization::session(&self.suite.program_log,tr));});
+                if tr{ui.collapsing("Ham Microchip / IPECMD teknik kaydı",|ui|{if ui.button("Ham kaydı kopyala").clicked(){ui.ctx().copy_text(self.suite.program_log.clone());}egui::ScrollArea::vertical().id_salt("raw_program_log").max_height(240.0).show(ui,|ui|{ui.monospace(&self.suite.program_log);});});}
             });self.suite.programmer=open||busy;
             if !open{self.lab.erase_confirm=false;self.suite.confirm_program=false;}
             if scan{self.suite.program_paths=programmer::discover_paths();if self.suite.program_paths.is_empty(){self.suite.program_log="No standard installation found. Choose ipecmd.exe manually.".into();}}
@@ -1106,7 +1109,7 @@ impl Ide {
                     ui.hyperlink_to("Rust AVR target documentation","https://doc.rust-lang.org/rustc/platform-support/avr-none.html");
                     ui.horizontal_wrapped(|ui|{for (name,exe,args) in [("Rust nightly","rustc",vec!["+nightly","--version"]),("AVR GCC","avr-gcc",vec!["--version"]),("AVR objcopy","avr-objcopy",vec!["--version"]),("AVRDUDE","avrdude",vec!["-?"])]{
                         if ui.add_enabled(self.shell.tool_job.is_none(),egui::Button::new(name)).clicked(){self.shell.tool_job=Some(suite::start(PathBuf::from(exe),args.into_iter().map(str::to_owned).collect()));}
-                    }});if self.shell.tool_job.is_some(){ui.spinner();}ui.monospace(&self.shell.tool_log);
+                    }});if self.shell.tool_job.is_some(){ui.spinner();}ui.monospace(localization::message(&self.shell.tool_log,tr));
                     ui.separator();ui.label(t("More families (ARM, ESP32, RP2040): not implemented in this release.","Diğer aileler (ARM, ESP32, RP2040): bu sürümde henüz yok."));
                     ui.separator();ui.heading(t("Arduino learning path","Arduino öğrenme rehberi"));
                     ui.label(t("1. Create an Uno R3 or Nano Classic project. 2. Inspect the Rust no_std blink example (D13/PB5). 3. F5, trust the project, save and build. 4. Export HEX or use Upload with a verified serial port. The Timer0 example assumes a 16 MHz clock. PIC intrinsics are not Rust AVR APIs.","1. Uno R3 veya klasik Nano projesi oluştur. 2. Rust no_std blink örneğini incele (D13/PB5). 3. F5 ile projeye güven, kaydet ve derle. 4. HEX dışa aktar veya doğrulanmış seri portla Yükle. Timer0 örneği 16 MHz varsayar. PIC intrinsics AVR Rust API değildir."));
@@ -1160,7 +1163,7 @@ impl Ide {
                     self.lab.erase_confirm=false;
                     self.shell.upload_job=Some(suite::start("avrdude".into(),["-p","m328p","-c","usbasp","-e"].map(String::from).to_vec()));
                 }
-                if self.shell.upload_job.is_some(){ui.spinner();}ui.monospace(&self.shell.upload_log);
+                if self.shell.upload_job.is_some(){ui.spinner();}ui.monospace(localization::message(&self.shell.upload_log,tr));
             });self.shell.upload_open=open;if !open{self.lab.erase_confirm=false;}
             if upload{self.shell.upload_confirm=false;if let Some(p)=&self.shell.avr_hex{if self.shell.avr_content.is_none()||fs::read_to_string(p).ok().as_ref()!=self.shell.avr_content.as_ref(){self.shell.upload_log="HEX changed; rebuild".into();}else{match avr::upload_args(&self.selected_target,&self.shell.serial_port,p,self.shell.old_bootloader){Ok(args)=>self.shell.upload_job=Some(suite::start(PathBuf::from("avrdude"),args)),Err(e)=>self.shell.upload_log=e}}}}
         }
@@ -1218,26 +1221,27 @@ fn main()->eframe::Result<()>{
     eframe::run_native(&format!("Tunix RS Code {IDE_VERSION}"),options,Box::new(|cc|Ok(Box::new(Ide::new(cc)))))
 }
 
-fn show_program_diagnostics(ui:&mut egui::Ui,log:&str){
+fn show_program_diagnostics(ui:&mut egui::Ui,log:&str,tr:bool){
+ let t=|en,translation|loc(tr,en,translation);
  if log.trim().is_empty(){return;}
  ui.group(|ui|{
-  ui.strong("VDD / Hardware evidence");
+  ui.strong(t("VDD / Hardware evidence","VDD / Donanım kanıtı"));
   if let Some(v)=programmer::voltage_mismatch(log){
    ui.horizontal_wrapped(|ui|{
-    ui.label(format!("Setpoint: {:.3} V",v.requested));
-    ui.colored_label(egui::Color32::LIGHT_RED,format!("Measured: {:.3} V",v.measured));
-    ui.label(format!("Delta: {:+.0} mV",1000.0*(v.requested-v.measured)));
+    ui.label(format!("{}: {:.3} V",t("Setpoint","Ayar değeri"),v.requested));
+    ui.colored_label(egui::Color32::LIGHT_RED,format!("{}: {:.3} V",t("Measured","Ölçülen"),v.measured));
+    ui.label(format!("{}: {:+.0} mV",t("Delta","Fark"),1000.0*(v.requested-v.measured)));
    });
-   ui.small(v.description());
+   ui.small(if tr{format!("VDD uyuşmazlığı: istenen {:.3} V, programlayıcının ölçtüğü {:.3} V, fark {:+.3} V. Bağlantı/doğrulama başarısı kabul edilmez.",v.requested,v.measured,v.requested-v.measured)}else{v.description()});
   }else if let Some(v)=programmer::measured_vdd(log){
-   ui.label(format!("Last explicit tool-reported VDD: {v:.3} V"));
-  }else{ui.small("No explicit measured VDD in this transcript / Açık VDD ölçümü yok.");}
-  ui.small("Tool-reported evidence, not independent or continuous measurement / Araç raporu, bağımsız veya sürekli ölçüm değildir.");
+   ui.label(format!("{}: {v:.3} V",t("Last explicit tool-reported VDD","Araç tarafından bildirilen son VDD ölçümü")));
+  }else{ui.small(t("No explicit measured VDD in this transcript.","Bu kayıtta açık VDD ölçümü yok."));}
+  ui.small(t("Tool-reported evidence, not independent or continuous measurement.","Araç tarafından bildirilen kanıt; bağımsız veya sürekli ölçüm değildir."));
   let findings=programmer::diagnostic_findings(log);
-  if findings.is_empty(){ui.small("No recognized fault; not proof of success / Tanınan hata yok; başarı kanıtı değil.");}
+  if findings.is_empty(){ui.small(t("No recognized fault; not proof of success.","Tanınan hata yok; bu başarı kanıtı değildir."));}
   for f in findings{
-   ui.separator();ui.colored_label(egui::Color32::LIGHT_RED,f.category);
-   ui.label(f.detail);ui.label(f.action);
+   ui.separator();ui.colored_label(egui::Color32::LIGHT_RED,localization::message(f.category,tr));
+   ui.label(localization::message(&f.detail,tr));ui.label(localization::message(&f.action,tr));
   }
  });
 }
