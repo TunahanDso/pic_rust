@@ -62,7 +62,7 @@ fn selected_serial(output:&str,tool:&str)->R<String>{
   // Historical IPECMD list: "3 PICkit3 S.No : BUR..." ; accept only explicit serial labels.
   let marker=["s.no","serial number","serial no","serial:"].iter().find_map(|m|l.find(m).map(|i|(i,m.len())));
   if let Some((i,n))=marker{let s=line[i+n..].trim_start_matches(|c:char|c.is_whitespace()||c==':'||c=='='||c=='.').split_whitespace().next().unwrap_or("").trim_matches(|c:char|c==','||c==';');
-   if s.len()>=4&&s.len()<=64&&s.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'||c==b'_')&&!ids.iter().any(|x|x==s){ids.push(s.to_owned());}
+   if s.len()>=4&&s.len()<=64&&s.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'||c==b'_'){ids.push(s.to_owned());}
   }
  }
  if ids.len()!=1{return Err(format!("Expected exactly one identifiable {tool}, found {}. Disconnect other programmers or inspect raw output.",ids.len()));}Ok(ids.remove(0))
@@ -142,6 +142,21 @@ fn require_clean(o:&Output)->R<()>{
  if let Some((title,advice))=fail_reason(&o.text){return Err(format!("{title}: {advice}"));}
  if !o.success{return Err(format!("IPECMD exit {:?}; inspect output. No operation success asserted.",o.code));}Ok(())
 }
+// IPECMD 6.20 returns 50 for informational tool listing, even when a tool is present.
+fn discovery_serial(o:&Output,tool:&str)->R<String>{
+ if let Some((title,advice))=fail_reason(&o.text){return Err(format!("{title}: {advice}"));}
+ if !o.success && !(o.code==Some(50)&&o.text.lines().any(|l|l.trim().eq_ignore_ascii_case("Available Tool List"))){return Err(format!("IPECMD discovery exit {:?}; inspect output.",o.code));}
+ let lower=o.text.to_ascii_lowercase();
+ if lower.contains("no tools connected")||lower.contains("no tool connected"){return Err("No programmer connected.".into());}
+ let serial=selected_serial(&o.text,tool)?;
+ // DEFAULT_PK3 is not a unique physical serial. Permit only a single listed tool.
+ if serial.eq_ignore_ascii_case("DEFAULT_PK3"){
+  if tool!="PK3"||!o.text.lines().any(|l|l.trim().eq_ignore_ascii_case("Available Tool List")){return Err("Default PICkit identity without a recognized tool list.".into());}
+  let rows=o.text.lines().filter(|l|l.trim_start().split_whitespace().next().is_some_and(|w|w.parse::<u32>().is_ok())).count();
+  if rows!=1{return Err("Default PICkit identity is ambiguous; disconnect all other programmers.".into());}
+ }
+ Ok(serial)
+}
 fn run_request(req:Request,log:&mut String,tx:&Sender<Event>)->R<String>{run_request_with(req,log,tx,run_step)}
 fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl FnMut(&Path,Vec<String>,u64,&str,&mut String,&Sender<Event>)->R<Output>)->R<String>{
  let exe=checked_exe(&req.exe)?;
@@ -174,14 +189,17 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
   let needed=match req.mode{Mode::Program=>Some("M"),Mode::Verify=>Some("Y"),Mode::Erase=>Some("E"),_=>None};
   if let Some(opt)=needed{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}."));}}
   if matches!(req.mode,Mode::Program|Mode::Verify)&&!has_option(&help.text,"F"){return Err("CLI lacks HEX file option; operation blocked.".into());}
+  if req.mode==Mode::Program&&!has_option(&help.text,"OV"){return Err("CLI lacks OV device ID verification before program; programming blocked.".into());}
   if req.mode==Mode::Program&&!has_option(&help.text,"Y"){return Err("CLI lacks verify option; programming blocked.".into());}
   if req.release&&!has_option(&help.text,"OL"){return Err("CLI lacks OL release option; uncheck release after verification.".into());}
  }
- let discovery=step(&exe,vec!["-T".into()],30,"USB programmer discovery",log,tx)?;require_clean(&discovery)?;
- let serial=selected_serial(&discovery.text,&req.tool)?;
- append(log,tx,&format!("Unique selected programmer: {} serial {}",req.tool,serial));
+ let discovery=step(&exe,vec!["-T".into()],30,"USB programmer discovery",log,tx)?;
+ let serial=discovery_serial(&discovery,&req.tool)?;
+ let default_identity=serial.eq_ignore_ascii_case("DEFAULT_PK3");
+ append(log,tx,&format!("Selected programmer: {} identity {}{}",req.tool,serial,if default_identity{" (default identity, not unique; single listed tool only)"}else{""}));
  if req.mode==Mode::Discover{return Ok("Programmer discovered; target not contacted.".into());}
- let common=vec![format!("-P{}",req.target.trim_start_matches("pic").to_ascii_uppercase()),format!("-TP{}",req.tool),format!("-TS{serial}")];
+ let mut common=vec![format!("-P{}",req.target.trim_start_matches("pic").to_ascii_uppercase()),format!("-TP{}",req.tool)];
+ if !default_identity{common.push(format!("-TS{serial}"));}
  let mut args=common.clone();args.push("-I".into());
  let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;require_clean(&id)?;
  let actual=actual_id(&id.text)?;
@@ -197,7 +215,7 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  let (_,path)=snapshot.as_ref().ok_or("Missing firmware snapshot")?;
  let mut args=common.clone();args.push(format!("-F{}",path.display()));
  if req.mode==Mode::Program{
-  args.push("-M".into());let o=step(&exe,args,180,"Program (may erase flash and EEPROM)",log,tx)?;require_clean(&o)?;
+  args.push("-OV".into());args.push("-M".into());let o=step(&exe,args,180,"Program (may erase flash and EEPROM)",log,tx)?;require_clean(&o)?;
   if !markers(&o.text,Mode::Program){return Err("Programming result ambiguous; separate verification not started. Inspect output.".into());}
  }
  let mut args=common;args.push(format!("-F{}",path.display()));args.push("-Y".into());if req.release{args.push("-OL".into());}
@@ -236,7 +254,7 @@ mod tests{
   let exe=dir.path().join("ipecmd.exe");fs::write(&exe,b"mock").unwrap();
   let build=rustpic::build("fn main(){loop{gpio_high();delay_ms(10);gpio_low();delay_ms(10);}}","pic16f887",4_000_000).unwrap();
   let req=Request{exe,tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Program,hex:Some(build.hex),voltage:"5.00".into(),wiring:true,confirmed:true,release:false};
-  let help="IPECMD COMMAND LINE HELP\nVersion v6.20\nT P = tool\nI Display Device ID\nP<part> Part\nF<file> Hex\nM<memory> Program\nY<memory> Verify\nE Erase\nOL Release";
+  let help="IPECMD COMMAND LINE HELP\nVersion v6.20\nT P = tool\nI Display Device ID\nP<part> Part\nF<file> Hex\nM<memory> Program\nY<memory> Verify\nE Erase\nOL Release\nOV Verify Device ID before program";
   let discovery="1 PICkit3 S.No : BUR1234567";
   let case=|r:Request,transcript:Vec<&str>|{
    let (tx,_rx)=mpsc::channel();let mut log=String::new();let mut queue=std::collections::VecDeque::from(transcript);let mut calls=Vec::<Vec<String>>::new();
@@ -245,7 +263,7 @@ mod tests{
    });(result,calls)
   };
   let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Program Succeeded.","Verify Succeeded."]);assert!(r.is_ok(),"{r:?}");assert_eq!(calls.len(),5);
-  assert!(calls[2].contains(&"-TSBUR1234567".into()));assert!(calls[3].contains(&"-M".into()));assert!(!calls[3].contains(&"-Y".into()));assert!(calls[4].contains(&"-Y".into()));assert!(calls.iter().flatten().all(|a|!a.starts_with("-W")));
+  assert!(calls[2].contains(&"-TSBUR1234567".into()));assert!(calls[3].contains(&"-M".into()));assert!(calls[3].contains(&"-OV".into()));assert!(!calls[3].contains(&"-Y".into()));assert!(calls[4].contains(&"-Y".into()));assert!(calls.iter().flatten().all(|a|!a.starts_with("-W")));
   let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2061"]);assert!(r.is_err());assert_eq!(calls.len(),3);assert!(!calls.iter().flatten().any(|a|a=="-M"));
   let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Connection Failed."]);assert!(r.is_err());assert_eq!(calls.len(),4);
   let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Program Succeeded.","Operation Succeeded."]);assert!(r.is_err());assert_eq!(calls.len(),5);
@@ -256,4 +274,16 @@ mod tests{
   let (r,calls)=case(req,vec![help,"1 PICkit3 S.No : BUR123\n2 PICkit3 S.No : BUR456"]);assert!(r.is_err());assert_eq!(calls.len(),2);
  }
 
+
+ #[test]fn actual_v620_discovery_exit_50(){
+  let out=|s:&str|Output{success:false,code:Some(50),text:s.into()};
+  let log="Available Tool List\r\n-------------------\r\n1  PICkit3 S.No : DEFAULT_PK3\r\n";
+  assert_eq!(discovery_serial(&out(log),"PK3").unwrap(),"DEFAULT_PK3");
+  assert!(discovery_serial(&out("No Tools Connected."),"PK3").is_err());
+  assert!(discovery_serial(&out("1 PICkit3 S.No : DEFAULT_PK3"),"PK3").is_err());
+  assert!(discovery_serial(&out(&format!("{log}2 PICkit3 S.No : DEFAULT_PK3\n")),"PK3").is_err());
+  assert!(discovery_serial(&out(&format!("{log}2 PICkit4 S.No : ABCD1234\n")),"PK3").is_err());
+  assert!(discovery_serial(&out(&format!("{log}Connection Failed.\n")),"PK3").is_err());
+  assert!(discovery_serial(&Output{success:false,code:Some(99),text:log.into()},"PK3").is_err());
+ }
 }
