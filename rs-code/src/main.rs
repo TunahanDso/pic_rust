@@ -16,6 +16,7 @@ mod start_center;
 mod intelligence;
 mod suite;
 mod programmer;
+mod programmer_dashboard;
 mod localization;
 mod hardware;
 mod avr;
@@ -59,10 +60,10 @@ enum CloseAction { Tab(usize), Exit }
 struct Suite {
  package_view:package_view::View,
  debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,momentary:bool,inspector:usize,input_port:usize,inputs:[u8;4],sim_message:String,
- programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
+ programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_dashboard:Option<programmer_dashboard::Session>,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
  market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
 }
-impl Default for Suite{fn default()->Self{Self{package_view:Default::default(),debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
+impl Default for Suite{fn default()->Self{Self{package_view:Default::default(),debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains}
 struct Shell {
  panel:Panel,errors_only:bool,
@@ -843,8 +844,8 @@ impl Ide {
         let tr=self.settings.turkish;let t=|en,tr_text|loc(tr,en,tr_text);
         if self.suite.program_job.is_some(){
             let mut finished=None;
-            if let Some(job)=&self.suite.program_job{while let Some(event)=job.poll(){match event{programmer::Event::Progress(msg)=>{self.suite.program_log.push_str(&msg);self.suite.program_log.push('\n');},programmer::Event::Done(report)=>{finished=Some(report);break;}}}}
-            if let Some(report)=finished{self.suite.program_log=report.log.clone();self.suite.program_report=Some(report);self.suite.program_job=None;self.suite.program_runtime=false;}else{ctx.request_repaint_after(std::time::Duration::from_millis(150));}
+            if let Some(job)=&self.suite.program_job{while let Some(event)=job.poll(){match event{programmer::Event::Progress(msg)=>{self.suite.program_log.push_str(&msg);self.suite.program_log.push('\n');},programmer::Event::Phase(p,passed)=>{if let Some(s)=&mut self.suite.program_dashboard{s.phase(p,passed);}},programmer::Event::Evidence(e)=>{if let Some(s)=&mut self.suite.program_dashboard{s.evidence(e);}},programmer::Event::Done(report)=>{finished=Some(report);break;}}}}
+            if let Some(report)=finished{if let Some(s)=&mut self.suite.program_dashboard{s.finish(&report);}self.suite.program_log=report.log.clone();self.suite.program_report=Some(report);self.suite.program_job=None;self.suite.program_runtime=false;}else{ctx.request_repaint_after(std::time::Duration::from_millis(150));}
         }
         if let Some(job)=&self.suite.ai_job{if let Some(result)=job.poll(){self.suite.answer=result;self.suite.ai_job=None;}else{ctx.request_repaint_after(std::time::Duration::from_millis(200));}}
         if self.suite.debug{
@@ -944,6 +945,14 @@ impl Ide {
             let hardware_ready=match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_none_or(|a|a.hardware.is_none()),Err(_)=>false},None=>true};
             let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
             egui::Window::new(t("RS Hardware Diagnostics / Programmer","RS Donanım Teşhisi / Programlayıcı")).open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
+                if (busy||self.suite.program_report.is_some())&&self.suite.program_dashboard.is_some(){
+                    if let Some(s)=&self.suite.program_dashboard{programmer_dashboard::show(ui,s,self.suite.program_report.as_ref(),self.suite.program_runtime,tr);}
+                    if let Some(report)=&self.suite.program_report{
+                        if report.ok&&matches!(report.mode,programmer::Mode::Program|programmer::Mode::Verify){ui.checkbox(&mut self.suite.program_runtime,t("Operator observed expected physical behavior (not measured by IDE)","Beklenen fiziksel davranışı gözlemledim (IDE ölçümü değildir)"));}
+                        if ui.button(t("Save session report","Oturum raporunu kaydet")).clicked(){save_report=true;}
+                    }
+                    ui.separator();
+                }
                 ui.heading(t("Safe programming session","Güvenli programlama oturumu"));
                 ui.label(t("External 5 V recommended. PICkit 3 power for isolated low-current target only. Never power from two sources. Close MPLAB IPE/IDE before connecting. Tool firmware may be updated by Microchip during connection; no automatic RS Code retry.","Harici 5 V önerilir. PICkit 3 beslemesi yalnız izole düşük akımlı hedef içindir. İki kaynaktan besleme yapma. MPLAB IPE/IDE'yi kapat. Microchip bağlantıda programlayıcı firmware'ini güncelleyebilir; RS Code otomatik tekrar denemez."));
                 ui.add_enabled_ui(!busy,|ui|{
@@ -995,31 +1004,30 @@ impl Ide {
                 ui.separator();
                 if busy{ui.spinner();ui.label(t("Session active. Do not unplug or close RS Code.","Oturum aktif. Kabloyu çekme veya RS Code'u kapatma."));}
                 if let Some(report)=&self.suite.program_report{
-                    ui.colored_label(if report.ok{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},localization::message(&report.summary,tr));
-                    ui.small(format!("{} | {} ms",match report.mode{programmer::Mode::Discover=>t("Discover","Tarama"),programmer::Mode::Diagnose=>t("Diagnose","Teşhis"),programmer::Mode::Program=>t("Program","Programlama"),programmer::Mode::Verify=>t("Verify","Doğrulama"),programmer::Mode::Erase=>t("Erase","Silme")},report.elapsed_ms));
+                    if self.suite.program_dashboard.is_none(){ui.colored_label(if report.ok{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},localization::message(&report.summary,tr));}
                     if let Some((_,target_log))=report.log.split_once("=== Read physical Device ID"){show_program_diagnostics(ui,target_log,tr);}
                     else if !report.ok{ui.small(t("Target telemetry unavailable; inspect session result.","Hedef ölçümü yok; oturum sonucunu incele."));}
-                    if report.ok&&matches!(report.mode,programmer::Mode::Program|programmer::Mode::Verify){ui.checkbox(&mut self.suite.program_runtime,t("Operator observed expected physical behavior (not measured by IDE)","Beklenen fiziksel davranışı gözlemledim (IDE ölçümü değildir)"));}
-                    if ui.button(t("Save session report","Oturum raporunu kaydet")).clicked(){save_report=true;}
                 }
                 ui.collapsing(t("Analyze external MPLAB log (offline)","Harici MPLAB logunu analiz et (çevrimdışı)"),|ui|{
                     ui.add(egui::TextEdit::multiline(&mut self.suite.program_pasted_log).desired_rows(4).hint_text(t("Paste Microchip log here","Microchip logunu buraya yapıştır")));
                     show_program_diagnostics(ui,&self.suite.program_pasted_log,tr);
                 });
-                ui.strong(t("Session output","Oturum çıktısı"));
-                egui::ScrollArea::vertical().id_salt("localized_program_log").max_height(300.0).stick_to_bottom(true).show(ui,|ui|{ui.monospace(localization::session(&self.suite.program_log,tr));});
-                if tr{ui.collapsing("Ham Microchip / IPECMD teknik kaydı",|ui|{if ui.button("Ham kaydı kopyala").clicked(){ui.ctx().copy_text(self.suite.program_log.clone());}egui::ScrollArea::vertical().id_salt("raw_program_log").max_height(240.0).show(ui,|ui|{ui.monospace(&self.suite.program_log);});});}
+                egui::CollapsingHeader::new(t("Detailed session output","Ayrıntılı oturum çıktısı")).default_open(false).show(ui,|ui|{
+                    egui::ScrollArea::vertical().id_salt("localized_program_log").max_height(300.0).stick_to_bottom(true).show(ui,|ui|{ui.monospace(localization::session(&self.suite.program_log,tr));});
+                });
+                ui.collapsing(t("Raw Microchip / IPECMD technical log","Ham Microchip / IPECMD teknik kaydı"),|ui|{if ui.button(t("Copy raw log","Ham kaydı kopyala")).clicked(){ui.ctx().copy_text(self.suite.program_log.clone());}egui::ScrollArea::vertical().id_salt("raw_program_log").max_height(240.0).show(ui,|ui|{ui.monospace(&self.suite.program_log);});});
             });self.suite.programmer=open||busy;
             if !open{self.lab.erase_confirm=false;self.suite.confirm_program=false;}
             if scan{self.suite.program_paths=programmer::discover_paths();if self.suite.program_paths.is_empty(){self.suite.program_log="No standard installation found. Choose ipecmd.exe manually.".into();}}
             if choose{if let Some(p)=FileDialog::new().add_filter("IPECMD",&["exe"]).pick_file(){self.suite.ipe_path=p.display().to_string();self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}}
-            if save_report{if let Some(report)=&self.suite.program_report{if let Some(p)=FileDialog::new().set_file_name("RS_Programmer_Session.txt").save_file(){let data=format!("{}\nRuntime observation (manual): {}\n",report.log,self.suite.program_runtime);if let Err(e)=fs::write(p,data){self.log(e.to_string(),true);}}}}
+            if save_report{if let Some(report)=&self.suite.program_report{if let Some(p)=FileDialog::new().set_file_name("RS_Programmer_Session.txt").save_file(){let summary=self.suite.program_dashboard.as_ref().map(|s|s.summary(Some(report),self.suite.program_runtime,tr)).unwrap_or_default();let data=format!("{summary}\n\n=== RAW IPECMD LOG ===\n{}\nRuntime observation (manual): {}\n",report.log,self.suite.program_runtime);if let Err(e)=fs::write(p,data){self.log(e.to_string(),true);}}}}
             if let Some(mode)=run{
                 let hex=if ready{output.map(|(_,_,hex)|hex)}else{None};
                 let confirmed=match mode{programmer::Mode::Program=>self.suite.confirm_program,programmer::Mode::Erase=>self.lab.erase_confirm,_=>false};
                 let request=programmer::Request{exe:PathBuf::from(&self.suite.ipe_path),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex,voltage:self.suite.program_voltage.clone(),tool_power:self.suite.program_tool_power,setpoint:self.suite.program_setpoint.clone(),low_load:self.suite.program_low_load,wiring:self.suite.program_wiring,confirmed,release:self.suite.program_release&&matches!(mode,programmer::Mode::Program|programmer::Mode::Verify)};
                 self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;self.suite.program_log.clear();self.suite.program_runtime=false;
                 self.suite.debug=false;self.suite.running=false;self.suite.market=false;self.suite.assistant=false;
+                self.suite.program_dashboard=Some(programmer_dashboard::Session::new(&request));
                 self.suite.program_job=Some(programmer::start(request));
             }
         }

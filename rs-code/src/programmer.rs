@@ -9,9 +9,14 @@ impl Mode {pub fn writes(self)->bool{matches!(self,Self::Program|Self::Erase)}}
 pub struct Request {pub exe:PathBuf,pub tool:String,pub target:String,pub mode:Mode,pub hex:Option<String>,pub voltage:String,pub tool_power:bool,pub setpoint:String,pub low_load:bool,pub wiring:bool,pub confirmed:bool,pub release:bool}
 #[derive(Clone,Debug)]
 pub struct Report{pub mode:Mode,pub ok:bool,pub summary:String,pub log:String,pub elapsed_ms:u128}
-pub enum Event{Progress(String),Done(Report)}
-pub struct Job{rx:Receiver<Event>}
-impl Job{pub fn poll(&self)->Option<Event>{match self.rx.try_recv(){Ok(e)=>Some(e),Err(mpsc::TryRecvError::Empty)=>None,Err(_)=>Some(Event::Done(Report{mode:Mode::Diagnose,ok:false,summary:"Worker disconnected; hardware state unknown. Inspect before retry.".into(),log:String::new(),elapsed_ms:0}))}}}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Phase { Hex, Power, Cli, Usb, Identity, Erase, Program, Verify }
+#[derive(Clone,Debug)]
+pub enum Event{Progress(String),Phase(Phase,bool),Evidence(Evidence),Done(Report)}
+#[derive(Clone,Debug)]
+pub enum Evidence { HexWords(usize), Programmer(String), Identity(String), ConfigVerified, ResetRequested }
+pub struct Job{rx:Receiver<Event>,mode:Mode}
+impl Job{pub fn poll(&self)->Option<Event>{match self.rx.try_recv(){Ok(e)=>Some(e),Err(mpsc::TryRecvError::Empty)=>None,Err(_)=>Some(Event::Done(Report{mode:self.mode,ok:false,summary:"Worker disconnected; hardware state unknown. Inspect before retry.".into(),log:String::new(),elapsed_ms:0}))}}}
 pub fn discover_paths()->Vec<PathBuf>{
  let mut roots=Vec::new();
  for env in ["ProgramFiles","ProgramFiles(x86)","ProgramW6432"]{if let Some(root)=std::env::var_os(env){roots.push(PathBuf::from(root).join("Microchip/MPLABX"));}}
@@ -238,6 +243,8 @@ fn invoke(exe:&Path,args:&[String],limit:Duration)->R<Output>{
   Err(e)=>{let _=child.kill();let _=child.wait();return Err(format!("IPECMD wait error: {e}; state unknown."));}
  }}
 }
+fn phase(tx:&Sender<Event>,p:Phase,passed:bool){let _=tx.send(Event::Phase(p,passed));}
+fn evidence(tx:&Sender<Event>,e:Evidence){let _=tx.send(Event::Evidence(e));}
 fn append(log:&mut String,tx:&Sender<Event>,msg:&str){log.push_str(msg);log.push('\n');let _=tx.send(Event::Progress(msg.to_owned()));}
 fn run_step(exe:&Path,args:Vec<String>,seconds:u64,label:&str,log:&mut String,tx:&Sender<Event>)->R<Output>{
  append(log,tx,&format!("=== {label} ===\n{exe:?} {args:?}"));
@@ -272,17 +279,22 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  expected_id(&req.target)?;
  let mut snapshot=None;
  if matches!(req.mode,Mode::Program|Mode::Verify){
+  phase(tx,Phase::Hex,false);
   let hex=req.hex.as_deref().ok_or("Build and export native HEX first")?;
-  append(log,tx,&format!("HEX: {}",validate_hex(hex,&req.target)?));
+  let stats=validate_hex(hex,&req.target)?;
+  let count=stats.split_whitespace().next().and_then(|n|n.parse::<usize>().ok()).ok_or("Validated HEX word count unavailable")?;
+  append(log,tx,&format!("HEX: {stats}"));evidence(tx,Evidence::HexWords(count));phase(tx,Phase::Hex,true);
   let dir=tempfile::tempdir().map_err(|e|e.to_string())?;let p=dir.path().join("firmware.hex");fs::write(&p,hex).map_err(|e|e.to_string())?;snapshot=Some((dir,p));
  }
  let power_arg=if req.mode!=Mode::Discover{
+  phase(tx,Phase::Power,false);
   let arg=electrical_check(&req)?;
   if req.mode.writes()&&!req.confirmed{return Err("Explicit write/erase authorization required".into());}
   if let Some(flag)=&arg{append(log,tx,&format!("PICkit 3 power requested: {flag}; isolated <=20 mA target attested. IPECMD-managed voltage protection active; manual reading {}. No independent continuous voltage measurement.",if req.voltage.trim().is_empty(){"not supplied".into()}else{format!("supplied by operator: {:?}",req.voltage)}));}
   else{append(log,tx,&format!("External supply; MANUAL measured VDD entry {:?}. Not an automatic measurement.",req.voltage));}
-  arg
+  phase(tx,Phase::Power,true);arg
  }else{None};
+ phase(tx,Phase::Cli,false);
  let help=step(&exe,vec!["-?".into()],20,"Installed CLI help",log,tx)?;
  // Help often exits nonzero; require identifiable option table, not exit alone.
  if !help.text.to_ascii_lowercase().contains("ipecmd")||!has_option(&help.text,"T"){return Err("Cannot recognize installed IPECMD help; inspect installation.".into());}
@@ -303,37 +315,48 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
   if req.mode==Mode::Program&&!has_option(&help.text,"Y"){return Err("CLI lacks verify option; programming blocked.".into());}
   if req.release&&!has_option(&help.text,"OL"){return Err("CLI lacks OL release option; uncheck release after verification.".into());}
  }
+ phase(tx,Phase::Cli,true);phase(tx,Phase::Usb,false);
  let discovery=step(&exe,vec!["-T".into()],30,"USB programmer discovery",log,tx)?;
  let serial=discovery_serial(&discovery,&req.tool)?;
  let default_identity=serial.eq_ignore_ascii_case("DEFAULT_PK3");
  append(log,tx,&format!("Selected programmer: {} identity {}{}",req.tool,serial,if default_identity{" (default identity, not unique; single listed tool only)"}else{""}));
+ evidence(tx,Evidence::Programmer(serial.clone()));phase(tx,Phase::Usb,true);
  if req.mode==Mode::Discover{return Ok("Programmer discovered; target not contacted.".into());}
  let mut common=vec![format!("-P{}",req.target.trim_start_matches("pic").to_ascii_uppercase()),format!("-TP{}",req.tool)];
  if !default_identity{common.push(format!("-TS{serial}"));}
  if let Some(flag)=power_arg{common.push(flag);}
+ phase(tx,Phase::Identity,false);
  let mut args=common.clone();args.push("-I".into());
  let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;require_clean(&id)?;
- append(log,tx,&identity_evidence(&id.text,&req.target)?);
+ let identity=identity_evidence(&id.text,&req.target)?;append(log,tx,&identity);evidence(tx,Evidence::Identity(identity));phase(tx,Phase::Identity,true);
  if req.mode==Mode::Diagnose{return Ok(if req.tool_power{"Programmer and device ID passed. No memory write requested. PICkit/IPECMD manages target power; no independent numeric VDD measurement is implied. Manual measurement optional.".into()}else{"Programmer and device ID passed. No memory write requested. External supply measurement is operator-reported.".into()});}
  // No write for ambiguous or stale images; write the immutable session copy.
  if req.mode==Mode::Erase{
+  phase(tx,Phase::Erase,false);
   let mut args=common;args.push("-E".into());let o=step(&exe,args,180,"Explicit erase",log,tx)?;require_clean(&o)?;
   if !markers(&o.text,Mode::Erase){return Err("Erase result not confirmed by explicit tool success marker. State unknown.".into());}
+  phase(tx,Phase::Erase,true);
   return Ok("Erase reported successful; blank check not performed.".into());
  }
  let (_,path)=snapshot.as_ref().ok_or("Missing firmware snapshot")?;
  let mut args=common.clone();args.push(format!("-F{}",path.display()));
  if req.mode==Mode::Program{
+  phase(tx,Phase::Program,false);
   args.push("-OV".into());args.push("-M".into());let o=step(&exe,args,180,"Program (may erase flash and EEPROM)",log,tx)?;require_clean(&o)?;
   if !markers(&o.text,Mode::Program){return Err("Programming result ambiguous; separate verification not started. Inspect output.".into());}
+  if o.text.lines().any(|l|l.trim().eq_ignore_ascii_case("Device Erased...")){phase(tx,Phase::Erase,true);}
+  phase(tx,Phase::Program,true);
  }
- let mut args=common;args.push(format!("-F{}",path.display()));args.push("-Y".into());if req.release{args.push("-OL".into());}
+ phase(tx,Phase::Verify,false);
+ let mut args=common;args.push(format!("-F{}",path.display()));args.push("-Y".into());if req.release{args.push("-OL".into());evidence(tx,Evidence::ResetRequested);}
  let o=step(&exe,args,120,"Independent memory verification",log,tx)?;require_clean(&o)?;
  if !markers(&o.text,Mode::Verify){return Err("No explicit verification success marker; target state unknown. Do not claim verified.".into());}
+ if o.text.lines().any(|l|l.trim().eq_ignore_ascii_case("configuration memory")){evidence(tx,Evidence::ConfigVerified);}
+ phase(tx,Phase::Verify,true);
  Ok(if req.mode==Mode::Program{"Program and independent verification reported successful; runtime test still required.".into()}else{"Verification reported successful; runtime not tested.".into()})
 }
 pub fn start(req:Request)->Job{
- let (tx,rx)=mpsc::channel();std::thread::spawn(move||{
+ let (tx,rx)=mpsc::channel();let job_mode=req.mode;std::thread::spawn(move||{
   let start=Instant::now();let mode=req.mode;let mut log=String::new();
   let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
   append(&mut log,&tx,&format!("RS Code {} | UTC epoch {stamp} | {:?} | {} | {}",crate::project::IDE_VERSION,mode,req.target,req.tool));
@@ -348,7 +371,7 @@ pub fn start(req:Request)->Job{
   let (ok,summary)=match result{Ok(s)=>(true,s),Err(s)=>(false,s)};
   append(&mut log,&tx,&format!("RESULT: {summary}"));
   let _=tx.send(Event::Done(Report{mode,ok,summary,log,elapsed_ms:start.elapsed().as_millis()}));
- });Job{rx}
+ });Job{rx,mode:job_mode}
 }
 #[cfg(test)]
 mod tests{

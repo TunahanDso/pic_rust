@@ -1,5 +1,19 @@
 //! Presentation-only localization. Raw diagnostics remain unchanged for parsers and reports.
 const EXACT:&[(&str,&str)]=&[
+("Device Erased...","Cihaz belleği silindi."),
+("Erasing...","Bellek siliniyor..."),
+("Erase successful","Silme başarılı."),
+("Programming...","Programlanıyor..."),
+("Programming/Verify complete","Programlama ve dahili doğrulama tamamlandı."),
+("Verification successful.","Doğrulama başarılı."),
+("PICKIT3 Program Report","PICkit 3 programlama raporu"),
+("PK3 Verify Report","PICkit 3 doğrulama raporu"),
+("configuration memory","Yapılandırma belleği"),
+("EEData memory","EEPROM veri belleği"),
+("User Id Memory","Kullanıcı kimliği belleği"),
+("The following memory area(s) will be programmed:","Aşağıdaki bellek alanları programlanacak:"),
+("The following memory areas(s) will be verified:","Aşağıdaki bellek alanları doğrulanacak:"),
+
 ("Programmer discovered; target not contacted.","Programlayıcı bulundu; hedef mikrodenetleyiciye henüz erişilmedi."),
 ("Programmer and device ID passed. No memory write requested. PICkit/IPECMD manages target power; no independent numeric VDD measurement is implied. Manual measurement optional.","Programlayıcı ve cihaz kimliği doğrulandı. Belleğe yazma yapılmadı. Beslemeyi PICkit/IPECMD yönetiyor; bağımsız sayısal VDD ölçümü doğrulanmadı. Manuel ölçüm isteğe bağlı."),
 ("Programmer and device ID passed. No memory write requested. External supply measurement is operator-reported.","Programlayıcı ve cihaz kimliği doğrulandı. Belleğe yazma yapılmadı. Harici besleme ölçümü kullanıcı tarafından bildirildi."),
