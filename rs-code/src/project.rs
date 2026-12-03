@@ -46,7 +46,8 @@ impl Manifest {
         if self.schema_version != SCHEMA { return Err(format!("Unsupported .trs schema {}", self.schema_version)); }
         if !valid_name(&self.name) { return Err("Project name: use 1–64 ASCII letters, digits, - or _; avoid reserved Windows names".into()); }
         if !version_valid(&self.version) { return Err("Version must be MAJOR.MINOR.PATCH (e.g. 0.1.0)".into()); }
-        if rustpic::device_info(&self.target).is_none() || self.clock_hz != rustpic::CLOCK_HZ { return Err("Unsupported native target or clock; select a supported PIC at 4 MHz".into()); }
+        if (rustpic::device_info(&self.target).is_none()&&!crate::avr::is_avr(&self.target)) || self.clock_hz != crate::avr::clock(&self.target) { return Err("Unsupported target or clock".into()); }
+        if crate::avr::is_avr(&self.target) && (self.entry!="src/main.rs"||!self.sources.is_empty()) {return Err("AVR Cargo projects use src/main.rs and Rust modules, not TRS extra sources".into());}
         if !relative(&self.entry,"rs") || !relative(&self.output,"hex") { return Err("Entry/output must be relative .rs/.hex paths without traversal; use / separators".into()); }
         if self.sources.len()>64{return Err("At most 64 extra source files".into());}
         let mut seen=std::collections::BTreeSet::new();seen.insert(&self.entry);
@@ -88,6 +89,7 @@ impl Project {
         manifest.validate()?;
         let p = Self {path,manifest};
         p.compilation_files()?;
+        if crate::avr::is_avr(&p.manifest.target)&&!p.root().join("Cargo.toml").is_file(){return Err("AVR project missing Cargo.toml".into());}
         Ok(p)
     }
     pub fn save(&self) -> R<()> {
@@ -98,7 +100,7 @@ impl Project {
     }
     pub fn create(parent: &Path, name: &str, source: &str) -> R<Self> { Self::create_target(parent,name,source,rustpic::TARGET) }
     pub fn create_target(parent: &Path, name: &str, source: &str,target:&str) -> R<Self> {
-        let mut manifest = Manifest::new(name);manifest.target=target.into();
+        let mut manifest = Manifest::new(name);manifest.target=target.into();manifest.clock_hz=crate::avr::clock(target);
         manifest.validate()?;
         let root = io(parent.canonicalize())?.join(name);
         // Never overwrite an existing project directory.
@@ -106,6 +108,7 @@ impl Project {
         let result = (|| {
             io(fs::create_dir(root.join("src")))?;
             io(fs::write(root.join("src/main.rs"),source))?;
+            if crate::avr::is_avr(target){crate::avr::scaffold(&root,name)?;}
             let p = Self {path: root.join(format!("{name}.trs")),manifest};
             p.save()?;
             Ok(p)

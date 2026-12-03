@@ -1,6 +1,6 @@
 [package]
 name = "rs-code"
-version = "2.0.0-rc.1"
+version = "3.0.0-rc.1"
 edition = "2021"
 description = "Tunix RS Code embedded RustPIC desktop IDE"
 [dependencies]
@@ -9,5 +9,7 @@ eframe = { version = "=0.31.1", default-features = false, features = ["default_f
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+semver = "1"
+ureq = { version = "2.12", features = ["json"] }
 [dev-dependencies]
 tempfile = "3"
