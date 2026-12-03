@@ -10,6 +10,8 @@ mod package_view;
 mod signal_studio;
 mod proteus_bridge;
 mod proteus_automation;
+mod external_trace;
+mod proteus_link;
 mod lab;
 mod recovery;
 mod icons;
@@ -448,8 +450,8 @@ impl Ide {
                 ui.collapsing(t("Project structure","Proje yapısı"),|ui|{
                     let manifest=p.path.file_name().unwrap_or_default().to_string_lossy();
                     if ui.small_button(format!("{manifest} · {}",t("settings","ayarlar"))).clicked(){action=Some(Action::ProjectSettings);}
-                    for dir in ["src","build","docs","hardware",".cargo"]{if p.root().join(dir).is_dir(){ui.monospace(format!("{dir}/"));}}
-                    for file in ["README.md",".gitignore","Cargo.toml",".cargo/config.toml","docs/README.md","hardware/README.md","hardware/schematic.json"]{if p.root().join(file).is_file(){ui.small(file);}}
+                    for dir in ["src","build","docs","hardware","proteus",".cargo"]{if p.root().join(dir).is_dir(){ui.monospace(format!("{dir}/"));}}
+                    for file in ["README.md",".gitignore","Cargo.toml",".cargo/config.toml","docs/README.md","hardware/README.md","hardware/schematic.json","proteus/README.md","proteus/link.json"]{if p.root().join(file).is_file(){ui.small(file);}}
                     if p.root().join(&p.manifest.output).is_file(){ui.small(&p.manifest.output);if ui.small_button(t("Open output folder","Çıktı klasörünü aç")).clicked(){action=Some(Action::OpenOutput);}}else{ui.small(t("HEX generated after F5","HEX, F5 sonrası oluşturulur"));}
                 });
                 ui.label(RichText::new(t("SOURCE FILES","KAYNAKLAR")).strong());

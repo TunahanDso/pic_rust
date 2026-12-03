@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.17
+
+Project-local Proteus link metadata, restored references without automatic execution, clickable window scan results, Windows extended-path normalization, worker polling while bridge is hidden, and offline measurement studio with numeric CSV/TSV import, peak-preserving envelope, statistics and timing cursors. Real Proteus export variants require local qualification.
+
 ## 5.0.0-alpha.16
 
 Experimental Windows Proteus automation: explicit PDS.exe launch, window scan, verified foreground shortcut dispatch, UI Automation component-field inspection and value readback, backup before explicit save dispatch. Native files are not binary-patched. Proteus results and compatibility need local qualification.

@@ -41,6 +41,8 @@ fn execute(env:Vec<(&'static str,String)>)->String{
  })();run.unwrap_or_else(|e|e)
 }
 impl View{
+ pub fn busy(&self)->bool{self.job.is_some()}
+ pub fn poll(&mut self,ctx:&egui::Context){if let Some(rx)=&self.job{match rx.try_recv(){Ok(result)=>{self.output.push_str(&result);self.job=None;},Err(mpsc::TryRecvError::Disconnected)=>{self.output.push_str("\nAutomation worker disconnected; inspect Proteus.");self.job=None;},Err(_)=>ctx.request_repaint_after(std::time::Duration::from_millis(100))}}}
  pub fn invalidate_selection(&mut self){self.approved=false;self.title.clear();self.dialog.clear();self.field.clear();self.clock_id.clear();}
  #[cfg(windows)]
  fn start(&mut self,op:&str,project:Option<&Path>,hex:Option<&Path>,clock_hz:Option<u32>)->Result<(),String>{
@@ -71,13 +73,15 @@ impl View{
  ui.small(t("Windows UI automation, not a native file API. Requires a licensed local Proteus installation. Commands sent are not confirmed simulation outcomes.","Windows arayüz otomasyonu; yerel dosya API'si değildir. Lisanslı yerel Proteus gerekir. Gönderilen komut, simülasyon sonucunun doğrulandığı anlamına gelmez."));
  #[cfg(not(windows))]{let _=(project,hex,clock);ui.colored_label(Color32::YELLOW,t("Windows only","Yalnız Windows"));}
  #[cfg(windows)]{
- if let Some(rx)=&self.job{match rx.try_recv(){Ok(result)=>{self.output.push_str(&result);self.job=None;},Err(mpsc::TryRecvError::Disconnected)=>{self.output.push_str("\nAutomation worker disconnected; inspect Proteus.");self.job=None;},Err(_)=>{ui.spinner();ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}}}
+ self.poll(ui.ctx());if self.busy(){ui.spinner();}
  let idle=self.job.is_none();let mut op=None;
  ui.add_enabled_ui(idle,|ui|{
  ui.horizontal_wrapped(|ui|{if ui.button(t("Select PDS.exe","PDS.exe seç")).clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Executable",&["exe"]).pick_file(){self.exe=Some(p);self.approved=false;}}
  if let Some(p)=&self.exe{ui.small(p.display().to_string());}
  if ui.add_enabled(self.exe.is_some()&&project.is_some(),egui::Button::new(t("Open selected project in Proteus","Seçilen projeyi Proteus'ta aç"))).clicked(){if let (Some(exe),Some(p))=(&self.exe,project){self.output=match launch(exe,p){Ok(())=>t("Launch requested","Açma istendi").into(),Err(e)=>e};}}});
  if ui.button(t("List open Proteus windows","Açık Proteus pencerelerini tara")).clicked(){op=Some("list");}
+ let scanned:Vec<(String,String)>=self.output.lines().filter_map(|l|{let (_,rest)=l.strip_prefix("PID ")?.split_once(" | TITLE ")?;let (title,exe)=rest.rsplit_once(" | EXE ")?;Some((title.to_owned(),exe.to_owned()))}).collect();
+ if !scanned.is_empty(){ui.strong(t("Detected windows (select, then confirm)","Tespit edilen pencereler (seç ve doğrula)"));for (title,exe) in scanned{if ui.button(&title).on_hover_text(&exe).clicked(){self.title=title;self.exe=Some(PathBuf::from(exe));self.approved=false;}}}
  ui.label(t("Exact main window title from scan","Taramadan tam ana pencere başlığı"));if ui.text_edit_singleline(&mut self.title).changed(){self.approved=false;}
  ui.checkbox(&mut self.approved,t("I confirmed this window is the selected project, with the intended component; no other automation.","Bu pencerenin seçili proje ve doğru bileşene ait olduğunu, başka otomasyon olmadığını doğruladım."));
  let enabled=self.approved&&self.exe.is_some()&&project.is_some();

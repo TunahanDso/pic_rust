@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.17
+
+Projeye özel Proteus bağlantısı, otomatik çalıştırma olmadan referansları açma, tıklanabilir pencere taraması, Windows uzun yol normalleştirme, kapalı köprüde işçi denetimi ve çevrimdışı ölçüm stüdyosu: sayısal CSV/TSV, tepe koruyan grafik, istatistik ve zaman imleçleri. Proteus dışa aktarım biçimleri yerel test gerektirir.
+
 ## 5.0.0-alpha.16
 
 Deneysel Windows Proteus otomasyonu: PDS.exe ile proje açma, pencere tarama, doğrulanmış ön pencereye simülasyon komutu, bileşen alanlarını UI Automation ile tarama/yazma/geri okuma, açık kaydetme öncesi yedek. Yerel proje dosyası binary olarak değiştirilmez. Proteus sonuçları ve uyumluluk yerel test gerektirir.

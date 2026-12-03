@@ -14,10 +14,15 @@ public static class RsWindow {
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
 }
 '@
+function Normal-Path([string]$path) {
+ if ($path.StartsWith('\\?\UNC\',[StringComparison]::OrdinalIgnoreCase)) { $path='\\'+$path.Substring(8) }
+ elseif ($path.StartsWith('\\?\')) { $path=$path.Substring(4) }
+ return [IO.Path]::GetFullPath($path)
+}
 function Find-Target {
  $p = @(Get-Process -Name PDS -ErrorAction SilentlyContinue | Where-Object {
   $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -ceq $env:RS_TITLE -and
-  $_.Path -and [IO.Path]::GetFullPath($_.Path).Equals($env:RS_EXE,[StringComparison]::OrdinalIgnoreCase)
+  $_.Path -and (Normal-Path $_.Path).Equals((Normal-Path $env:RS_EXE),[StringComparison]::OrdinalIgnoreCase)
  })
  if ($p.Count -ne 1) { throw 'Exactly one matching PDS.exe path and exact window title required.' }
  return $p[0]
@@ -69,7 +74,7 @@ try {
    }
    exit 0
   }
-  $hex=[IO.Path]::GetFullPath($env:RS_HEX)
+  $hex=Normal-Path $env:RS_HEX
   if (-not [IO.File]::Exists($hex) -or [IO.Path]::GetExtension($hex) -ine '.hex') {throw 'HEX unavailable.'}
   $program=Find-Field $dialog $env:RS_FIELD
   $clock=$null

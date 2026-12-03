@@ -3,7 +3,7 @@ use std::{collections::BTreeMap,fs,io::Read,path::{Path,PathBuf}};
 use eframe::egui::{self,Color32};
 use crate::{hardware,project::Project};
 #[derive(Default)]
-pub struct View{pub open:bool,project:Option<PathBuf>,netlist:Option<PathBuf>,native:Option<PathBuf>,nets:BTreeMap<String,String>,reference:String,query:String,status:String,automation:crate::proteus_automation::View}
+pub struct View{pub open:bool,project:Option<PathBuf>,netlist:Option<PathBuf>,native:Option<PathBuf>,nets:BTreeMap<String,String>,reference:String,query:String,status:String,automation:crate::proteus_automation::View,trace:crate::external_trace::View}
 pub fn read_netlist(path:&Path)->Result<BTreeMap<String,String>,String>{
  let mut raw=Vec::new();fs::File::open(path).map_err(|e|e.to_string())?.take(2_000_001).read_to_end(&mut raw).map_err(|e|e.to_string())?;
  if raw.len()>2_000_000{return Err("Netlist exceeds 2 MB".into());}
@@ -27,8 +27,9 @@ fn report(board:&hardware::Board,nets:&BTreeMap<String,String>,reference:&str)->
 }
 impl View{
  pub fn show(&mut self,ctx:&egui::Context,project:Option<&Project>,hex:Option<&Path>,tr:bool)->Option<(BTreeMap<String,String>,String)>{
+ self.automation.poll(ctx);
  if !self.open{return None;}
- let current=project.map(|p|p.path.clone());if current!=self.project{*self=Self{open:true,project:current,reference:"U1".into(),..Default::default()};}
+ let current=project.map(|p|p.path.clone());if current!=self.project{if self.automation.busy(){return None;}*self=Self{open:true,project:current,reference:"U1".into(),..Default::default()};if let Some(p)=project{match crate::proteus_link::load(p){Ok(Some(link))=>{self.native=link.native;self.netlist=link.netlist;self.reference=link.reference;if let Some(n)=&self.netlist{match read_netlist(n){Ok(nets)=>self.nets=nets,Err(e)=>self.status=e}}},Ok(None)=>{},Err(e)=>self.status=e}}}
  if self.reference.is_empty(){self.reference="U1".into();}
  let t=|en,translation|crate::loc(tr,en,translation);
  let mut open=self.open;let mut apply=false;
@@ -44,12 +45,14 @@ impl View{
   });
   ui.group(|ui|{
    ui.strong(t("2. External circuit","2. Harici devre"));
-   if ui.button(t("Select .pdsprj / .dsn reference"," .pdsprj / .dsn referansı seç")).clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Proteus", &["pdsprj","dsn"]).pick_file(){self.native=Some(p);self.automation.invalidate_selection();}}
+   if ui.add_enabled(!self.automation.busy(),egui::Button::new(t("Select .pdsprj / .dsn reference"," .pdsprj / .dsn referansı seç"))).clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Proteus", &["pdsprj","dsn"]).pick_file(){self.native=Some(p);self.automation.invalidate_selection();}}
    if let Some(p)=&self.native{ui.monospace(p.display().to_string());if ui.button(t("Copy project path","Proje yolunu kopyala")).clicked(){ctx.copy_text(p.display().to_string());}}
    if ui.button(t("Import exported SDF / PADS ASCII","Dışa aktarılmış SDF / PADS ASCII içe aktar")).clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Netlist",&["sdf","net","asc","txt"]).pick_file(){match read_netlist(&p){Ok(n)=>{self.nets=n;self.netlist=Some(p);self.status=t("Netlist loaded","Netlist yüklendi").into();},Err(e)=>self.status=e}}}
    if let Some(p)=&self.netlist{ui.small(p.display().to_string());}
    ui.horizontal(|ui|{ui.label(t("PIC component reference","PIC bileşen referansı"));ui.add(egui::TextEdit::singleline(&mut self.reference).desired_width(100.));});
    ui.label(format!("{}: {}",t("Imported endpoints","İçe aktarılan bağlantı uçları"),self.nets.len()));
+   if let Some(p)=project{if ui.button(t("Save project link","Proje bağlantısını kaydet")).clicked(){let l=crate::proteus_link::Link{schema_version:1,native:self.native.clone(),netlist:self.netlist.clone(),reference:self.reference.clone()};self.status=match crate::proteus_link::save(p,&l){Ok(())=>t("Saved proteus/link.json (local paths, no automatic launch)","proteus/link.json kaydedildi (yerel yollar, otomatik açma yok)").into(),Err(e)=>e};}}
+   ui.small(t("Saved links reopen as references only; executable and automation approval are never persisted.","Kaydedilen bağlantılar yalnız referans olarak açılır; çalıştırılabilir dosya ve otomasyon onayı saklanmaz."));
    if ui.add_enabled(!self.nets.is_empty(),egui::Button::new(t("Send net mapping to 3D simulator","Net eşlemesini 3D simülatöre aktar"))).clicked(){apply=true;}
   });
   ui.group(|ui|{
@@ -68,6 +71,7 @@ impl View{
    ui.small(t("Matching labels are not electrical equivalence or physical validation. Different names can describe the same net.","Eşleşen etiketler elektriksel eşdeğerlik veya fiziksel doğrulama değildir. Farklı adlar aynı hattı tanımlayabilir."));
   });
   self.automation.show(ui,self.native.as_deref(),hex,project.map(|p|p.manifest.clock_hz),tr);
+  ui.collapsing(t("Measurement studio (offline)","Ölçüm stüdyosu (çevrimdışı)"),|ui|{self.trace.show(ui,tr);});
   ui.collapsing(t("Imported connectivity","İçe aktarılan bağlantılar"),|ui|{ui.text_edit_singleline(&mut self.query);let q=self.query.to_lowercase();egui::ScrollArea::vertical().id_salt("proteus_nets").max_height(220.).show(ui,|ui|{for (k,v) in self.nets.iter().filter(|(k,v)|k.to_lowercase().contains(&q)||v.to_lowercase().contains(&q)).take(500){ui.monospace(format!("{k} → {v}"));}});});
   ui.small(&self.status);
  });self.open=open;if apply{Some((self.nets.clone(),self.reference.clone()))}else{None}
