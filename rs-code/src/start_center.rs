@@ -8,6 +8,8 @@ pub(super) enum Page { #[default] Projects, Account, Notes }
 pub(super) struct Start {
     pub page: Page,
     filter: String,
+    #[cfg(windows)]
+    previous: Option<Option<std::path::PathBuf>>,
 }
 impl Ide {
     pub(super) fn welcome(&mut self, ctx: &egui::Context) {
@@ -52,6 +54,14 @@ impl Ide {
             ui.add_space(12.);
             if self.start.page==Page::Notes {
                 ui.heading(t("Release notes","Sürüm notları"));
+                #[cfg(windows)]
+                if let Some(path) = self.start.previous.get_or_insert_with(crate::updates::previous_installation) {
+                    if ui.button(t("Open previous installed version", "Önceki kurulu sürümü aç")).clicked() {
+                        if let Err(error) = std::process::Command::new(path.as_path()).spawn() {
+                            self.log(error.to_string(), true);
+                        }
+                    }
+                }
                 let notes=if tr{include_str!("../CHANGELOG.tr.md")}else{include_str!("../CHANGELOG.md")};
                 for line in notes.lines(){if let Some(heading)=line.strip_prefix("## "){ui.add_space(12.);ui.separator();ui.heading(heading);}else if !line.starts_with('#')&&!line.is_empty(){ui.label(line);}}
                 return

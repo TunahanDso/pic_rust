@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.1
+
+Windows launcher ile kurulan sürümlerde önceki paket diskteyse bu sayfadan ayrı bir pencerede açılabilir. Güncel launcher ayrıca çevrimdışı `--previous` seçeneğini destekler. PIC16F887 ve PIC16F877A için fiziksel kart kabulü bekleniyor.
+
 ## 4.0.0-beta.1
 
 Yerel u8 dizilerine ve yapı alanlarına yazılabilir. Derleme sonrası RAM kullanımı görüntülenebilir. Başlangıç merkezi kesilen oturumdaki kaydedilmemiş taslakları geri açabilir. Linux x86_64 için paketleme eklendi.

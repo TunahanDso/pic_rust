@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.1
+
+Windows launcher installations can open the previous cached package in a separate window from this page. The updated launcher also accepts the offline `--previous` option. Physical acceptance on PIC16F887 and PIC16F877A is pending.
+
 ## 4.0.0-beta.1
 
 Local byte arrays and struct fields support mutation. The IDE reports RAM usage and can recover unsaved drafts after interruption. Linux x86_64 packaging is available in CI.

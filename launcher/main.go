@@ -130,12 +130,12 @@ func unpack(root string, id int64, b []byte) error {
 	}
 	return os.Rename(tmp, dst)
 }
-func cached(root string) int64 {
+func cachedBefore(root string, ceiling int64) int64 {
 	var best int64
 	dirs, _ := os.ReadDir(root)
 	for _, d := range dirs {
 		n, e := strconv.ParseInt(d.Name(), 10, 64)
-		if e == nil && n > best {
+		if e == nil && n > best && (ceiling == 0 || n < ceiling) {
 			if s, e := os.Stat(filepath.Join(root, d.Name(), "RSCode.exe")); e == nil && s.Mode().IsRegular() {
 				best = n
 			}
@@ -149,19 +149,26 @@ func run() error {
 		return e
 	}
 	fmt.Println("Tunix RS Code | Windows güncellemeleri denetleniyor…")
-	id := cached(root)
+	id := cachedBefore(root, 0)
+	if len(os.Args) > 1 && os.Args[1] == "--previous" {
+		previous := cachedBefore(root, id)
+		if previous == 0 {
+			return fmt.Errorf("önceki bir paket henüz kurulu değil")
+		}
+		return exec.Command(filepath.Join(root, strconv.FormatInt(previous, 10), "RSCode.exe"), os.Args[2:]...).Start()
+	}
 	if id == 0 && len(bootstrap) > 0 {
 		if err := unpack(root, bootstrapID, bootstrap); err != nil {
 			return err
 		}
-		id = cached(root)
+		id = cachedBefore(root, 0)
 	}
 	a, e := latest()
 	if e == nil && a.ID > id {
 		fmt.Println("Doğrulanmış Windows paketi indiriliyor…")
 		e = install(root, a)
 	}
-	id = cached(root)
+	id = cachedBefore(root, 0)
 	if e != nil {
 		fmt.Println(e)
 	}

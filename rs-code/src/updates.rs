@@ -20,3 +20,18 @@ pub fn check(preview:bool)->Receiver<Result<Option<Info>,String>>{
  });rx
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn ordering(){assert!(newer("3.0.0-rc.1","rs-code-v3.0.0"));assert!(!newer("3.0.0","rs-code-v3.0.0-rc.2"));assert!(!newer("3.0.0","garbage"));}}
+
+#[cfg(windows)]
+pub fn previous_installation() -> Option<std::path::PathBuf> {
+    let root = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join("Tunix").join("RSCode").canonicalize().ok()?;
+    let current = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let directory = current.parent()?;
+    if directory.parent()? != root { return None; }
+    let current_id: u64 = directory.file_name()?.to_str()?.parse().ok()?;
+    root.read_dir().ok()?.filter_map(Result::ok).filter_map(|entry| {
+        let id: u64 = entry.file_name().to_str()?.parse().ok()?;
+        let binary = entry.path().join("RSCode.exe");
+        (id < current_id && entry.file_type().ok()?.is_dir() && binary.is_file()).then_some((id, binary))
+    }).max_by_key(|item| item.0).map(|item| item.1)
+}

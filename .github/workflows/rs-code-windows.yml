@@ -27,3 +27,17 @@ jobs:
         with:
           name: RSCode-v${{ env.RS_CODE_VERSION }}-windows
           path: RSCode-v${{ env.RS_CODE_VERSION }}-windows.zip
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Test and build launcher
+        working-directory: launcher
+        run: |
+          go test main.go main_test.go
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -o TunixLauncher.exe main.go
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TunixLauncher-windows
+          path: launcher/TunixLauncher.exe
