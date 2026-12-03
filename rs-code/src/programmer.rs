@@ -6,7 +6,7 @@ type R<T>=Result<T,String>;
 pub enum Mode { Discover, Diagnose, Program, Verify, Erase }
 impl Mode {pub fn writes(self)->bool{matches!(self,Self::Program|Self::Erase)}}
 #[derive(Clone,Debug)]
-pub struct Request {pub exe:PathBuf,pub tool:String,pub target:String,pub mode:Mode,pub hex:Option<String>,pub voltage:String,pub wiring:bool,pub confirmed:bool,pub release:bool}
+pub struct Request {pub exe:PathBuf,pub tool:String,pub target:String,pub mode:Mode,pub hex:Option<String>,pub voltage:String,pub tool_power:bool,pub setpoint:String,pub low_load:bool,pub wiring:bool,pub confirmed:bool,pub release:bool}
 #[derive(Clone,Debug)]
 pub struct Report{pub mode:Mode,pub ok:bool,pub summary:String,pub log:String,pub elapsed_ms:u128}
 pub enum Event{Progress(String),Done(Report)}
@@ -93,6 +93,55 @@ pub fn validate_hex(hex:&str,target:&str)->R<String>{
 }
 #[derive(Clone,Debug)]
 struct Output{success:bool,code:Option<i32>,text:String}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct VoltageMismatch{pub requested:f32,pub measured:f32}
+fn number_after(line:&str,marker:&str)->Option<f32>{
+ let (_,tail)=line.split_once(marker)?;
+ let token:String=tail.trim_start().chars().take_while(|c|c.is_ascii_digit()||*c==','||*c=='.').collect();
+ let n=token.replace(',',".").parse::<f32>().ok()?;
+ if n.is_finite()&&(0.0..=6.0).contains(&n){Some(n)}else{None}
+}
+pub fn voltage_mismatch(output:&str)->Option<VoltageMismatch>{
+ output.lines().filter_map(|line|{
+  let l=line.to_ascii_lowercase();
+  Some(VoltageMismatch{requested:number_after(&l,"trying to supply ")?,measured:number_after(&l,"target vdd is measured to be ")?})
+ }).last()
+}
+impl VoltageMismatch{
+ pub fn description(self)->String{
+  let delta=self.requested-self.measured;
+  let percent=if self.requested>0.0{delta/self.requested*100.0}else{0.0};
+  format!("VDD mismatch: requested {:.3} V, measured by programmer {:.3} V, difference {:+.3} V ({:+.1}%). No successful connection/verification may be asserted.",self.requested,self.measured,delta,percent)
+ }
+}
+pub fn power_error(output:&str)->Option<String>{
+ let l=output.to_ascii_lowercase();
+ if let Some(v)=voltage_mismatch(output){return Some(format!("{}\nDisconnect target power safely; check for shorts and excess load, disconnect LCD/backlight and other peripherals, use direct USB/data cable, or use one regulated external supply. Do not override the tool's voltage fault.",v.description()));}
+ if l.contains("target circuit may require more power")||l.contains("target vdd is measured to be")||l.contains("target voltage is out of range")||l.contains("vdd voltage is too low")||l.contains("vdd voltage is too high"){
+  return Some("Target VDD/power fault: stop and check supply, load and wiring; use a single external regulated source if needed. No actual voltage inferred.".into());
+ }
+ None
+}
+pub fn electrical_check(req:&Request)->R<Option<String>>{
+ if !req.wiring{return Err("Confirm ICSP, common ground, only one power source and no competing IPE client.".into());}
+ if req.tool_power{
+  if req.tool!="PK3"{return Err("Tool-supplied power is currently qualified for PICkit 3 only.".into());}
+  if !req.low_load{return Err("PICkit power requires isolated low-current target; disconnect LCD/backlight, motors and external supplies. Confirm load below 30 mA (RS Code policy <=20 mA).".into());}
+  let v=req.setpoint.trim().replace(',',".").parse::<f32>().map_err(|_|"Enter requested PICkit voltage")?;
+  if !v.is_finite()||!(4.75..=5.0).contains(&v){return Err("PICkit requested voltage must be 4.75–5.00 V for this 5 V lab profile.".into());}
+  // A probe-powered board may be unpowered before the first connection.
+  // Diagnosis is read-only; all later memory operations require real measurement.
+  if req.mode!=Mode::Diagnose{
+   let measured=req.voltage.trim().replace(',',".").parse::<f32>().map_err(|_|"Measure VDD during powered diagnosis before any memory operation")?;
+   if !measured.is_finite()||!(4.75..=5.25).contains(&measured)||(measured-v).abs()>0.25{return Err("Measured VDD must be 4.75–5.25 V and within 0.25 V of setpoint; use external supply if unstable.".into());}
+  }
+  Ok(Some(format!("-W{v:.2}")))
+ }else{
+  let v=req.voltage.trim().replace(',',".").parse::<f32>().map_err(|_|"Enter measured target voltage")?;
+  if !v.is_finite()||!(4.75..=5.25).contains(&v){return Err("External 5 V lab policy: measure 4.75–5.25 V.".into());}
+  Ok(None)
+ }
+}
 fn fail_reason(output:&str)->Option<(&'static str,&'static str)>{
  let l=output.to_ascii_lowercase();
  // Failure always takes precedence over success phrases.
@@ -139,6 +188,7 @@ fn run_step(exe:&Path,args:Vec<String>,seconds:u64,label:&str,log:&mut String,tx
  append(log,tx,&format!("Exit {:?}\n{}",out.code,out.text));Ok(out)
 }
 fn require_clean(o:&Output)->R<()>{
+ if let Some(reason)=power_error(&o.text){return Err(reason);}
  if let Some((title,advice))=fail_reason(&o.text){return Err(format!("{title}: {advice}"));}
  if !o.success{return Err(format!("IPECMD exit {:?}; inspect output. No operation success asserted.",o.code));}Ok(())
 }
@@ -168,12 +218,13 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
   append(log,tx,&format!("HEX: {}",validate_hex(hex,&req.target)?));
   let dir=tempfile::tempdir().map_err(|e|e.to_string())?;let p=dir.path().join("firmware.hex");fs::write(&p,hex).map_err(|e|e.to_string())?;snapshot=Some((dir,p));
  }
- if req.mode!=Mode::Discover{
-  let voltage=req.voltage.trim().replace(',',".").parse::<f32>().map_err(|_|"Enter measured target voltage in volts")?;
-  if !voltage.is_finite()||!(4.75..=5.25).contains(&voltage)||!req.wiring{return Err("5 V lab policy: measure 4.75–5.25 V, confirm one external supply, common ground, ICSP wiring and no other programmer client.".into());}
+ let power_arg=if req.mode!=Mode::Discover{
+  let arg=electrical_check(&req)?;
   if req.mode.writes()&&!req.confirmed{return Err("Explicit write/erase authorization required".into());}
-  append(log,tx,&format!("MANUAL electrical check: {voltage:.2} V entered by operator; not automatically measured. Wiring attested."));
- }
+  if let Some(flag)=&arg{append(log,tx,&format!("PICkit 3 power requested: {flag}; isolated <=20 mA target attested. Manual measured VDD entry: {:?}. Not an automatic measurement.",req.voltage));}
+  else{append(log,tx,&format!("External supply; MANUAL measured VDD entry {:?}. Not an automatic measurement.",req.voltage));}
+  arg
+ }else{None};
  let help=step(&exe,vec!["-?".into()],20,"Installed CLI help",log,tx)?;
  // Help often exits nonzero; require identifiable option table, not exit alone.
  if !help.text.to_ascii_lowercase().contains("ipecmd")||!has_option(&help.text,"T"){return Err("Cannot recognize installed IPECMD help; inspect installation.".into());}
@@ -185,6 +236,7 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  }
  append(log,tx,&format!("IPE version evidence: {:?} (CLI banner, or installation folder inference)",version));
  if req.mode!=Mode::Discover{
+  if power_arg.is_some()&&(!has_option(&help.text,"W")||version!=Some((6,20))){return Err("Probe-power mode requires IPECMD 6.20 advertising W; otherwise use external power.".into());}
   for opt in ["I","P","T"]{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}; refusing target operation."));}}
   let needed=match req.mode{Mode::Program=>Some("M"),Mode::Verify=>Some("Y"),Mode::Erase=>Some("E"),_=>None};
   if let Some(opt)=needed{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}."));}}
@@ -200,12 +252,13 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  if req.mode==Mode::Discover{return Ok("Programmer discovered; target not contacted.".into());}
  let mut common=vec![format!("-P{}",req.target.trim_start_matches("pic").to_ascii_uppercase()),format!("-TP{}",req.tool)];
  if !default_identity{common.push(format!("-TS{serial}"));}
+ if let Some(flag)=power_arg{common.push(flag);}
  let mut args=common.clone();args.push("-I".into());
  let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;require_clean(&id)?;
  let actual=actual_id(&id.text)?;
  if actual&0x3fe0!=expected{return Err(format!("Wrong physical device: read 0x{actual:04X}, expected 0x{expected:04X} masked by 0x3FE0. No write performed."));}
  append(log,tx,&format!("Physical device match: 0x{actual:04X}, revision 0x{:02X}",actual&31));
- if req.mode==Mode::Diagnose{return Ok("Programmer and device ID passed. Electrical check is manual; no memory write requested.".into());}
+ if req.mode==Mode::Diagnose{return Ok("Programmer and device ID passed. No memory write requested. Requested power is not proof of measured VDD; measure target while powered before writing.".into());}
  // No write for ambiguous or stale images; write the immutable session copy.
  if req.mode==Mode::Erase{
   let mut args=common;args.push("-E".into());let o=step(&exe,args,180,"Explicit erase",log,tx)?;require_clean(&o)?;
@@ -253,8 +306,8 @@ mod tests{
   let dir=tempfile::tempdir().unwrap();
   let exe=dir.path().join("ipecmd.exe");fs::write(&exe,b"mock").unwrap();
   let build=rustpic::build("fn main(){loop{gpio_high();delay_ms(10);gpio_low();delay_ms(10);}}","pic16f887",4_000_000).unwrap();
-  let req=Request{exe,tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Program,hex:Some(build.hex),voltage:"5.00".into(),wiring:true,confirmed:true,release:false};
-  let help="IPECMD COMMAND LINE HELP\nVersion v6.20\nT P = tool\nI Display Device ID\nP<part> Part\nF<file> Hex\nM<memory> Program\nY<memory> Verify\nE Erase\nOL Release\nOV Verify Device ID before program";
+  let req=Request{exe,tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Program,hex:Some(build.hex),voltage:"5.00".into(),tool_power:false,setpoint:"4.75".into(),low_load:false,wiring:true,confirmed:true,release:false};
+  let help="IPECMD COMMAND LINE HELP\nVersion v6.20\nT P = tool\nI Display Device ID\nP<part> Part\nF<file> Hex\nM<memory> Program\nY<memory> Verify\nE Erase\nOL Release\nOV Verify Device ID before program\nW Power target from tool";
   let discovery="1 PICkit3 S.No : BUR1234567";
   let case=|r:Request,transcript:Vec<&str>|{
    let (tx,_rx)=mpsc::channel();let mut log=String::new();let mut queue=std::collections::VecDeque::from(transcript);let mut calls=Vec::<Vec<String>>::new();
@@ -271,9 +324,24 @@ mod tests{
   let mut wrong=req.clone();wrong.voltage="3.3".into();let (r,calls)=case(wrong,vec![]);assert!(r.is_err());assert!(calls.is_empty());
   let mut denied=req.clone();denied.confirmed=false;let (r,calls)=case(denied,vec![]);assert!(r.is_err());assert!(calls.is_empty());
   let (r,calls)=case(req.clone(),vec![&help.replace("6.20","6.30")]);assert!(r.is_err());assert_eq!(calls.len(),1);
-  let (r,calls)=case(req,vec![help,"1 PICkit3 S.No : BUR123\n2 PICkit3 S.No : BUR456"]);assert!(r.is_err());assert_eq!(calls.len(),2);
+  let (r,calls)=case(req.clone(),vec![help,"1 PICkit3 S.No : BUR123\n2 PICkit3 S.No : BUR456"]);assert!(r.is_err());assert_eq!(calls.len(),2);
+  let mut probe=req.clone();probe.tool_power=true;probe.low_load=true;probe.mode=Mode::Diagnose;probe.voltage.clear();
+  let (r,calls)=case(probe.clone(),vec![help,discovery,"Device ID: 0x2083"]);assert!(r.is_ok(),"{r:?}");assert_eq!(calls.len(),3);assert!(calls[2].contains(&"-W4.75".into()));
+  let (r,calls)=case(probe.clone(),vec![help,discovery,"PICkit 3 is trying to supply 5,000000 volts from the USB port, but the target VDD is measured to be 4,625000 volts.\nConnection Failed."]);assert!(r.unwrap_err().contains("4.625 V"));assert_eq!(calls.len(),3);
+  probe.mode=Mode::Program;let (r,calls)=case(probe.clone(),vec![]);assert!(r.is_err());assert!(calls.is_empty());
+  probe.voltage="4.625".into();let (r,calls)=case(probe.clone(),vec![]);assert!(r.is_err());assert!(calls.is_empty());
+  probe.voltage="4.80".into();let (r,calls)=case(probe.clone(),vec![help,discovery,"Device ID: 0x2083","Program Succeeded.","Verify Succeeded."]);assert!(r.is_ok(),"{r:?}");assert!(calls[2..].iter().all(|args|args.contains(&"-W4.75".into())));
+  probe.low_load=false;let (r,calls)=case(probe,vec![]);assert!(r.is_err());assert!(calls.is_empty());
  }
 
+ #[test]fn voltage_fault_parser(){
+  let log="PICkit 3 is trying to supply 5,000000 volts from the USB port, but the target VDD is measured to be 4,625000 volts. This could be due to the USB port power capabilities or the target circuitry affecting the measured VDD.\nThe target circuit may require more power than the debug tool can provide.\nConnection Failed.\nVerify failed";
+  let v=voltage_mismatch(log).unwrap();assert_eq!(v.requested,5.0);assert_eq!(v.measured,4.625);assert!(v.description().contains("+0.375 V"));assert!(v.description().contains("+7.5%"));
+  assert!(power_error(log).is_some());assert!(require_clean(&Output{success:true,code:Some(0),text:format!("Verify Succeeded.\n{log}")}).is_err());
+  assert_eq!(voltage_mismatch(&log.replace(',','.')),Some(v));
+  assert!(voltage_mismatch("Programmer to target power is enabled - VDD = 5.000000 volts.").is_none());
+  assert!(power_error("The target circuit may require more power than the debug tool can provide.").is_some());
+ }
 
  #[test]fn actual_v620_discovery_exit_50(){
   let out=|s:&str|Output{success:false,code:Some(50),text:s.into()};

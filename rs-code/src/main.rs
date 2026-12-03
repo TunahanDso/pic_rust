@@ -57,10 +57,10 @@ enum CloseAction { Tab(usize), Exit }
 struct Suite {
  package_view:package_view::View,
  debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,momentary:bool,inspector:usize,input_port:usize,inputs:[u8;4],sim_message:String,
- programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_paths:Vec<PathBuf>,program_voltage:String,program_wiring:bool,program_release:bool,program_runtime:bool,
+ programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
  market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
 }
-impl Default for Suite{fn default()->Self{Self{package_view:Default::default(),debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_paths:Vec::new(),program_voltage:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
+impl Default for Suite{fn default()->Self{Self{package_view:Default::default(),debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains}
 struct Shell {
  panel:Panel,errors_only:bool,
@@ -922,7 +922,7 @@ impl Ide {
             let ready=output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
             egui::Window::new("RS Hardware Diagnostics / Programmer").open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
                 ui.heading(t("Safe programming session","Güvenli programlama oturumu"));
-                ui.label(t("External 5 V lab supply only. Never power from two sources. Close MPLAB IPE/IDE before connecting. Tool firmware may be updated by Microchip during connection; no automatic RS Code retry.","Yalnızca harici 5 V laboratuvar beslemesi. İki kaynaktan besleme yapma. MPLAB IPE/IDE'yi kapat. Microchip bağlantıda programlayıcı firmware'ini güncelleyebilir; RS Code otomatik tekrar denemez."));
+                ui.label(t("External 5 V recommended. PICkit 3 power for isolated low-current target only. Never power from two sources. Close MPLAB IPE/IDE before connecting. Tool firmware may be updated by Microchip during connection; no automatic RS Code retry.","Harici 5 V önerilir. PICkit 3 beslemesi yalnız izole düşük akımlı hedef içindir. İki kaynaktan besleme yapma. MPLAB IPE/IDE'yi kapat. Microchip bağlantıda programlayıcı firmware'ini güncelleyebilir; RS Code otomatik tekrar denemez."));
                 ui.add_enabled_ui(!busy,|ui|{
                     ui.label(t("1 / Installed IPECMD","1 / Kurulu IPECMD"));
                     ui.horizontal(|ui|{if ui.text_edit_singleline(&mut self.suite.ipe_path).changed(){self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}if ui.button(t("Choose","Seç")).clicked(){choose=true;}if ui.button(t("Find installations","Kurulumları bul")).clicked(){scan=true;}});
@@ -930,13 +930,28 @@ impl Ide {
                     egui::ComboBox::from_id_salt("programmer_tool").selected_text(&self.suite.tool).show_ui(ui,|ui|{for tool in ["PK3","PK4","PK5"]{if ui.selectable_value(&mut self.suite.tool,tool.into(),tool).changed(){self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}}});
                     ui.label(format!("{} · {}",self.selected_target.to_uppercase(),self.suite.tool));
                     if ui.add_enabled(!self.suite.ipe_path.is_empty(),egui::Button::new(t("Discover USB programmer (no target access)","USB programlayıcıyı tara (hedefe erişmez)"))).clicked(){run=Some(programmer::Mode::Discover);}
-                    ui.separator();ui.strong(t("2 / Electrical check — manual","2 / Elektrik kontrolü — manuel"));
-                    ui.horizontal(|ui|{ui.label(t("Measured VDD (V)","Ölçülen VDD (V)"));if ui.text_edit_singleline(&mut self.suite.program_voltage).changed(){self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}});
-                    if ui.checkbox(&mut self.suite.program_wiring,t("One external supply, common ground, correct VPP/PGC/PGD, no conflicting client","Tek harici besleme, ortak GND, doğru VPP/PGC/PGD, başka programlayıcı istemcisi kapalı")).changed(){self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}
-                    ui.small(t("4.75–5.25 V conservative lab policy, not a software voltage measurement.","4,75–5,25 V laboratuvar politikası; yazılım ölçümü değildir."));
-                    let electric=self.suite.program_wiring&&self.suite.program_voltage.trim().replace(',',".").parse::<f32>().is_ok_and(|v|v.is_finite()&&(4.75..=5.25).contains(&v));
-                    let enabled=electric&&!self.suite.ipe_path.is_empty()&&rustpic::device_info(&self.selected_target).is_some();
-                    if ui.add_enabled(enabled,egui::Button::new(t("Diagnose / read physical Device ID","Teşhis / fiziksel Device ID oku"))).clicked(){run=Some(programmer::Mode::Diagnose);}
+                    ui.separator();ui.strong(t("2 / Power management and electrical check","2 / Besleme yönetimi ve elektrik kontrolü"));
+                    let old_power=self.suite.program_tool_power;
+                    ui.horizontal_wrapped(|ui|{
+                        ui.radio_value(&mut self.suite.program_tool_power,false,t("External regulated 5 V","Harici regüle 5 V"));
+                        ui.radio_value(&mut self.suite.program_tool_power,true,t("PICkit 3 target power","PICkit 3 hedef beslemesi"));
+                    });
+                    if old_power!=self.suite.program_tool_power{
+                        self.suite.program_voltage.clear();self.suite.program_wiring=false;self.suite.program_low_load=false;self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;
+                    }
+                    if self.suite.program_tool_power{
+                        ui.colored_label(Color32::YELLOW,t("PICkit 3 maximum 30 mA; RS Code isolated target policy <=20 mA. No LCD/backlight, motor or external supply.","PICkit 3 en çok 30 mA; RS Code izole hedef politikası <=20 mA. LCD/arka ışık, motor veya harici kaynak bağlama."));
+                        ui.horizontal(|ui|{ui.label(t("Requested VDD (V)","İstenen VDD (V)"));if ui.text_edit_singleline(&mut self.suite.program_setpoint).changed(){self.suite.program_voltage.clear();self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}});
+                        ui.small(t("4.75–5.00 V setpoint; not measured voltage. Probe power may stop after IPECMD exits.","4,75–5,00 V ayar değeri; ölçüm değildir. IPECMD kapanınca besleme kesilebilir."));
+                        if ui.checkbox(&mut self.suite.program_low_load,t("Isolated target, load known <=20 mA; all other power sources disconnected","İzole hedef, yükün <=20 mA olduğu doğrulandı; diğer güç kaynakları ayrıldı")).changed(){self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}
+                    }
+                    ui.horizontal(|ui|{ui.label(t("Measured VDD (V), manual","Ölçülen VDD (V), manuel"));if ui.text_edit_singleline(&mut self.suite.program_voltage).changed(){self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}});
+                    if ui.checkbox(&mut self.suite.program_wiring,t("Only selected supply, common ground, correct VPP/PGC/PGD, no conflicting client","Yalnız seçili besleme, ortak GND, doğru VPP/PGC/PGD, başka programlayıcı istemcisi kapalı")).changed(){self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}
+                    ui.small(t("4.75–5.25 V measured write policy; diagnosis with probe power can start without a reading. Never enter guessed voltage.","Yazma politikası: ölçülen 4,75–5,25 V. PICkit beslemeli teşhis ölçüm girmeden başlayabilir. Tahmini voltaj girme."));
+                    let check=|mode|programmer::electrical_check(&programmer::Request{exe:PathBuf::new(),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex:None,voltage:self.suite.program_voltage.clone(),tool_power:self.suite.program_tool_power,setpoint:self.suite.program_setpoint.clone(),low_load:self.suite.program_low_load,wiring:self.suite.program_wiring,confirmed:false,release:false}).is_ok();
+                    let base=!self.suite.ipe_path.is_empty()&&rustpic::device_info(&self.selected_target).is_some();
+                    let enabled=base&&check(programmer::Mode::Program);
+                    if ui.add_enabled(base&&check(programmer::Mode::Diagnose),egui::Button::new(t("Diagnose / read physical Device ID","Teşhis / fiziksel Device ID oku"))).clicked(){run=Some(programmer::Mode::Diagnose);}
                     ui.separator();ui.strong(t("3 / Firmware & authorization","3 / Firmware ve onay"));
                     if let Some((target,path,_))=&output{ui.label(format!("{} | {}",target.to_uppercase(),path.display()));}
                     ui.colored_label(if ready{Color32::LIGHT_GREEN}else{Color32::YELLOW},if ready{t("Fresh native HEX passed checksum, bounds and config checks","Güncel HEX checksum, adres ve config denetiminden geçti")}else{t("Build F5 / export fresh HEX before writing","Yazmadan önce F5 ile derle / güncel HEX dışa aktar")});
@@ -956,9 +971,21 @@ impl Ide {
                 if let Some(report)=&self.suite.program_report{
                     ui.colored_label(if report.ok{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},&report.summary);
                     ui.small(format!("{:?} | {} ms",report.mode,report.elapsed_ms));
+                    if let Some(v)=programmer::voltage_mismatch(&report.log){
+                        ui.colored_label(Color32::LIGHT_RED,v.description());
+                        ui.label(t("Reported by programmer, not measured independently by RS Code.","Programlayıcının bildirdiği ölçüm; RS Code bağımsız ölçmedi."));
+                    }
                     if report.ok&&matches!(report.mode,programmer::Mode::Program|programmer::Mode::Verify){ui.checkbox(&mut self.suite.program_runtime,t("Operator observed expected physical behavior (not measured by IDE)","Beklenen fiziksel davranışı gözlemledim (IDE ölçümü değildir)"));}
                     if ui.button(t("Save session report","Oturum raporunu kaydet")).clicked(){save_report=true;}
                 }
+                ui.collapsing(t("Analyze external MPLAB log (offline)","Harici MPLAB logunu analiz et (çevrimdışı)"),|ui|{
+                    ui.add(egui::TextEdit::multiline(&mut self.suite.program_pasted_log).desired_rows(4).hint_text(t("Paste Microchip log here","Microchip logunu buraya yapıştır")));
+                    if let Some(v)=programmer::voltage_mismatch(&self.suite.program_pasted_log){
+                        ui.colored_label(Color32::LIGHT_RED,format!("{}: {:.3} V | {}: {:.3} V | Δ: {:.3} V",t("Requested","İstenen"),v.requested,t("Measured by tool","Araç ölçümü"),v.measured,v.requested-v.measured));
+                    }
+                    if let Some(reason)=programmer::power_error(&self.suite.program_pasted_log){ui.label(reason);}
+                    else if !self.suite.program_pasted_log.is_empty(){ui.small(t("No recognized voltage fault. This does not prove success.","Tanınan gerilim hatası yok. Bu, başarı kanıtı değildir."));}
+                });
                 egui::ScrollArea::vertical().max_height(300.0).stick_to_bottom(true).show(ui,|ui|{ui.monospace(&self.suite.program_log);});
             });self.suite.programmer=open||busy;
             if !open{self.lab.erase_confirm=false;self.suite.confirm_program=false;}
@@ -968,7 +995,7 @@ impl Ide {
             if let Some(mode)=run{
                 let hex=if ready{output.map(|(_,_,hex)|hex)}else{None};
                 let confirmed=match mode{programmer::Mode::Program=>self.suite.confirm_program,programmer::Mode::Erase=>self.lab.erase_confirm,_=>false};
-                let request=programmer::Request{exe:PathBuf::from(&self.suite.ipe_path),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex,voltage:self.suite.program_voltage.clone(),wiring:self.suite.program_wiring,confirmed,release:self.suite.program_release&&matches!(mode,programmer::Mode::Program|programmer::Mode::Verify)};
+                let request=programmer::Request{exe:PathBuf::from(&self.suite.ipe_path),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex,voltage:self.suite.program_voltage.clone(),tool_power:self.suite.program_tool_power,setpoint:self.suite.program_setpoint.clone(),low_load:self.suite.program_low_load,wiring:self.suite.program_wiring,confirmed,release:self.suite.program_release&&matches!(mode,programmer::Mode::Program|programmer::Mode::Verify)};
                 self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;self.suite.program_log.clear();self.suite.program_runtime=false;
                 self.suite.debug=false;self.suite.running=false;self.suite.market=false;self.suite.assistant=false;
                 self.suite.program_job=Some(programmer::start(request));
