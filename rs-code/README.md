@@ -1,4 +1,4 @@
-# TUNIX | RS Code 0.2.0
+# TUNIX | RS Code
 
 Native desktop IDE for the experimental RustPIC compiler. Written in Rust with eframe/egui; the compiler is linked as a library. No Node.js, C compiler for firmware, external rustpic executable or web server required at runtime.
 
@@ -79,3 +79,7 @@ RS Code opens in a persistent project center. Open or create a project as a gues
 TunixLauncher checks successful Windows push builds on main and feature/device-lab-encyclopedia. It compares downloaded archives to the digest from GitHub and starts the newest installed IDE under %LOCALAPPDATA%/Tunix/RSCode. Previously installed versions remain usable offline. To build the network-only launcher, run go build -o TunixLauncher.exe ../launcher/main.go from rs-code on Windows.
 
 In the PIC simulator load a successful build, expand **3D PIC**, run or step, then click a package lead. Green denotes a simulated high level. Import a Proteus ISIS SDF or PADS ASCII netlist and enter the schematic reference (e.g. U1) to see the connected net and endpoints for a DIP pin. The firmware comes from the active build. Imported connections label probes; external components and Proteus VSM models are not simulated.
+
+## Hardware diagnostics (5.0.0-alpha.2)
+
+See [safe PIC programming](docs/hardware-diagnostics.md). The new panel supersedes the original raw programmer bridge. PICkit hardware validation remains pending.

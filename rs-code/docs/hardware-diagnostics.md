@@ -1,0 +1,27 @@
+# RS Hardware Diagnostics — v5.0.0-alpha.2
+
+## Safety boundary
+This is a conservative IPECMD orchestration layer, not a new USB/ICSP driver. PICkit 3 requires MPLAB X/IPE v6.20 or an earlier compatible version. Microchip may update programmer firmware on connection. Keep other IDE/IPE instances closed, use a single externally regulated 5 V supply, common ground, and verify wiring before access. 4.75–5.25 V is the lab policy, not the full datasheet operating range. Software does not measure VDD independently. The operator must enter a multimeter reading.
+
+## Workflow
+1. Choose official ipecmd.exe or Find installations. PK3 is default. Discovery calls installed help then lists USB tools; one matching serial must be unambiguously identified. No target memory write requested.
+2. Enter measured voltage and confirm wiring/power. Diagnose reads the physical ID via -I, compares masked device ID with datasheet profile, and refuses ambiguous or wrong IDs.
+3. F5 builds a native HEX. The panel checks exact file equality with the current artifact, record lengths/checksums, bounds, word width, EOF and exact expected config words. Only compiler-generated flash/config records are accepted, not arbitrary imported HEX, EEPROM, calibration or ID records.
+4. Confirm program (may erase existing firmware/data). Every operation repeats preflight; exact programmer serial is bound with -TS, no target-power option is passed, and a private copy of the fresh firmware is used. Program then runs a separate verify. Positive output markers plus successful exit are required; known errors override positive markers. Unknown/localized output fails closed. The installed help must advertise required flags.
+5. Optional -OL requests reset release during verification; leave unchecked with unsafe loads. Verify is not physical behavior validation. Use LED on RD0 (PIC16F887 DIP pin 19 through 330 ohm) and separately record manual observation.
+6. Save session report. Erase is separate, destructive, explicitly authorized; no automatic erase or retry. No automatic firmware recovery.
+
+Process timeouts terminate the launched process best-effort; descendant Java/tool state may be uncertain. Do not unplug mid-write; if timeout, inspect tool status, close remaining clients, then safely reconnect. Cross-instance lock is cooperative only, not a lock on MPLAB GUI. If crash leaves stale lock, remove it only after confirming no IPECMD process is active. No automatic recovery.
+
+Output parser is conservative and currently targets English IPECMD text. Actual v6.20 help/discovery/ID/program/verify transcript must be collected and accepted before hardware sign-off. Unknown device ID format blocks writes. Device ID check is not proof of all electrical connections.
+
+## References
+- https://www.microchip.com/en-us/tools-resources/develop/MPLAB-X-ide
+- https://support.microchip.com/s/article/PICkit3-troubleshooting
+- https://www.microchip.com/en-us/tools-resources/production/mplab-integrated-programming-environment
+- DS41287D Table 4-1: https://ww1.microchip.com/downloads/en/DeviceDoc/41287D.pdf
+- DS39589B device ID table: https://ww1.microchip.com/downloads/en/DeviceDoc/39589b.pdf
+- Exact flags must be confirmed using installed IPECMD help; historical command reference https://github.com/darkspr1te/J2534-pic/blob/master/picchip-cmd-line-flash.txt
+
+## Acceptance matrix
+Automated: all nine generated HEX profiles; corrupted HEX; missing EOF; mismatched target configuration; USB serial ambiguity; invalid/expected/multiple IDs; explicit verify success and failure precedence; CLI option detection. Hardware: PK3 enumeration, correct device ID, wrong target blocked, measured 5 V, Blink program/verify, runtime LED, calculator LCD compatibility and keypad. No physical pass is claimed by CI.
