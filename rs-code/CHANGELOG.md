@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.14
+
+Simulator Studio: bounded instruction-boundary GPIO capture, multi-lane digital signal viewer, CSV, speed controls and CPU/Flash inspection. Projected DIP model improved with zoom, rotation and direction colors. Offline snippet catalog expanded. No analog or full peripheral co-simulation claim.
+
 ## 5.0.0-alpha.13
 
 Moved all 22 existing bilingual lessons and two bilingual long-form handbooks to `docs/encyclopedia`; separate Rust examples, indexed chapters, all-book search, embedded fallback, portable Markdown archive and reload. Historical handbook limitations remain flagged. No network dependency.

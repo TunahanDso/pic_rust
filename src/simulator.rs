@@ -1,20 +1,24 @@
 //! Instruction-level classic PIC16 model. Not a cycle-accurate peripheral simulator.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet,VecDeque};
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct SignalSample{pub cycle:u64,pub levels:[u8;4],pub directions:[u8;4]}
+const SIGNAL_LIMIT:usize=8192;
 use crate::{Device,Build,device_info};
 #[derive(Clone,Debug)]
 pub struct Machine {
  pub device:Device,pub program:Vec<u16>,pub pc:u16,pub w:u8,pub cycles:u64,pub stack:Vec<u16>,
  pub breakpoints:BTreeSet<u16>,pub halted:Option<String>,pub trace:Vec<(u64,u16,u16)>,
  prescale_phase:u8, timer_post:u8, duty_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
+ pub signals:VecDeque<SignalSample>,capture_signals:bool,pub signal_dropped:u64,
 }
 impl Machine {
  pub fn from_build(build:&Build)->Result<Self,String>{Self::new(&build.target,build.image.clone())}
  pub fn new(target:&str,program:Vec<u16>)->Result<Self,String>{
   let device=*device_info(target).ok_or("Unsupported simulator target")?;
   if program.is_empty()||program.len()>device.flash_words||program.iter().any(|w|*w>0x3fff){return Err("Invalid program image".into());}
-  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],prescale_phase:0,timer_post:0,duty_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![]};m.reset();Ok(m)
+  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],prescale_phase:0,timer_post:0,duty_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
  }
- pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.ram=[0;512];self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.ram[0x92]=255;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();}
+ pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.ram=[0;512];self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.ram[0x92]=255;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
  fn canonical(a:usize)->usize{let f=a&127;if [2,3,4,10,11].contains(&f)||f>=0x70{f}else{a&511}}
  pub fn memory(&self,address:u16)->u8{
   let a=Self::canonical(address as usize);
@@ -24,8 +28,11 @@ impl Machine {
  }
  pub fn latch(&self,address:u16)->u8{self.ram[Self::canonical(address as usize)]}
  pub fn input(&mut self,port:u16,value:u8)->Result<(),String>{
-  if !(5..=8).contains(&port)||(port==8&&!self.device.port_d){return Err("Unsupported virtual input port".into());}self.inputs[(port-5)as usize]=value;Ok(())
+  if !(5..=8).contains(&port)||(port==8&&!self.device.port_d){return Err("Unsupported virtual input port".into());}self.inputs[(port-5)as usize]=value;self.sample_signals();Ok(())
  }
+ pub fn capture_signals(&mut self,enabled:bool){if enabled!=self.capture_signals{self.capture_signals=enabled;if enabled{self.clear_signals();}}}
+ pub fn clear_signals(&mut self){self.signals.clear();self.signal_dropped=0;self.sample_signals();}
+ fn sample_signals(&mut self){if !self.capture_signals{return;}let mut levels=[0;4];let mut directions=[0;4];for i in 0..if self.device.port_d{4}else{3}{levels[i]=self.memory(5+i as u16);directions[i]=self.memory(0x85+i as u16);}let sample=SignalSample{cycle:self.cycles,levels,directions};if self.signals.back().is_some_and(|p|p.levels==levels&&p.directions==directions){return;}if self.signals.len()>=SIGNAL_LIMIT{self.signals.pop_front();self.signal_dropped+=1;}self.signals.push_back(sample);}
  pub fn status(&self)->u8{self.ram[3]}
  fn file_addr(&self,f:u16)->u16{(((self.ram[3]>>5)&3)as u16)*128+(f&127)}
  fn read_file(&self,f:u16)->u8{self.memory(self.file_addr(f))}
@@ -101,7 +108,7 @@ impl Machine {
   }
   self.tick_timer2(self.cycles-start_cycles);
   let after=self.memory(self.device.gpio_port());if before!=after{self.gpio_events.push((self.cycles,after));if self.gpio_events.len()>512{self.gpio_events.drain(..256);}}
-  Ok(())
+  self.sample_signals();Ok(())
  }
  pub fn step(&mut self)->Result<(),String>{if let Some(e)=&self.halted{return Err(e.clone());}let r=self.execute();if let Err(e)=&r{self.halted=Some(e.clone());}r}
  pub fn run(&mut self,budget:usize)->Result<usize,String>{
@@ -134,4 +141,8 @@ mod motor_acceptance {
    assert!((3999..=4001).contains(&(edges[2].0-edges[0].0)));
    let i=if edges[0].1!=0{0}else{1};assert!((399..=401).contains(&(edges[i+1].0-edges[i].0)));
  }
+}
+
+#[cfg(test)]mod signal_tests{use super::*;
+ #[test]fn records_virtual_input_and_output(){let b=crate::build("fn main(){write_reg(TRISD,254);loop{gpio_high();delay_ms(1);gpio_low();delay_ms(1);}}",crate::TARGET,crate::CLOCK_HZ).unwrap();let mut m=Machine::from_build(&b).unwrap();m.capture_signals(true);m.input(5,1).unwrap();m.run(5000).unwrap();assert!(m.signals.iter().any(|x|x.levels[0]&1!=0));assert!(m.signals.iter().any(|x|x.levels[3]&1!=0));assert!(m.signals.iter().any(|x|x.directions[3]&1==0));assert!(m.signals.iter().zip(m.signals.iter().skip(1)).all(|(a,b)|a.cycle<=b.cycle));m.reset();assert_eq!(m.signals.len(),1);assert_eq!(m.signals[0].cycle,0);}
 }

@@ -2,21 +2,25 @@ use eframe::egui::{self, Color32, Pos2, Stroke};
 use rustpic::simulator::Machine;
 use std::collections::BTreeMap;
 
-#[derive(Default)]
 pub struct View {
     angle: f32,
+    zoom:f32,
+    labels:bool,
     selected: usize,
     nets: BTreeMap<String, String>,
     reference: String,
     status: String,
 }
-fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
+impl Default for View{fn default()->Self{Self{angle:0.,zoom:1.,labels:true,selected:1,nets:BTreeMap::new(),reference:"U1".into(),status:String::new()}}}
+pub(crate) fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
+    if text.len()>2_000_000{return Err("Netlist exceeds 2 MB".into());}
     if text
         .trim_start()
         .starts_with("ISIS SCHEMATIC DESCRIPTION FORMAT")
     {
         return parse_sdf(text);
     }
+    if text.len()>2_000_000{return Err("Netlist exceeds 2 MB".into());}
     let mut pins = BTreeMap::new();
     let mut net = None;
     for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
@@ -76,7 +80,7 @@ fn parse_sdf(text: &str) -> Result<BTreeMap<String, String>, String> {
                 Some(pin) => format!("{part}.{pin}"),
                 None => format!("{part} ({kind})"),
             };
-            result.insert(endpoint.to_uppercase(), name.into());
+            if name.is_empty()||result.insert(endpoint.to_uppercase(),name.into()).is_some(){return Err("Duplicate or empty SDF net endpoint".into());}
         }
     }
     if result.is_empty() {
@@ -98,20 +102,25 @@ fn gpio(wide: bool, p: usize) -> Option<(u16, usize)> {
     }
 }
 impl View {
-    pub fn show(&mut self, ui: &mut egui::Ui, m: &Machine) {
+    pub fn show(&mut self, ui: &mut egui::Ui, m: &Machine,tr:bool) {
+        let t=|en,translation|crate::loc(tr,en,translation);
         let wide = m.device.port_d;
         let n = if wide { 40 } else { 28 };
         ui.horizontal(|ui| {
             ui.label(format!("{} · DIP-{n}", m.device.id.to_uppercase()));
-            ui.add(egui::Slider::new(&mut self.angle, -1.1..=1.1).text("Döndür"));
+            ui.add(egui::Slider::new(&mut self.angle, -1.1..=1.1).text(t("Rotate","Döndür")));
+            if ui.button(t("Reset view","Görünümü sıfırla")).clicked(){self.angle=0.;self.zoom=1.;}
         });
+        ui.horizontal_wrapped(|ui|{ui.add(egui::Slider::new(&mut self.zoom,0.65..=1.25).text(t("Zoom","Yakınlaştır")));ui.checkbox(&mut self.labels,t("Pin numbers","Pin numaraları"));});
+        ui.small(t("Projected package model; pin levels are virtual, not physical measurements.","İzdüşümlü paket modeli; pin seviyeleri sanaldır, fiziksel ölçüm değildir."));
         let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width().min(580.), 142.),
-            egui::Sense::click(),
+            egui::vec2(ui.available_width().min(900.), 245.),
+            egui::Sense::click_and_drag(),
         );
         let painter = ui.painter_at(rect);
         let center = rect.center();
-        let scale = (rect.width() / 24.).min(21.);
+        if response.dragged(){self.angle=(self.angle+ui.input(|i|i.pointer.delta().x)*0.006).clamp(-1.1,1.1);}
+        let scale = (rect.width() / 28.).min(30.)*self.zoom;
         let a = self.angle + 0.18;
         let project = |x: f32, y: f32, z: f32| {
             Pos2::new(
@@ -162,11 +171,14 @@ impl View {
             let side = if front { 1. } else { -1. };
             let end = project(x, side * 2.5, -0.15);
             let color = match gpio(wide, p) {
+                Some((port,b)) if m.memory(port+128)&(1<<b)!=0 => Color32::LIGHT_BLUE,
                 Some((port, b)) if m.memory(port) & (1 << b) != 0 => Color32::LIGHT_GREEN,
-                Some(_) => Color32::LIGHT_BLUE,
+                Some(_) => Color32::from_gray(150),
+                None if (wide&&[11,32].contains(&p))||(!wide&&p==20)=>Color32::LIGHT_RED,
                 None => Color32::GRAY,
             };
             painter.line_segment([project(x, side * 1.5, 0.25), end], Stroke::new(3., color));
+            if self.labels{painter.text(end+egui::vec2(0.,if front{9.}else{-9.}),egui::Align2::CENTER_CENTER,p.to_string(),egui::FontId::monospace(9.),ui.visuals().text_color());}
             if p == 1 || p == self.selected {
                 painter.circle_stroke(end, 5., Stroke::new(1., Color32::WHITE));
             }
@@ -179,7 +191,7 @@ impl View {
             }
         }
         ui.horizontal(|ui| {
-            if ui.button("Şema bağlantıları · Proteus / PADS").clicked() {
+            if ui.button(t("Import Proteus / PADS netlist","Proteus / PADS netlist içe aktar")).clicked() {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter("Proteus SDF / PADS ASCII", &["sdf", "net", "asc", "txt"])
                     .pick_file()
@@ -199,21 +211,23 @@ impl View {
                     }
                 }
             }
-            ui.label("PIC referansı");
+            ui.label(t("PIC reference","PIC referansı"));
             ui.add(egui::TextEdit::singleline(&mut self.reference).desired_width(60.));
         });
         ui.small(&self.status);
+        ui.horizontal_wrapped(|ui|{ui.colored_label(Color32::LIGHT_GREEN,t("Output HIGH","Çıkış HIGH"));ui.colored_label(Color32::LIGHT_BLUE,t("Input","Giriş"));ui.colored_label(Color32::GRAY,t("LOW / special","LOW / özel"));ui.colored_label(Color32::LIGHT_RED,"VDD");});
+        ui.add(egui::Slider::new(&mut self.selected,1..=n).text(t("Selected pin","Seçili pin")));
         let p = self.selected.max(1).min(n);
         let state = gpio(wide, p)
             .map(|(port, b)| {
                 format!(
-                    "R{}{} = {}",
+                    "R{}{} = {} · {}",
                     (b'A' + (port - 5) as u8) as char,
                     b,
-                    (m.memory(port) >> b) & 1
+                    (m.memory(port) >> b) & 1,if m.memory(port+128)&(1<<b)!=0{t("INPUT","GİRİŞ")}else{t("OUTPUT","ÇIKIŞ")}
                 )
             })
-            .unwrap_or_else(|| "Besleme / özel işlev".into());
+            .unwrap_or_else(|| if wide{crate::hardware::PINS[p-1].into()}else{t("Supply / special function","Besleme / özel işlev").into()});
         let net = self
             .nets
             .get(&format!("{}.{p}", self.reference.trim().to_uppercase()))

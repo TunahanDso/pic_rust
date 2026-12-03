@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.14
+
+Simülasyon Stüdyosu: sınırlı komut çevrimi GPIO kaydı, çok kanallı dijital sinyal görünümü, CSV, hız ayarı ve CPU/Flash denetimi. İzdüşümlü DIP görünümünde yakınlaştırma, döndürme ve pin yönü renkleri. Çevrimdışı kod eklentileri genişletildi. Analog veya tam çevre birimi simülasyonu değildir.
+
 ## 5.0.0-alpha.13
 
 Mevcut 22 çift dilli ders ve iki uzun çift dilli kılavuz `docs/encyclopedia` altında toplandı. Ayrı Rust örnekleri, bölüm/sayfa indeksi, tüm kitaplarda arama, gömülü yedek, taşınabilir Markdown arşivi ve yeniden yükleme eklendi. Eski kılavuzlar arşiv olarak işaretlendi. İnternet gerekmez.
