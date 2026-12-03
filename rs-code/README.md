@@ -63,3 +63,13 @@ See [Suite architecture and acceptance tests](docs/suite-v2.md). The v2 debugger
 ## v3.0.0-rc.1
 
 See [multi-target workspace and Arduino guide](docs/workspace-v3.md). Eight themes, splash, start hub, settings/update/toolchain center; Arduino Uno R3 and Nano Classic experimental Cargo/AVR backend. PIC projects remain compatible. Windows and hardware validation separate.
+
+## Device lab and encyclopedia
+
+In Tools → Device lab, open a serial port at the baud rate used by the firmware. The monitor reads live UART output on either platform. For PIC use a compatible USB–UART bridge. Stop the monitor to release the port. The PIC debugger shows the simulated CPU and GPIO. For an Uno R3 or classic Nano, build with F5 and launch the current image in simavr (install on PATH). A GPIO-only blink does not print serial messages.
+
+RS Programmer supports PICkit with MPLAB IPECMD for programming, verification and explicit device erase. Arduino USB bootloader upload uses avrdude. Full ATmega328P chip erase requires a USBasp ISP programmer and also removes the bootloader. Restore the bootloader before subsequent serial uploads.
+
+The learning center discovers UTF-8 JSON pages from the **lessons** directory beside RSCode.exe whenever a book is opened or **Reload pages** is clicked. Copy any shipped page, give it a new chapter number, and edit its Turkish and English text. Book values are Guide, Pic and Arduino. Book and chapter number together identify the page. Local copies override the bundled offline edition. A malformed page is reported in the reader.
+
+To sign in, choose YTÜ CORE on the welcome screen, sign in on the portal and paste its single-use code into the IDE within five minutes. The verified display name is kept until sign-out or application exit. The portal needs its Tunix routes and D1 migration 0015 deployed.

@@ -1,0 +1,11 @@
+{
+  "number": "07",
+  "tr_title": "Matris keypad ve debounce",
+  "en_title": "Matrix keypad and debounce",
+  "tr": "RD0–RD3 sütun, RD4–RD7 satır; satırlarda ayrı 10k pull-down. Tararken bir sütun high çıkış, kalan sütunlar giriş (yüksek empedans). Önce TRISD=255, PORTD=mask, TRISD=!mask; satır oku. Sonra tüm pinleri giriş yap. Basma ve bırakmayı 20 ms arayla tekrar doğrula. Çoklu tuşlar ghosting yapabilir; tek tuş kullanımına göre tasarlandı. Örnekte tuş taraması var; tam decode ve debounce hesap makinesi şablonunda.",
+  "en": "RD0–RD3 columns, RD4–RD7 rows with individual 10k pull-downs. Drive one column high and leave others as inputs. Set TRISD=255, PORTD=mask, TRISD=!mask; read rows, then release all columns. Confirm press and release after 20 ms. Multiple keys may ghost; designed for single-key input. This example scans; the calculator template includes decoding and debouncing.",
+  "book": "Pic",
+  "detail_tr": "Tuş haritası\n1 2 3 A\n4 5 6 B\n7 8 9 C\n* 0 # D\n\nSütun maskesi 1,2,4,8; satır maskesi 16,32,64,128. Örnek: 5 → ROW2+COL2 → 32|2=34. 0→128|2=130. İlk üç sütun geçerli; A-D reddedilir. Bir sütunu yüksek sürerken başka bir sütunu düşük çıkış yapma: iki tuşla kısa devre oluşabilir. Tarama sırasında diğer sütunları giriş yap.",
+  "detail_en": "Layout\n1 2 3 A\n4 5 6 B\n7 8 9 C\n* 0 # D\n\nColumn masks 1,2,4,8; row masks 16,32,64,128. 5 → ROW2+COL2 → 32|2=34. 0→128|2=130. First three columns valid; A-D rejected. Never drive opposite column levels together; two pressed keys can short outputs. Release other columns as inputs.",
+  "code": "fn main() {\n    // Only one column driven high at a time; other columns high impedance.\n    // Rows RD4..RD7 use external pull-down resistors.\n    write_reg(TRISD, 255);\n    loop {\n        let mut column: u8 = 1;\n        while column != 16 {\n            write_reg(TRISD, 255);\n            write_reg(PORTD, column);\n            write_reg(TRISD, !column);\n            delay_ms(1);\n            let rows: u8 = read_reg(PORTD) & 240;\n            // Inspect rows and column with Proteus debugger / logic analyser.\n            if rows != 0 { delay_ms(20); }\n            write_reg(TRISD, 255);\n            column = column.wrapping_add(column);\n        }\n    }\n}\n"
+}

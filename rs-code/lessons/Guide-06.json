@@ -1,0 +1,10 @@
+{
+  "number": "06",
+  "tr_title": "Sürümler, temalar ve kısayollar",
+  "en_title": "Versions, themes and shortcuts",
+  "tr": "Görünüm menüsü: Tunix, Dark, Light temaları, yazı boyutu, syntax renkleri, HEX görünümü, dil ve odak modu. Ctrl+Shift+P ile komutları ara. Uygulama sürümü, RustPIC sürümü, .trs schema ve proje sürümü farklıdır. Eski .trs v1 dosyaları korunur. Hakkında penceresinden sürümleri incele. IDE ve derleyici hatalarını ayır: bir arayüz hatası firmware hatası değildir.",
+  "en": "View controls Tunix, Dark and Light themes, font size, syntax colors, HEX preview, language and focus mode. Ctrl+Shift+P searches commands. IDE version, RustPIC version, .trs schema and project version are separate. Existing schema-1 projects remain compatible. Inspect versions in About. Distinguish UI failures from firmware/compiler errors.",
+  "book": "Guide",
+  "detail_tr": "Kısayol özeti\nCtrl+N yeni; Ctrl+O aç; Ctrl+S kaydet; Ctrl+F bul/değiştir; Ctrl+Shift+P komut paleti; F5 proje; F7 aktif dosya; F11 odak; Ctrl+Z/Y geri/ileri. Açılış ekranı ve Yardım menüsü eğitim kütüphanesine erişir. Ders kodunu derle butonu yeni sekmeye açıp F7 eşdeğerini çalıştırır; HEX dışa aktar ile dosyaya yazabilirsin.",
+  "detail_en": "Shortcut reference\nCtrl+N new; Ctrl+O open; Ctrl+S save; Ctrl+F find/replace; Ctrl+Shift+P commands; F5 project; F7 file; F11 focus; Ctrl+Z/Y undo/redo. Home and Help open learning. Compile example opens a new tab and runs the F7 equivalent; export HEX to write the file."
+}

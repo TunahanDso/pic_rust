@@ -1,0 +1,10 @@
+{
+  "number": "01",
+  "tr_title": "PIC16F887 mimarisi ve RustPIC",
+  "en_title": "PIC16F887 architecture and RustPIC",
+  "tr": "PIC16F887: 8 bit veri, 14 bit komut sözcüğü, 8192 sözcük flash, 368 bayt RAM, dört register bankı, sekiz seviyeli donanım çağrı stack'i. 4 MHz Fosc → Fosc/4 = 1 MHz komut çevrimi; dallanmalar daha uzun sürebilir. RustPIC syn ile sınırlı Rust sözdizimini ayrıştırıp native PIC kodu üretir. Tam Rust sahiplik, borrow checker, panic veya standart kütüphane desteği yoktur. Genel Rust programlarını bu derleyici kabul etmez.",
+  "en": "PIC16F887: 8-bit data, 14-bit instruction words, 8192 flash words, 368 bytes RAM, four register banks, eight hardware return-stack levels. 4 MHz Fosc means 1 MHz instruction cycles, with longer branch instructions. RustPIC parses a limited Rust subset via syn and emits native code. Full ownership, borrow checking, panic and standard library are not implemented.",
+  "book": "Pic",
+  "detail_tr": "Harvard mimarisi: program ve veri bellekleri ayrıdır. W çalışma register'ı, STATUS bayraklar ve bank seçimini, TRIS yönü tutar. CALL dönüş adresini donanım stack'ine koyar; RETURN geri alır. Derleyici reset vektörü 0x0000, kesme vektörü 0x0004 ve configuration word'leri üretir. Kullanılmayan interrupt vektörü döngüye girer; kesme programlama desteklenmez.\n\nKontrol sorusu: 4 MHz'de 1000 tek çevrimli komut kaç ms sürer? Yanıt: 1 ms (dallanma ek çevrimleri hariç).",
+  "detail_en": "Harvard architecture separates code and data. W is the working register; STATUS carries flags and bank selection; TRIS controls direction. CALL pushes a return address; RETURN pops it. Compiler emits reset vector 0x0000, interrupt vector 0x0004 and configuration words; unused interrupt vector traps.\n\nCheck: 1000 single-cycle instructions at 4 MHz? 1 ms excluding extra branch cycles."
+}

@@ -1,0 +1,11 @@
+{
+  "number": "02",
+  "tr_title": "İlk program: GPIO blink",
+  "en_title": "First program: GPIO blink",
+  "tr": "fn main() giriş noktasıdır. loop sonsuz tekrar sağlar. gpio_high/low, RD0'a özel yerleşik komutlardır; tüm PORTD latch'ini yazarlar. 500 ms açık + 500 ms kapalı ≈ 1 Hz. Proteus'ta RD0 pin 19 renk değiştirmeli. Fiziksel LED'e seri 330Ω direnç ekle. Alıştırma: her iki gecikmeyi 250 yap, beklenen frekans 2 Hz.",
+  "en": "fn main() is the entry point; loop repeats forever. gpio_high/low are RD0 intrinsics that write the PORTD latch. 500 ms on + 500 ms off ≈ 1 Hz. RD0 pin 19 should toggle in Proteus. Use a 330-ohm series resistor on a real LED. Exercise: change both delays to 250; expect 2 Hz.",
+  "book": "Pic",
+  "detail_tr": "Kod okuma: gpio_high() ve gpio_low() tüm PORTD latch'ini sırasıyla 1 ve 0 yapar; diğer PORTD çıkışları için uygun değildir. delay_ms yalnızca 1..1000 arası literal alır. 4 MHz şarttır. Süre: T≈500+500=1000 ms; f≈1/T=1 Hz. Çevrim overhead'i nedeniyle tam 1.000000 Hz bekleme.\n\nDeney: 100 ms high, 900 ms low yap. Beklenen frekans ~1 Hz, duty cycle %10.",
+  "detail_en": "Code reading: gpio_high/low write the full PORTD latch as 1 and 0, unsuitable for independent outputs. delay_ms accepts only literals 1..1000. Requires 4 MHz. T≈1000 ms; f≈1 Hz, with overhead.\n\nExperiment: 100 ms high, 900 ms low. Expect ~1 Hz and 10% duty cycle.",
+  "code": "fn main() {\n    loop {\n        gpio_high();\n        delay_ms(500);\n        gpio_low();\n        delay_ms(500);\n    }\n}\n"
+}

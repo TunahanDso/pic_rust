@@ -1,0 +1,10 @@
+{
+  "book": "Guide",
+  "number": "07",
+  "tr_title": "Seri telemetri deneyi",
+  "en_title": "Serial telemetry lab",
+  "tr": "Canlı monitör fiziksel seri portu okur. PIC için uygun seviyeli USB-UART ve ortak toprak kullan. Yazılım UART üzerinden veri göndermelidir.",
+  "en": "The live monitor reads a physical serial port. For a PIC use a logic-level compatible USB-UART bridge with common ground. Firmware must transmit UART data.",
+  "detail_tr": "Beklenen bir metni saniyede bir gönder. Monitörde portu ve baud hızını seç. Kart yükleme işleminden önce bağlantıyı durdur.",
+  "detail_en": "Send a known string once per second. Select the port and baud rate. Disconnect the monitor before uploading."
+}

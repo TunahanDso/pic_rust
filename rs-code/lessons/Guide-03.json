@@ -1,0 +1,10 @@
+{
+  "number": "03",
+  "tr_title": "Editör ve dosya işlemleri",
+  "en_title": "Editor and file operations",
+  "tr": "Ctrl+N yeni kaynak, Ctrl+O dosya aç, Ctrl+S kaydet. Sekmeler arasında geç; * kaydedilmemiş değişiklik gösterir. Farklı kaydet ile yeni .rs dosyası oluştur. Ctrl+F metin arar ve tüm eşleşmeleri değiştirebilir. Ctrl+Z/Y geri al/ileri al. Dosya gezginini yenile, .rs veya .trs dosyalarını pencereye bırak. Ctrl+Shift+P komut paleti; F11 odak modu. Öğrenme bölümündeki kod örneklerini ayrı bir sekmede açabilirsin.",
+  "en": "Ctrl+N creates, Ctrl+O opens, Ctrl+S saves. Switch tabs; * marks unsaved changes. Save As creates another .rs. Ctrl+F searches and replaces all literal matches; Ctrl+Z/Y undo/redo. Refresh the explorer or drop .rs/.trs files on the window. Ctrl+Shift+P opens the command palette; F11 toggles focus mode. Open lesson examples in separate tabs.",
+  "book": "Guide",
+  "detail_tr": "İpucu: proje oluşturduktan sonra farklı .rs dosyaları düzenleyebilirsin, ancak F5 yalnızca manifest girişini derler. Eğitim kodunu editörde açmak yeni kaydedilmemiş bir sekme oluşturur; açık projeyi değiştirmez. İsim değiştirirken Farklı kaydet kullan. Sekme kapatırken kaydet/at/iptal sorulur. Kaynak kodu UTF-8 olmalıdır.",
+  "detail_en": "Tip: edit multiple .rs files, but F5 builds only the manifest entry. Opening a lesson creates a new unsaved tab, without changing your existing project. Use Save As for a new filename. Closing dirty tabs asks save/discard/cancel. Sources must be UTF-8."
+}

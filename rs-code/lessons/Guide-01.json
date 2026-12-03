@@ -1,0 +1,10 @@
+{
+  "number": "01",
+  "tr_title": "Başlangıç ve çalışma alanı",
+  "en_title": "Getting started and workspace",
+  "tr": "RS Code, Tunix'in RustPIC için masaüstü geliştirme ortamıdır. Rust kaynaklarını doğrudan PIC16 komutlarına ve Intel HEX'e dönüştürür. Açılış ekranından yeni proje veya kaynak aç; üst çubukta hedefi, solda dosyaları, ortada editörü, altta derleme çıktısını gör. Türkçe/English ve tema ayarları kalıcıdır. Bu sürüm tam rustc veya genel Rust IDE'si değildir.",
+  "en": "RS Code is Tunix's desktop environment for RustPIC. It translates the supported source subset directly to PIC16 instructions and Intel HEX. Start with a project or source file; use the target toolbar, explorer, editor and build output. Language and theme preferences persist. This is not rustc or a general-purpose Rust IDE.",
+  "book": "Guide",
+  "detail_tr": "İlk oturum\n1. Yeni proje ile GPIO Blink şablonunu seç.\n2. F5 ile derle; konsol BAŞARILI demeli.\n3. Projenin build klasöründe HEX oluşur.\n4. Proteus'ta program dosyası olarak seç. 19 numaralı RD0 pininin yaklaşık 500 ms aralıklarla değişmesini gözle.\n\nKavramlar: kaynak = düzenlediğin .rs, manifest = .trs, artifact = üretilmiş HEX. IDE Windows üzerinde çalışır; PIC'e Windows programı değil HEX yüklenir.",
+  "detail_en": "First session\n1. Create a GPIO Blink project.\n2. F5 builds; console should show SUCCESS.\n3. Find HEX in build.\n4. Load it in Proteus and watch RD0 pin 19 change roughly every 500 ms.\n\nSource is .rs, manifest is .trs, artifact is HEX. The Windows IDE itself is not PIC firmware."
+}

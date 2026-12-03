@@ -1,0 +1,10 @@
+{
+  "book": "Arduino",
+  "number": "02",
+  "tr_title": "HEX ile simülasyon",
+  "en_title": "Simulating a HEX image",
+  "tr": "F5 sonrası Araçlar menüsünden simülatörü aç. IDE simavr ile son başarılı HEX dosyasını çalıştırır. Çalışmayı durdurup gecikmeyi değiştir, yeniden derle ve tekrar başlat.",
+  "en": "Build with F5 and open the simulator from Tools. RS Code launches simavr with the last successful HEX. Stop it, change the delay, rebuild and restart.",
+  "detail_tr": "UART yazan bir programda simülatör çıktısını izle. GPIO LED örneğinde konsol sessiz kalabilir. Fiziksel zamanlamayı kart üzerinde ölç.",
+  "detail_en": "Observe simulator output with firmware that writes UART. A GPIO-only blink can be silent. Measure physical timing on the board."
+}

@@ -1,0 +1,10 @@
+{
+  "number": "04",
+  "tr_title": "Derleme, HEX ve hata ayıklama",
+  "en_title": "Build, HEX and troubleshooting",
+  "tr": "F5 proje girişini derler ve yapılandırılmış HEX yoluna yazar. F7 aktif kaynak sekmesini bellekte derler; HEX dışa aktar ile kaydet. Her iki işlem de kaydedilmemiş editör içeriğini kullanır. Başarısız derlemede yeni artifact oluşmaz; daha önce diske yazılmış HEX silinmez, tarihini kontrol et. Konsolda hata metni, süre ve komut sözcüğü sayısı bulunur. v2 klasik profillerde hedefin flash kapasitesine kadar sayfalı kod üretebilir; sayfa seçimi ek komut gerektirir.",
+  "en": "F5 compiles the project entry and writes its configured HEX. F7 compiles the active source in memory; export the result manually. Both include unsaved editor changes. A failed build creates no new artifact; previous on-disk HEX is not deleted, so check its timestamp. The console shows errors, time and instruction words. v2 uses paged flash up to the target capacity, with page selection overhead.",
+  "book": "Guide",
+  "detail_tr": "Sık karşılaşılan durumlar\n• missing fn main(): giriş fonksiyonu yok.\n• unsupported u8 expression: desteklenmeyen ifade; dil bölümüne bak.\n• assignment to immutable variable: değişkeni let mut yap.\n• program exceeds page zero: v1 hata metni; v2 hedef flash kapasitesini kontrol eder.\n• bank-zero variable RAM exhausted: yerel değişken sayısını veya fonksiyonları azalt.\n• HEX eski görünüyor: derleme başarılı mı, doğru dosya mı kontrol et. HEX önizleme salt okunur; elle değiştirmek checksum'ı bozabilir.",
+  "detail_en": "Common diagnostics\n• missing fn main(): no entry function.\n• unsupported u8 expression: consult the language chapter.\n• assignment to immutable variable: use let mut.\n• program exceeds page zero: v1 diagnostic; v2 checks target flash.\n• bank-zero variable RAM exhausted: reduce local slots or functions.\n• Stale HEX: check build success and file path. HEX preview is read-only; manual editing can break checksums."
+}

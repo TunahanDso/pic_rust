@@ -1,0 +1,10 @@
+{
+  "book": "Arduino",
+  "number": "04",
+  "tr_title": "ISP ile çip silme",
+  "en_title": "Chip erase via ISP",
+  "tr": "USBasp ve ISP bağlantısıyla çip silme, uygulama ve bootloader alanlarını temizler. EEPROM korunması EESAVE ayarına bağlıdır.",
+  "en": "Chip erase over USBasp and ISP clears the application and bootloader. EEPROM preservation depends on EESAVE.",
+  "detail_tr": "Çip silme sonrası seri yükleme için önce bootloader geri yüklenmelidir. Hedefi ayırmadan önce avrdude sonucunu kontrol et.",
+  "detail_en": "Restore the bootloader before uploading over serial again. Inspect the avrdude result before disconnecting the target."
+}
