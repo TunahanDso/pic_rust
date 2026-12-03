@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.20
+
+Sanal devre laboratuvarı: dijital hat probu, tek GPIO ve karşı beslemeye pull direnci olan buton, sanal giriş önceliği ve sıfırlama, Blink şablonu ve basit seri dirençli özel devrelerde lojik LED durumu. Desteklenmeyen hatlar bilinmez; desteklenen kapalı butonda çıkış çakışması belirtilir. Analog çözücü, gerçek gerilim/akım, kontak sıçraması, LCD/keypad modeli veya canlı Proteus bağlantısı yoktur.
+
 ## 5.0.0-alpha.19
 
 Özel devre düzenleyicisi: 14 referans bileşen türü, ekleme/kaldırma/değer düzenleme, iki uçlu görsel hat atama ve ayırma, otomatik hat birleştirme engeli, bileşen CSV, proje kaydı ve montaj raporu. Yönetilen şablonlar korunur. Özel bileşen akımı bilinmez ve PICkit beslemesine uygun sayılmaz. Elektriksel çözücü veya yerel Proteus devre düzenleme yoktur.

@@ -27,6 +27,7 @@ mod localization;
 mod hardware;
 mod assembly_scene;
 mod custom_circuit;
+mod virtual_circuit;
 mod avr;
 mod updates;
 use rustpic::simulator::Machine;
@@ -66,12 +67,12 @@ enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,S
 #[derive(Clone,Copy)]
 enum CloseAction { Tab(usize), Exit }
 struct Suite {
- assembly_preview:assembly_scene::View,proteus:proteus_bridge::View,package_view:package_view::View,signal_view:signal_studio::View,sim_budget:usize,
+ circuit_lab:virtual_circuit::View,assembly_preview:assembly_scene::View,proteus:proteus_bridge::View,package_view:package_view::View,signal_view:signal_studio::View,sim_budget:usize,
  debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,momentary:bool,inspector:usize,input_port:usize,inputs:[u8;4],sim_message:String,
  programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_dashboard:Option<programmer_dashboard::Session>,program_live:String,program_readback:Option<memory_tools::Image>,program_memory_page:usize,program_config_draft:String,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
  market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
 }
-impl Default for Suite{fn default()->Self{Self{assembly_preview:Default::default(),proteus:Default::default(),package_view:Default::default(),signal_view:Default::default(),sim_budget:20000,debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_live:String::new(),program_readback:None,program_memory_page:0,program_config_draft:String::new(),program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
+impl Default for Suite{fn default()->Self{Self{circuit_lab:Default::default(),assembly_preview:Default::default(),proteus:Default::default(),package_view:Default::default(),signal_view:Default::default(),sim_budget:20000,debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_live:String::new(),program_readback:None,program_memory_page:0,program_config_draft:String::new(),program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains}
 struct Shell {
  panel:Panel,errors_only:bool,
@@ -901,11 +902,11 @@ impl Ide {
                 if self.suite.machine.is_none(){ui.label(if self.artifact.is_some(){t("Load the latest build to begin.","Başlamak için son derlemeyi yükle.")}else{t("Build the firmware first.","Önce yazılımı derle.")});}
                 if let Some(m)=&mut self.suite.machine{
                     ui.horizontal_wrapped(|ui|{
-                        for (i,label) in [t("Pins","Pinler"),"3D PIC","RAM",t("Trace","Komut izi"),t("Signals","Sinyaller"),t("CPU / Flash","CPU / Flash"),t("3D assembly","3D montaj")].iter().enumerate(){ui.selectable_value(&mut self.suite.inspector,i,*label);}
+                        for (i,label) in [t("Pins","Pinler"),"3D PIC","RAM",t("Trace","Komut izi"),t("Signals","Sinyaller"),t("CPU / Flash","CPU / Flash"),t("3D assembly","3D montaj"),t("Circuit lab","Devre laboratuvarı")].iter().enumerate(){ui.selectable_value(&mut self.suite.inspector,i,*label);}
                     });
                     ui.separator();
                     egui::ScrollArea::both().id_salt(("inspector_body",self.suite.inspector)).auto_shrink([false,false]).show(ui,|ui|{
-                    if self.suite.momentary && self.suite.inspector!=0 {self.suite.inputs=[0;4];for port in 5..=8{let _=m.input(port,0);}}
+                    if self.suite.momentary && self.suite.inspector!=0 {self.suite.inputs=[0;4];}
                     match self.suite.inspector{
                     0=>{
                         ui.horizontal_wrapped(|ui|{
@@ -922,7 +923,7 @@ impl Ide {
                                 let response=ui.add_enabled(m.memory(a+128)&mask!=0,egui::Button::new(pin).selected(self.suite.inputs[port]&mask!=0)).on_hover_text(t("Click to toggle input level","Giriş seviyesini değiştirmek için tıkla"));if self.suite.momentary{if response.is_pointer_button_down_on(){self.suite.inputs[port]|=mask;}}else if response.clicked(){self.suite.inputs[port]^=mask;}
                             }
                         });
-                        for (i,&v) in self.suite.inputs.iter().enumerate(){let _=m.input(5+i as u16,v);}
+                        ui.small(t("Supported circuit switches override manual input bits in the virtual circuit lab.","Sanal devre laboratuvarındaki desteklenen butonlar manuel giriş bitlerine önceliklidir."));
                         ui.separator();
                         egui::Grid::new("port_values").striped(true).show(ui,|ui|{
                             for h in ["Port",t("Level","Seviye"),"TRIS"]{ui.strong(h);}ui.end_row();
@@ -943,6 +944,7 @@ impl Ide {
                            }
                         });
                     }
+                    7=>self.suite.circuit_lab.show(ui,self.artifact.as_ref().and_then(|a|a.hardware.as_ref()),m,tr),
                     1=>self.suite.package_view.show(ui,m,tr),
                     4=>self.suite.signal_view.show(ui,m,tr),
                     6=>{if let Some(b)=self.artifact.as_ref().and_then(|a|a.hardware.as_ref()).filter(|b|b.target==m.device.id){let _=self.suite.assembly_preview.show(ui,b,Some(m),false,tr);}else{ui.label(t("Save a supported hardware schematic and build F5 first.","Önce desteklenen donanım şemasını kaydet ve F5 ile derle."));}},
@@ -972,9 +974,10 @@ impl Ide {
                 }
             });
             if proteus{self.suite.proteus.open=true;}
-            if load{self.suite.running=false;match self.artifact.as_ref().map(|a|Machine::from_build(&a.build)){Some(Ok(m))=>{self.suite.inputs=[0;4];self.suite.machine=Some(m);self.suite.sim_message.clear();},Some(Err(e))=>self.suite.sim_message=e,None=>{}}}
+            if load{self.suite.running=false;match self.artifact.as_ref().map(|a|Machine::from_build(&a.build)){Some(Ok(m))=>{self.suite.inputs=[0;4];self.suite.circuit_lab.clear();self.suite.machine=Some(m);self.suite.sim_message.clear();},Some(Err(e))=>self.suite.sim_message=e,None=>{}}}
             if let Some(m)=&mut self.suite.machine{
-                self.suite.signal_view.sync(m);if reset{self.suite.running=false;m.reset();self.suite.inputs=[0;4];self.suite.sim_message.clear();}
+                self.suite.signal_view.sync(m);if reset{self.suite.running=false;m.reset();self.suite.inputs=[0;4];self.suite.circuit_lab.clear();self.suite.sim_message.clear();}
+                self.suite.circuit_lab.apply(self.artifact.as_ref().and_then(|a|a.hardware.as_ref()),m,self.suite.inputs);
                 if step{self.suite.running=false;if let Err(e)=m.step(){self.suite.sim_message=e;}}
                 if self.suite.running{match m.run(self.suite.sim_budget){Ok(n) if n<self.suite.sim_budget=>{self.suite.running=false;self.suite.sim_message=format!("Stopped at {:04X}",m.pc);},Err(e)=>{self.suite.running=false;self.suite.sim_message=e;},_=>{}}ctx.request_repaint_after(std::time::Duration::from_millis(16));}
             }

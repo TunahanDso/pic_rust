@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.20
+
+Virtual circuit lab: digital net probe, explicit single-GPIO button with opposite-rail pull resistor, virtual input priority and reset, logical LED state for the Blink template and simple custom series-resistor circuits. Unsupported nets remain unknown; output contention is indicated for supported closed switches. No analog solver, real voltage/current, contact bounce, LCD/keypad model, or Proteus live connection.
+
 ## 5.0.0-alpha.19
 
 Custom circuit editor: 14 reference component kinds, add/remove/value editing, visual two-terminal net assignment and disconnect, explicit no-merge protection, component CSV, project persistence and assembly report. Managed profiles preserved. Custom component current remains unknown and probe power is ineligible. No electrical solver or native Proteus circuit editing.
