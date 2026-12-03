@@ -4,6 +4,7 @@ use rustpic::simulator::Machine;
 pub struct View{capture:bool,port:usize,mask:u8,window:u64,offset:u64,status:String}
 impl Default for View{fn default()->Self{Self{capture:true,port:2,mask:0xff,window:10000,offset:0,status:String::new()}}}
 impl View{
+ pub fn capturing(&self)->bool{self.capture}
  pub fn sync(&self,m:&mut Machine){m.capture_signals(self.capture);}
  pub fn show(&mut self,ui:&mut egui::Ui,m:&mut Machine,tr:bool){
  let t=|en,translation|crate::loc(tr,en,translation);
@@ -16,7 +17,7 @@ impl View{
  ui.horizontal_wrapped(|ui|{for i in 0..8{let mut enabled=self.mask&(1<<i)!=0;if ui.checkbox(&mut enabled,format!("R{}{}",(b'A'+self.port as u8)as char,i)).changed(){if enabled{self.mask|=1<<i;}else{self.mask&=!(1<<i);}}}});
  ui.add(egui::Slider::new(&mut self.window,100..=1_000_000).logarithmic(true).text(t("Window (µs)","Pencere (µs)")));
  let first=m.signals.front().map(|s|s.cycle).unwrap_or(m.cycles);
- let last=m.cycles;let available=last.saturating_sub(first);self.offset=self.offset.min(available);
+ let last=if self.capture{m.cycles}else{m.signals.back().map(|s|s.cycle).unwrap_or(first)};let available=last.saturating_sub(first);self.offset=self.offset.min(available);
  if available>0{ui.add(egui::Slider::new(&mut self.offset,0..=available).text(t("Scroll back (µs)","Geri kaydır (µs)")));}
  let end=last.saturating_sub(self.offset).max(first);let start=end.saturating_sub(self.window).max(first);let span=(end-start).max(1);
  let samples:Vec<_>=m.signals.iter().filter(|s|s.cycle<=end).collect();

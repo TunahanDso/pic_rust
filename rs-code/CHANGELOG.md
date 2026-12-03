@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.21
+
+Virtual Instruments: dual-channel digital scope, rising/falling edge trigger, bounded history, time-weighted duty and ideal DC/RMS mapping, observed period and complete pulse widths, edge/direction counts, window CSV, and conservative paused-capture bounds in both signal viewers. No physical voltage, current, resistance, analog waveform, or sub-cycle timing claim.
+
 ## 5.0.0-alpha.20
 
 Virtual circuit lab: digital net probe, explicit single-GPIO button with opposite-rail pull resistor, virtual input priority and reset, logical LED state for the Blink template and simple custom series-resistor circuits. Unsupported nets remain unknown; output contention is indicated for supported closed switches. No analog solver, real voltage/current, contact bounce, LCD/keypad model, or Proteus live connection.

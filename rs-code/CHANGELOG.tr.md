@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.21
+
+Sanal ölçüm araçları: iki kanallı dijital osiloskop, yükselen/düşen kenar tetikleme, sınırlı geçmiş, süre ağırlıklı duty ve ideal DC/RMS modeli, gözlenen periyot ve tam darbe genişlikleri, kenar/yön sayımı, pencere CSV ve iki sinyal görüntüleyicisinde duraklatılan kayıt sınırı. Fiziksel gerilim, akım, direnç, analog dalga veya çevrim altı zamanlama iddiası yoktur.
+
 ## 5.0.0-alpha.20
 
 Sanal devre laboratuvarı: dijital hat probu, tek GPIO ve karşı beslemeye pull direnci olan buton, sanal giriş önceliği ve sıfırlama, Blink şablonu ve basit seri dirençli özel devrelerde lojik LED durumu. Desteklenmeyen hatlar bilinmez; desteklenen kapalı butonda çıkış çakışması belirtilir. Analog çözücü, gerçek gerilim/akım, kontak sıçraması, LCD/keypad modeli veya canlı Proteus bağlantısı yoktur.
