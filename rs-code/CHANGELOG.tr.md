@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.19
+
+Özel devre düzenleyicisi: 14 referans bileşen türü, ekleme/kaldırma/değer düzenleme, iki uçlu görsel hat atama ve ayırma, otomatik hat birleştirme engeli, bileşen CSV, proje kaydı ve montaj raporu. Yönetilen şablonlar korunur. Özel bileşen akımı bilinmez ve PICkit beslemesine uygun sayılmaz. Elektriksel çözücü veya yerel Proteus devre düzenleme yoktur.
+
 ## 5.0.0-alpha.18
 
 Etkileşimli montaj çalışma alanı: izdüşümlü referans bileşenler, düzenlenebilir konum, kamera, hat vurgulama ve uç denetçisi; şemayla saklanan yerleşim. Simülatörde salt okunur derleme kopyası ve sanal MCU pin renkleri. Otomatik elektrik bağlantısı, PCB rotalama veya analog simülasyon yoktur.

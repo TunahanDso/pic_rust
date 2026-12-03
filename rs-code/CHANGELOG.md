@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.19
+
+Custom circuit editor: 14 reference component kinds, add/remove/value editing, visual two-terminal net assignment and disconnect, explicit no-merge protection, component CSV, project persistence and assembly report. Managed profiles preserved. Custom component current remains unknown and probe power is ineligible. No electrical solver or native Proteus circuit editing.
+
 ## 5.0.0-alpha.18
 
 Interactive assembly workspace: projected reference components, editable visual placement, camera, net highlighting and terminal inspector; layout saved with the board. Simulator read-only build snapshot with virtual MCU pin colors. No implicit wiring, PCB routing or analog simulation.

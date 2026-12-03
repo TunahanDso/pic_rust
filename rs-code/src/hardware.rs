@@ -25,6 +25,8 @@ pub struct Board{
  pub crystal_caps:bool,pub notes:String,
  #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
  pub layout:BTreeMap<String,[f32;2]>,
+ #[serde(default,skip_serializing_if="Vec::is_empty")]
+ pub extra_components:Vec<crate::custom_circuit::Component>,
 }
 #[derive(Clone,Debug)]
 pub struct Finding{pub error:bool,pub code:&'static str,pub detail:String}
@@ -33,7 +35,7 @@ pub const PINS:[&str;40]=["MCLR/VPP","RA0","RA1","RA2","RA3","RA4","RA5","RE0","
 fn base_pins()->BTreeMap<u8,String>{[(1,"MCLR"),(11,"+5V"),(32,"+5V"),(12,"GND"),(31,"GND"),(13,"XTAL1"),(14,"XTAL2"),(39,"PGC"),(40,"PGD")].into_iter().map(|(p,n)|(p,n.into())).collect()}
 impl Board{
  pub fn new(profile:Profile)->Self{
-  let mut b=Self{schema_version:1,target:"pic16f887".into(),profile,clock_hz:4_000_000,pins:base_pins(),columns:[19,20,21,22],rows:[27,28,29,30],lcd:Lcd::JhdNative,lcd_address:0x3e,loads:vec![Load{name:"PIC16F887".into(),max_ma:None}],external_limit_ma:None,decoupling:true,mclr_pullup:true,i2c_pullups:true,row_pulldowns:true,crystal_caps:true,layout:BTreeMap::new(),notes:"Design intent only; verify physical wiring and measured current before programming.".into()};
+  let mut b=Self{schema_version:1,target:"pic16f887".into(),profile,clock_hz:4_000_000,pins:base_pins(),columns:[19,20,21,22],rows:[27,28,29,30],lcd:Lcd::JhdNative,lcd_address:0x3e,loads:vec![Load{name:"PIC16F887".into(),max_ma:None}],external_limit_ma:None,decoupling:true,mclr_pullup:true,i2c_pullups:true,row_pulldowns:true,crystal_caps:true,layout:BTreeMap::new(),extra_components:Vec::new(),notes:"Design intent only; verify physical wiring and measured current before programming.".into()};
   match profile{Profile::Blink=>{b.pins.insert(19,"LED".into());b.loads.push(Load{name:"LED with series resistor".into(),max_ma:None});},Profile::Calculator=>{b.pins.insert(18,"SCL".into());b.pins.insert(23,"SDA".into());b.loads.push(Load{name:"LCD including backlight".into(),max_ma:None});b.loads.push(Load{name:"Keypad/pull resistors".into(),max_ma:None});b.sync_keypad();},Profile::Custom=>{}}
   b
  }
@@ -45,12 +47,13 @@ impl Board{
  pub fn shape(&self)->R<()>{
   if self.schema_version!=1||self.target!="pic16f887"||self.clock_hz!=4_000_000{return Err("Hardware schema 1 supports PIC16F887 DIP-40, XT 4 MHz only".into());}
   if self.pins.len()>40||self.pins.iter().any(|(p,n)|!(1..=40).contains(p)||n.len()>48||n.chars().any(char::is_control))||self.notes.len()>8192||self.loads.len()>64{return Err("Hardware document exceeds field limits or invalid pin".into());}
+  crate::custom_circuit::validate(self)?;
   if self.layout.len()>64||self.layout.iter().any(|(id,xy)|id.is_empty()||id.len()>16||!id.bytes().all(|c|c.is_ascii_alphanumeric())||!xy[0].is_finite()||!xy[1].is_finite()||xy[0].abs()>100.||xy[1].abs()>80.){return Err("Invalid assembly layout".into());}
   if self.loads.iter().any(|l|l.name.trim().is_empty()||l.name.len()>96||l.name.chars().any(char::is_control)||l.max_ma.is_some_and(|v|!v.is_finite()||!(0.0..=10000.0).contains(&v)))||self.external_limit_ma.is_some_and(|v|!v.is_finite()||!(0.1..=10000.0).contains(&v)){return Err("Invalid current budget".into());}
   Ok(())
  }
  pub fn total_ma(&self)->Option<f32>{
-  if self.loads.is_empty(){return None;}
+  if self.loads.is_empty()||!self.extra_components.is_empty(){return None;}
   self.loads.iter().try_fold(0.0,|sum,l|l.max_ma.map(|v|sum+v))
  }
  pub fn probe_allowed(&self)->bool{
@@ -82,6 +85,7 @@ impl Board{
   if !self.mclr_pullup{finding(&mut out,true,"MCLR","Confirm MCLR pull-up and VPP-compatible reset circuit.");}
   if !self.crystal_caps{finding(&mut out,true,"OSCILLATOR","Confirm XT 4 MHz crystal and appropriate load capacitors.");}
   match (self.total_ma(),self.external_limit_ma){(Some(load),Some(limit)) if load>limit=>finding(&mut out,true,"POWER_OVER_BUDGET",format!("Estimated worst-case {load:.1} mA exceeds supply budget {limit:.1} mA.")),(None,_)=>finding(&mut out,false,"POWER_UNKNOWN","Some component current bounds are unknown; no reliable total or PICkit eligibility."),(_,None)=>finding(&mut out,false,"SUPPLY_UNKNOWN","External supply current capacity not recorded."),_=>{}}
+  if !self.extra_components.is_empty(){finding(&mut out,false,"CUSTOM_COMPONENTS","Custom component behavior, current and electrical compatibility are not modeled; require independent circuit review.");for c in &self.extra_components{let missing=c.kind.terminals().iter().filter(|p|!c.nets.contains_key(**p)).count();if missing>0{finding(&mut out,false,"OPEN_TERMINALS",format!("{}: {missing} unassigned terminal(s).",c.id));}}}
   if self.profile==Profile::Custom{finding(&mut out,false,"CUSTOM_CODE","Custom firmware pin behavior is not statically verified.");}
   out
  }
@@ -92,6 +96,7 @@ impl Board{
   let mut s=String::from("# RS Hardware Designer — assembly report\n\nDesign intent only. Verify every connection with the unpowered circuit, then measure VDD and current. No physical pass is asserted.\n\n");
   s.push_str(&format!("Target: {} | XT {} Hz | {:?}\n\n## Bill of materials (reference design)\n\n- PIC16F887 DIP-40 ×1\n- 4 MHz crystal ×1, load capacitors ×2 (22 pF typical; verify crystal datasheet)\n- 100 nF decoupling ×2, 10 µF bulk ×1\n- 10 kΩ MCLR pull-up ×1\n- Regulated 5 V supply, PICkit/ICSP header, breadboard and wires\n",self.target,self.clock_hz,self.profile));
   match self.profile{Profile::Blink=>s.push_str("- LED ×1, 330 Ω series resistor ×1\n"),Profile::Calculator=>s.push_str(&format!("- 4×4 passive keypad ×1; 10 kΩ row pull-down ×4\n- LCD {:?} at 7-bit 0x{:02X} ×1\n- 4.7 kΩ SCL/SDA pull-ups ×2 (check module already has pull-ups)\n",self.lcd,self.lcd_address)),Profile::Custom=>s.push_str("- Add custom components manually; their electrical behavior is not modeled.\n")}
+  if !self.extra_components.is_empty(){s.push_str("\n## Custom component terminal assignments (unverified)\n\n");for c in &self.extra_components{s.push_str(&format!("- {}: {} {}\n",c.id,c.kind.label(false),c.value));for p in c.kind.terminals(){s.push_str(&format!("  - {p}: {}\n",c.nets.get(*p).map(String::as_str).unwrap_or("unassigned")));}}}
   s.push_str("\n## ICSP (power off when wiring)\n\n| PICkit | PIC16F887 |\n|---|---|\n| 1 VPP | 1 MCLR |\n| 2 VDD | 11 and 32 |\n| 3 VSS | 12 and 31 |\n| 4 PGD | 40 RB7 |\n| 5 PGC | 39 RB6 |\n| 6 AUX | NC |\n\nUse only one target supply. Never enable PICkit power when external VDD is connected.\n\n## Pin netlist\n\n");
   s.push_str("    ");s.push_str(&self.net_csv().replace('\n',"\n    "));s.push_str("\n\n## Power budget (user-supplied bounds, not measurements)\n\n");
   for l in &self.loads{s.push_str(&format!("- {}: {}\n",l.name,l.max_ma.map(|v|format!("{v:.1} mA")).unwrap_or("unknown".into())));}
@@ -192,7 +197,7 @@ pub fn build_check(p:&Project,source:&str)->R<Option<Board>>{
  b.source_check(source)?;Ok(Some(b))
 }
 #[derive(Default)]
-pub struct View{pub open:bool,pub proteus_requested:bool,pub project:Option<PathBuf>,pub board:Option<Board>,pub saved:Option<Board>,pub status:String,pub confirm_replace:bool,pub virtual_log:String,pub scene:crate::assembly_scene::View,pub scene_tab:usize}
+pub struct View{pub open:bool,pub proteus_requested:bool,pub project:Option<PathBuf>,pub board:Option<Board>,pub saved:Option<Board>,pub status:String,pub confirm_replace:bool,pub virtual_log:String,pub scene:crate::assembly_scene::View,pub scene_tab:usize,pub new_kind:crate::custom_circuit::Kind,pub component_query:String}
 impl View{
  pub fn attach(&mut self,p:&Project){
   if self.project.as_ref()==Some(&p.path){return;}
@@ -216,7 +221,7 @@ fn diagram(ui:&mut egui::Ui,b:&Board){
 pub enum Effect{None,Saved,Source(String)}
 pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
  let t=|en,tr_text|crate::loc(tr,en,tr_text);let mut effect=Effect::None;let mut open=view.open;
- let mut save_now=false;let mut reload=false;let mut imported=false;let mut export=false;let mut generate=false;let mut test=false;let mut reference=false;let mut report=false;
+ let mut save_now=false;let mut reload=false;let mut imported=false;let mut export=false;let mut generate=false;let mut test=false;let mut reference=false;let mut report=false;let mut export_components=false;
  egui::Window::new(t("RS Hardware Designer","RS Donanım Tasarımcısı")).open(&mut open).default_width(760.).max_height((ctx.screen_rect().height()-60.).max(200.)).vscroll(true).show(ctx,|ui|{
   ui.horizontal_wrapped(|ui|{ui.heading(&p.manifest.name);if ui.button(t("Open Proteus Bridge","Proteus Köprüsünü aç")).clicked(){view.proteus_requested=true;}});ui.small(t("PIC16F887 DIP-40 design intent · no physical wiring detection or SPICE claim","PIC16F887 DIP-40 tasarım verisi · fiziksel kablo tespiti veya SPICE değildir"));
   if p.manifest.target!="pic16f887"{ui.colored_label(Color32::YELLOW,t("This first designer profile supports PIC16F887 only.","İlk tasarım profili yalnız PIC16F887 destekler."));return;}
@@ -232,7 +237,17 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
   let findings=b.findings(&p.manifest.target);let errors=findings.iter().filter(|x|x.error).count();
   ui.horizontal_wrapped(|ui|{ui.group(|ui|{ui.small(t("Connected pins","Bağlı pinler"));ui.heading(b.pins.values().filter(|n|!n.is_empty()).count().to_string());});ui.group(|ui|{ui.small(t("ERC errors","ERC hataları"));ui.colored_label(if errors==0{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},errors.to_string());});ui.group(|ui|{ui.small(t("Load estimate","Yük tahmini"));ui.heading(b.total_ma().map(|v|format!("{v:.1} mA")).unwrap_or_else(||t("Unknown","Bilinmiyor").into()));});});
   ui.horizontal_wrapped(|ui|{ui.selectable_value(&mut view.scene_tab,0,t("3D assembly","3D montaj"));ui.selectable_value(&mut view.scene_tab,1,t("Pin diagram","Pin şeması"));});
-  if view.scene_tab==0{if let Some((id,xy))=view.scene.show(ui,b,None,true,tr){b.layout.insert(id,xy);}if ui.button(t("Reset component positions","Bileşen konumlarını sıfırla")).clicked(){b.layout.clear();}}else{diagram(ui,b);}
+  if b.profile==Profile::Custom{
+   ui.group(|ui|{ui.strong(t("Component library","Bileşen kütüphanesi"));ui.add(egui::TextEdit::singleline(&mut view.component_query).hint_text(t("Search components","Bileşen ara")));let q=view.component_query.to_lowercase();
+    egui::ComboBox::from_id_salt("custom_component_kind").selected_text(view.new_kind.label(tr)).show_ui(ui,|ui|{for k in crate::custom_circuit::Kind::ALL{if k.label(true).to_lowercase().contains(&q)||k.label(false).to_lowercase().contains(&q){ui.selectable_value(&mut view.new_kind,k,k.label(tr));}}});
+    ui.horizontal_wrapped(|ui|{if ui.add_enabled(b.extra_components.len()<24,egui::Button::new(t("Add component","Bileşen ekle"))).clicked(){view.status=match crate::custom_circuit::add(b,view.new_kind){Ok(id)=>{view.scene.select(&id);format!("{} {id}",t("Added","Eklendi"))},Err(e)=>e};}
+    if ui.button(t("Export component netlist CSV","Bileşen netlist CSV dışa aktar")).clicked(){export_components=true;}});
+    ui.small(t("Reference catalog only; verify real pinouts and ratings. New components are unconnected.","Referans katalog; gerçek pin dizilimini ve sınırları doğrula. Yeni bileşenler bağlantısızdır."));
+    let mut remove=None;for c in &mut b.extra_components{ui.horizontal_wrapped(|ui|{if ui.small_button(&c.id).clicked(){view.scene.select(&c.id);}ui.label(c.kind.label(tr));ui.add(egui::TextEdit::singleline(&mut c.value).desired_width(100.).char_limit(48));if ui.small_button(t("Remove","Kaldır")).clicked(){remove=Some(c.id.clone());}});}
+    if let Some(id)=remove{view.status=match crate::custom_circuit::remove(b,&id){Ok(())=>t("Component and its terminal assignments removed","Bileşen ve uç eşlemeleri kaldırıldı").into(),Err(e)=>e};view.scene.clear_wire();}
+   });
+  }else{ui.small(t("Use Custom profile for free component placement and wiring. Managed profiles preserve generated firmware mapping.","Serbest bileşen ekleme ve kablolama için Özel profil kullan. Yönetilen şablonlar üretilen firmware eşlemesini korur."));}
+  if view.scene_tab==0{if let Some(edit)=view.scene.show(ui,b,None,true,tr){use crate::assembly_scene::Edit;match edit{Edit::Move(id,xy)=>{b.layout.insert(id,xy);},Edit::Connect(a,z)=>{view.status=match crate::custom_circuit::connect(b,&a,&z){Ok(net)=>format!("{}: {net}",t("Connected","Bağlandı")),Err(e)=>e};},Edit::Disconnect(a)=>{view.status=match crate::custom_circuit::disconnect(b,&a){Ok(())=>t("Terminal disconnected","Terminal bağlantısı kaldırıldı").into(),Err(e)=>e};}}}if ui.button(t("Reset component positions","Bileşen konumlarını sıfırla")).clicked(){b.layout.clear();}}else{diagram(ui,b);}
   if b.profile==Profile::Calculator{
    ui.collapsing(t("Keypad & LCD mapping","Keypad ve LCD eşleme"),|ui|{
     let mut changed=false;
@@ -283,6 +298,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
  if reload{match load(p){Ok(b)=>{view.board=b.clone();view.saved=b;view.status="Reloaded".into();view.virtual_log.clear();view.confirm_replace=false;},Err(e)=>view.status=e}}
  if imported{if let Some(path)=rfd::FileDialog::new().add_filter("Open schematic JSON",&["json"]).pick_file(){match import(&path){Ok(b)=>{view.board=Some(b);view.status="Imported draft; save explicitly".into();view.virtual_log.clear();view.confirm_replace=false;},Err(e)=>view.status=e}}}
  if save_now{if let Some(b)=&view.board{match save(p,b){Ok(())=>{view.saved=Some(b.clone());view.status=format!("Saved {FILE}");effect=Effect::Saved;},Err(e)=>view.status=e}}}
+ if export_components{if let Some(b)=&view.board{if let Some(path)=rfd::FileDialog::new().set_file_name("component-netlist.csv").save_file(){view.status=match fs::write(path,crate::custom_circuit::csv(b)){Ok(())=>t("Component netlist exported","Bileşen netlist dışa aktarıldı").into(),Err(e)=>e.to_string()};}}}
  if export{if let Some(b)=&view.board{if let Some(path)=rfd::FileDialog::new().set_file_name("pin-netlist.csv").save_file(){view.status=match fs::write(path,b.net_csv()){Ok(())=>"CSV exported".into(),Err(e)=>e.to_string()};}}}
  if reference{if let Some(path)=rfd::FileDialog::new().add_filter("Schematic reference",&["pdsprj","dsn","pdf","png","jpg","jpeg"]).pick_file(){view.status=match attach_reference(p,&path){Ok(p)=>format!("Reference copied to {} (not parsed)",p.display()),Err(e)=>e};}}
  if report{if let Some(b)=&view.board{if let Some(path)=rfd::FileDialog::new().set_file_name("assembly-report.md").save_file(){view.status=match fs::write(path,b.assembly_report()){Ok(())=>"Assembly report exported".into(),Err(e)=>e.to_string()};}}}

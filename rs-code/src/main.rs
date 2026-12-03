@@ -26,6 +26,7 @@ mod memory_tools;
 mod localization;
 mod hardware;
 mod assembly_scene;
+mod custom_circuit;
 mod avr;
 mod updates;
 use rustpic::simulator::Machine;
@@ -1027,7 +1028,7 @@ impl Ide {
                     let check=|mode|programmer::electrical_check(&programmer::Request{exe:PathBuf::new(),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex:None,voltage:self.suite.program_voltage.clone(),tool_power:self.suite.program_tool_power,setpoint:self.suite.program_setpoint.clone(),low_load:self.suite.program_low_load,wiring:self.suite.program_wiring,confirmed:false,release:false}).is_ok();
                     let base=!self.suite.ipe_path.is_empty()&&rustpic::device_info(&self.selected_target).is_some();
                     let enabled=base&&hardware_electrical&&check(programmer::Mode::Program);
-                    if ui.add_enabled(base&&check(programmer::Mode::Diagnose),egui::Button::new(t("Diagnose / read physical Device ID","Teşhis / fiziksel Device ID oku"))).clicked(){run=Some(programmer::Mode::Diagnose);}
+                    if ui.add_enabled(base&&hardware_electrical&&check(programmer::Mode::Diagnose),egui::Button::new(t("Diagnose / read physical Device ID","Teşhis / fiziksel Device ID oku"))).clicked(){run=Some(programmer::Mode::Diagnose);}
                     ui.separator();ui.strong(t("3 / Firmware & authorization","3 / Firmware ve onay"));
                     if !hardware_ready{ui.colored_label(Color32::LIGHT_RED,t("Hardware model changed, invalid, or incompatible with selected power. Save model and rebuild F5.","Donanım modeli değişti, geçersiz veya besleme seçimiyle uyumsuz. Şemayı kaydet ve F5 ile derle."));}
                     if let Some((target,path,_))=&output{ui.label(format!("{} | {}",target.to_uppercase(),path.display()));}

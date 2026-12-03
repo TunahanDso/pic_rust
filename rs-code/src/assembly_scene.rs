@@ -1,6 +1,8 @@
 //! Interactive projected assembly scene, derived from the supported electrical-intent model.
 //! Coordinates are arbitrary layout units, not PCB fabrication dimensions.
 use crate::hardware::{Board,Profile,Lcd,PINS};
+use crate::custom_circuit::{Kind,Terminal};
+pub enum Edit{Move(String,[f32;2]),Connect(Terminal,Terminal),Disconnect(Terminal)}
 use eframe::egui::{self,Color32,Pos2,Stroke,Vec2};
 use std::collections::BTreeMap;
 use rustpic::simulator::Machine;
@@ -37,6 +39,8 @@ fn parts(b:&Board)->Vec<Part>{
  if b.row_pulldowns{for(i,net)in ["R1","R2","R3","R4"].iter().enumerate(){v.push(part(&format!("R{}",i+4),"10 kΩ",[32.+i as f32*18.,66.],[14.,5.],3.,resistor,&[("1",net),("2","GND")]));}}
  },Profile::Custom=>{}
  }
+ for (i,c) in b.extra_components.iter().enumerate(){let (size,height,color)=match c.kind{Kind::Resistor|Kind::Diode=>([17.,6.],3.,resistor),Kind::Capacitor=>([11.,9.],7.,blue),Kind::Led=>([9.,9.],8.,Color32::from_rgb(183,58,56)),Kind::LcdI2c=>([53.,23.],6.,green),Kind::Keypad=>([44.,34.],3.,blue),Kind::Motor|Kind::Servo=>([24.,17.],10.,metal),_=>([22.,12.],5.,blue)};
+ let ns:Vec<_>=c.kind.terminals().iter().map(|p|(*p,c.nets.get(*p).map(String::as_str).unwrap_or(""))).collect();let label=format!("{} {}",c.kind.label(false),c.value);v.push(part(&c.id,&label,[-80.+(i%6)as f32*30.,-66.+(i/6)as f32*24.],size,height,color,&ns));}
  for p in &mut v{if let Some(xy)=b.layout.get(&p.id){p.xy=*xy;}}
  v
 }
@@ -51,28 +55,35 @@ impl Camera{
  fn project(self,x:f32,y:f32,z:f32)->Pos2{let(c,s)=(self.yaw.cos(),self.yaw.sin());self.center+Vec2::new((x*c-y*s)*self.scale,((x*s+y*c)*self.tilt-z*(1.-self.tilt*self.tilt).max(0.).sqrt())*self.scale)}
  fn world_delta(self,d:Vec2)->[f32;2]{let x=d.x/self.scale;let y=d.y/(self.scale*self.tilt);let(c,s)=(self.yaw.cos(),self.yaw.sin());[x*c+y*s,-x*s+y*c]}
 }
-pub struct View{yaw:f32,tilt:f32,zoom:f32,selected:String,net:String,wires:bool,labels:bool,dragging:bool}
-impl Default for View{fn default()->Self{Self{yaw:0.25,tilt:0.65,zoom:1.,selected:"U1".into(),net:String::new(),wires:true,labels:true,dragging:false}}}
+fn terminal(p:&Part,q:&Pin)->Option<Terminal>{if let Some(n)=q.mcu{Some(Terminal::Mcu(n))}else if p.id.starts_with('X'){Some(Terminal::Part(p.id.clone(),q.name.clone()))}else{None}}
+pub struct View{yaw:f32,tilt:f32,zoom:f32,selected:String,net:String,wires:bool,labels:bool,dragging:bool,wire_mode:bool,pending:Option<Terminal>}
+impl Default for View{fn default()->Self{Self{yaw:0.25,tilt:0.65,zoom:1.,selected:"U1".into(),net:String::new(),wires:true,labels:true,dragging:false,wire_mode:false,pending:None}}}
 impl View{
- pub fn show(&mut self,ui:&mut egui::Ui,b:&Board,m:Option<&Machine>,editable:bool,tr:bool)->Option<(String,[f32;2])>{
+ pub fn select(&mut self,id:&str){self.selected=id.into();self.pending=None;}
+ pub fn clear_wire(&mut self){self.pending=None;}
+ fn choose_terminal(&mut self,t:Terminal)->Option<Edit>{if let Some(a)=self.pending.take(){if a==t{None}else{Some(Edit::Connect(a,t))}}else{self.pending=Some(t);None}}
+ pub fn show(&mut self,ui:&mut egui::Ui,b:&Board,m:Option<&Machine>,editable:bool,tr:bool)->Option<Edit>{
  let t=|en,translation|crate::loc(tr,en,translation);
  let v=parts(b);let nets=endpoints(&v);let mut changed=None;
+ let can_wire=editable&&b.profile==Profile::Custom;if !can_wire{self.wire_mode=false;self.pending=None;}if self.pending.as_ref().is_some_and(|p|crate::custom_circuit::get(b,p).is_err()){self.pending=None;}
  if !v.iter().any(|p|p.id==self.selected){self.selected="U1".into();}
  if !self.net.is_empty()&&!nets.contains_key(&self.net){self.net.clear();}
  ui.heading(t("3D assembly workspace","3D montaj çalışma alanı"));
- ui.small(t("Projected reference components and declared nets, not a PCB layout or electrical simulation. Geometry never changes electrical connections.","İzdüşümlü referans bileşenler ve tanımlı hatlar; PCB çizimi veya elektriksel simülasyon değildir. Geometri elektrik bağlantısını değiştirmez."));
+ ui.small(t("Projected reference components and declared nets, not a PCB layout or electrical simulation. Placement never changes connections; custom wire mode explicitly assigns nets.","İzdüşümlü referans bileşenler ve tanımlı hatlar; PCB çizimi veya elektriksel simülasyon değildir. Yerleşim bağlantıyı değiştirmez; özel kablo modu açıkça hat atar."));
  if m.is_some(){ui.small(t("MCU pin colors: virtual CPU state only; peripherals are not simulated here.","MCU pin renkleri yalnız sanal CPU durumudur; çevre birimleri burada simüle edilmez."));}
  ui.horizontal_wrapped(|ui|{if ui.button(t("Top","Üst")).clicked(){self.yaw=0.;self.tilt=1.;}if ui.button(t("Perspective","Perspektif")).clicked(){self.yaw=0.25;self.tilt=0.65;}if ui.button(t("Fit / reset camera","Sığdır / kamerayı sıfırla")).clicked(){self.yaw=0.25;self.tilt=0.65;self.zoom=1.;}ui.checkbox(&mut self.wires,t("Nets","Hatlar"));ui.checkbox(&mut self.labels,t("Labels","Etiketler"));});
  ui.horizontal_wrapped(|ui|{ui.add(egui::Slider::new(&mut self.yaw,-3.14..=3.14).text(t("Rotate","Döndür")));ui.add(egui::Slider::new(&mut self.tilt,0.35..=1.).text(t("Tilt","Eğim")));ui.add(egui::Slider::new(&mut self.zoom,0.55..=1.35).text(t("Zoom","Yakınlaştır")));});
  ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {} | {}: {}",t("Components","Bileşenler"),v.len(),t("Named nets","Adlandırılmış hatlar"),nets.len()));egui::ComboBox::from_id_salt("assembly_net").selected_text(if self.net.is_empty(){t("All nets","Tüm hatlar")}else{&self.net}).show_ui(ui,|ui|{ui.selectable_value(&mut self.net,String::new(),t("All nets","Tüm hatlar"));for n in nets.keys(){ui.selectable_value(&mut self.net,n.clone(),n);}});});
+ if can_wire{ui.horizontal_wrapped(|ui|{if ui.checkbox(&mut self.wire_mode,t("Wire mode","Kablo modu")).changed(){self.pending=None;}if self.wire_mode{ui.label(self.pending.as_ref().map(|p|format!("{} → ?",p.label())).unwrap_or_else(||t("Choose first terminal","İlk terminali seç").into()));if ui.button(t("Cancel connection","Bağlantıyı iptal et")).clicked(){self.pending=None;}if ui.add_enabled(self.pending.is_some(),egui::Button::new(t("Disconnect selected terminal","Seçili ucu ayır"))).clicked(){if let Some(p)=self.pending.take(){changed=Some(Edit::Disconnect(p));}}}});}
  let height=380.;let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(320.),height),egui::Sense::click_and_drag());
  let cam=Camera{center:rect.center(),scale:(rect.width()/240.).min(height/200.)*self.zoom,yaw:self.yaw,tilt:self.tilt};
  let painter=ui.painter_at(rect);painter.rect_filled(rect,5.,ui.visuals().extreme_bg_color);
  for a in (-110..=110).step_by(10){let c=ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(0.4);painter.line_segment([cam.project(a as f32,-90.,0.),cam.project(a as f32,90.,0.)],Stroke::new(0.5_f32,c));}
  for a in (-90..=90).step_by(10){let c=ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(0.4);painter.line_segment([cam.project(-110.,a as f32,0.),cam.project(110.,a as f32,0.)],Stroke::new(0.5_f32,c));}
  let hit=|pos:Pos2|->Option<String>{v.iter().filter_map(|p|{let center=cam.project(p.xy[0],p.xy[1],p.height);let d=center.distance(pos);if d<cam.scale*p.size[0].max(p.size[1])*0.55+6.{Some((d,p.id.clone()))}else{None}}).min_by(|a,b|a.0.total_cmp(&b.0)).map(|x|x.1)};
- if response.clicked()||response.drag_started(){if let Some(pos)=response.interact_pointer_pos(){if let Some(id)=hit(pos){self.selected=id;self.dragging=response.drag_started();}else{self.dragging=false;}}}
- if editable&&self.dragging&&response.dragged(){if let Some(p)=v.iter().find(|p|p.id==self.selected){let delta=cam.world_delta(ui.input(|i|i.pointer.delta()));changed=Some((p.id.clone(),[(p.xy[0]+delta[0]).clamp(-100.,100.),(p.xy[1]+delta[1]).clamp(-80.,80.)]));}}
+ if self.wire_mode&&response.clicked(){if let Some(pos)=response.interact_pointer_pos(){let mut best:Option<(f32,Terminal,String)>=None;for p in &v{for q in &p.pins{if let Some(t)=terminal(p,q){let d=cam.project(p.xy[0]+q.xy[0],p.xy[1]+q.xy[1],0.3).distance(pos);if d<=9.&&best.as_ref().is_none_or(|x|d<x.0){best=Some((d,t,p.id.clone()));}}}}if let Some((_,t,id))=best{self.selected=id;changed=self.choose_terminal(t);}}}
+ if !self.wire_mode&&(response.clicked()||response.drag_started()){if let Some(pos)=response.interact_pointer_pos(){if let Some(id)=hit(pos){self.selected=id;self.dragging=response.drag_started();}else{self.dragging=false;}}}
+ if editable&&!self.wire_mode&&self.dragging&&response.dragged(){if let Some(p)=v.iter().find(|p|p.id==self.selected){let delta=cam.world_delta(ui.input(|i|i.pointer.delta()));changed=Some(Edit::Move(p.id.clone(),[(p.xy[0]+delta[0]).clamp(-100.,100.),(p.xy[1]+delta[1]).clamp(-80.,80.)]));}}
  if response.drag_stopped(){self.dragging=false;}
  if self.wires{for(n,ends)in &nets{if ends.len()<2{continue;}let highlighted=self.net.is_empty()||self.net==*n;let color=net_color(n).gamma_multiply(if highlighted{0.85}else{0.11});let mut hub=[0.,0.];for &(i,j)in ends{let p=&v[i];let q=&p.pins[j];hub[0]+=p.xy[0]+q.xy[0];hub[1]+=p.xy[1]+q.xy[1];}hub[0]/=ends.len()as f32;hub[1]/=ends.len()as f32;
  for &(i,j)in ends{let p=&v[i];let q=&p.pins[j];let x=p.xy[0]+q.xy[0];let y=p.xy[1]+q.xy[1];painter.line_segment([cam.project(x,y,0.),cam.project(hub[0],y,0.)],Stroke::new(if highlighted{1.4_f32}else{0.6_f32},color));painter.line_segment([cam.project(hub[0],y,0.),cam.project(hub[0],hub[1],0.)],Stroke::new(if highlighted{1.4_f32}else{0.6_f32},color));}
@@ -83,12 +94,12 @@ impl View{
  for i in 0..4{let j=(i+1)%4;painter.add(egui::Shape::convex_polygon(vec![bot[i],bot[j],top[j],top[i]],p.color.gamma_multiply(0.65),Stroke::NONE));}
  painter.add(egui::Shape::convex_polygon(top,p.color,Stroke::new(if p.id==self.selected{2_f32}else{0.6_f32},if p.id==self.selected{Color32::YELLOW}else{Color32::from_gray(100)})));
  if self.labels||p.id==self.selected{painter.text(cam.project(x,y,p.height+0.5),egui::Align2::CENTER_CENTER,&p.id,egui::FontId::proportional(11.),Color32::WHITE);}
- for q in &p.pins{let color=state(m,q.mcu).map(|x|x.1).unwrap_or_else(||if q.net.is_empty(){Color32::DARK_GRAY}else{net_color(&q.net)});painter.circle_filled(cam.project(x+q.xy[0],y+q.xy[1],0.3),if p.id==self.selected{2.9}else{2.1},color);}
+ for q in &p.pins{let color=state(m,q.mcu).map(|x|x.1).unwrap_or_else(||if q.net.is_empty(){Color32::DARK_GRAY}else{net_color(&q.net)});let pos=cam.project(x+q.xy[0],y+q.xy[1],0.3);painter.circle_filled(pos,if p.id==self.selected{2.9}else{2.1},color);if self.wire_mode{if let Some(t)=terminal(p,q){painter.circle_stroke(pos,if self.pending.as_ref()==Some(&t){6.}else{3.5},Stroke::new(1_f32,if self.pending.as_ref()==Some(&t){Color32::YELLOW}else{ui.visuals().text_color()}));}}}
  }
  ui.horizontal_wrapped(|ui|{ui.small(if editable{t("Drag a component to move its visual position; save schematic to persist.","Bileşenin görsel konumunu sürükle; kalıcı olması için şemayı kaydet.")}else{t("Read-only build snapshot.","Salt okunur derleme kopyası.")});if m.is_some(){ui.colored_label(Color32::LIGHT_BLUE,t("MCU input","MCU girişi"));ui.colored_label(Color32::LIGHT_GREEN,t("MCU HIGH output","MCU HIGH çıkışı"));}});
  egui::ComboBox::from_id_salt("assembly_component").selected_text(&self.selected).show_ui(ui,|ui|{for p in &v{ui.selectable_value(&mut self.selected,p.id.clone(),format!("{} · {}",p.id,p.label));}});
- if let Some(p)=v.iter().find(|p|p.id==self.selected){ui.strong(format!("{} · {}",p.id,p.label));if editable{let [mut x,mut y]=p.xy;ui.horizontal(|ui|{let a=ui.add(egui::DragValue::new(&mut x).range(-100.0..=100.).prefix("X ")).changed();let b=ui.add(egui::DragValue::new(&mut y).range(-80.0..=80.).prefix("Y ")).changed();if a||b{changed=Some((p.id.clone(),[x,y]));}});}
- egui::ScrollArea::vertical().id_salt("assembly_pins").max_height(160.).show(ui,|ui|{egui::Grid::new("assembly_pin_table").striped(true).show(ui,|ui|{ui.strong(t("Terminal","Uç"));ui.strong(t("Net","Hat"));ui.strong(t("State / endpoints","Durum / uç sayısı"));ui.end_row();for q in &p.pins{ui.label(&q.name);if q.net.is_empty(){ui.weak("—");}else{if ui.selectable_label(self.net==q.net,&q.net).clicked(){self.net=if self.net==q.net{String::new()}else{q.net.clone()};}}let count=nets.get(&q.net).map(Vec::len).unwrap_or(0);if let Some((s,c))=state(m,q.mcu){ui.colored_label(c,format!("{s} · {count}"));}else{ui.label(count.to_string());}ui.end_row();}});});
+ if let Some(p)=v.iter().find(|p|p.id==self.selected){ui.strong(format!("{} · {}",p.id,p.label));if editable{let [mut x,mut y]=p.xy;ui.horizontal(|ui|{let a=ui.add(egui::DragValue::new(&mut x).range(-100.0..=100.).prefix("X ")).changed();let b=ui.add(egui::DragValue::new(&mut y).range(-80.0..=80.).prefix("Y ")).changed();if a||b{changed=Some(Edit::Move(p.id.clone(),[x,y]));}});}
+ egui::ScrollArea::vertical().id_salt("assembly_pins").max_height(160.).show(ui,|ui|{egui::Grid::new("assembly_pin_table").striped(true).show(ui,|ui|{ui.strong(t("Terminal","Uç"));ui.strong(t("Net","Hat"));ui.strong(t("State / endpoints","Durum / uç sayısı"));ui.end_row();for q in &p.pins{if self.wire_mode{if let Some(t)=terminal(p,q){if ui.selectable_label(self.pending.as_ref()==Some(&t),&q.name).clicked(){changed=self.choose_terminal(t);}}else{ui.label(&q.name);}}else{ui.label(&q.name);}if q.net.is_empty(){ui.weak("—");}else{if ui.selectable_label(self.net==q.net,&q.net).clicked(){self.net=if self.net==q.net{String::new()}else{q.net.clone()};}}let count=nets.get(&q.net).map(Vec::len).unwrap_or(0);if let Some((s,c))=state(m,q.mcu){ui.colored_label(c,format!("{s} · {count}"));}else{ui.label(count.to_string());}ui.end_row();}});});
  }
  if !self.net.is_empty(){if let Some(ends)=nets.get(&self.net){ui.strong(format!("{} · {}",self.net,ends.len()));ui.small(ends.iter().map(|&(i,j)|format!("{}.{}",v[i].id,v[i].pins[j].name)).collect::<Vec<_>>().join(" · "));if ends.len()==1{ui.colored_label(Color32::YELLOW,t("Only one modeled endpoint; check the design.","Yalnız bir modellenmiş uç var; tasarımı kontrol et."));}}}
  ui.small(t("* Pull-up value is a reference; existing module resistors and actual component values must be checked.","* Pull-up değeri referanstır; modül üzerindeki dirençler ve gerçek bileşen değerleri kontrol edilmelidir."));
