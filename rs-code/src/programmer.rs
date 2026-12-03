@@ -338,7 +338,7 @@ mod tests{
   let log="PICkit 3 is trying to supply 5,000000 volts from the USB port, but the target VDD is measured to be 4,625000 volts. This could be due to the USB port power capabilities or the target circuitry affecting the measured VDD.\nThe target circuit may require more power than the debug tool can provide.\nConnection Failed.\nVerify failed";
   let v=voltage_mismatch(log).unwrap();assert_eq!(v.requested,5.0);assert_eq!(v.measured,4.625);assert!(v.description().contains("+0.375 V"));assert!(v.description().contains("+7.5%"));
   assert!(power_error(log).is_some());assert!(require_clean(&Output{success:true,code:Some(0),text:format!("Verify Succeeded.\n{log}")}).is_err());
-  assert_eq!(voltage_mismatch(&log.replace(',','.')),Some(v));
+  assert_eq!(voltage_mismatch(&log.replace(',',".")),Some(v));
   assert!(voltage_mismatch("Programmer to target power is enabled - VDD = 5.000000 volts.").is_none());
   assert!(power_error("The target circuit may require more power than the debug tool can provide.").is_some());
  }

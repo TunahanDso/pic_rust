@@ -16,6 +16,7 @@ mod start_center;
 mod intelligence;
 mod suite;
 mod programmer;
+mod hardware;
 mod avr;
 mod updates;
 use rustpic::simulator::Machine;
@@ -49,9 +50,9 @@ impl Doc {
     fn dirty(&self)->bool{self.text!=self.saved || self.path.is_none()&&!self.text.is_empty()}
     fn name(&self)->String{self.path.as_ref().and_then(|p|p.file_name()).map(|x|x.to_string_lossy().into_owned()).unwrap_or_else(||format!("untitled-{}.rs",self.id))}
 }
-struct Artifact { build:rustpic::Build, name:String, elapsed_ms:u128, output:Option<PathBuf> }
+struct Artifact { build:rustpic::Build, name:String, elapsed_ms:u128, output:Option<PathBuf>, hardware:Option<hardware::Board>, project_path:Option<PathBuf> }
 #[derive(Clone,Copy)]
-enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About,Guide,Course,Home,Focus,ToggleLanguage,OpenOutput,Extensions,Devices,Check,Format,Debug,Programmer,Market,Assistant,Preferences,Updates,Toolchains,AvrUpload }
+enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About,Guide,Course,Home,Focus,ToggleLanguage,OpenOutput,Extensions,Devices,Check,Format,Debug,Programmer,Market,Assistant,Preferences,Updates,Toolchains,AvrUpload,Hardware }
 #[derive(Clone,Copy)]
 enum CloseAction { Tab(usize), Exit }
 struct Suite {
@@ -83,6 +84,7 @@ struct Ide {
     about:bool, search:bool, find:String, replacement:String, show_hex:bool,show_listing:bool,
     selected_target:String,
     suite:Suite,
+    hardware:hardware::View,
     shell:Shell,
     outline:Vec<(String,usize)>, jump_line:Option<usize>, pending_fix:Option<(u64,String,String,String)>,extensions_open:bool, devices_open:bool, device_query:String, check:Option<Check>, check_key:Option<(u64,String,String)>, last_edit:Instant, caret:usize, complete:bool,
     book:Option<Book>, lesson:usize, lesson_query:String, home:bool, palette:bool, command_query:String,
@@ -99,7 +101,7 @@ impl Ide {
         let mut app=Self{recovery,recovery_choices,pages,page_errors,lab:Default::default(),start:Default::default(),settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
             logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
             last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,new_target:rustpic::TARGET.into(),
-            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
+            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),hardware:hardware::View::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
         app.apply_theme(&cc.egui_ctx);
         if let Some(arg)=std::env::args_os().nth(1){
             let path=PathBuf::from(arg);
@@ -186,7 +188,7 @@ impl Ide {
         self.settings.recent.retain(|x|x!=&p.path);
         self.settings.recent.insert(0,p.path.clone());self.settings.recent.truncate(10);
         self.log(format!("Project {} v{}",p.manifest.name,p.manifest.version),false);
-        self.project=Some(p);self.refresh();self.invalidate();Ok(())
+        if self.hardware.dirty(){self.log("Previous unsaved hardware draft discarded on project change",false);}self.hardware=hardware::View::default();self.project=Some(p);self.refresh();self.invalidate();Ok(())
     }
     fn load_project(&mut self,path:&Path)->R<()>{self.attach_project(Project::open(path)?)}
     fn file_dialog(&self)->FileDialog{
@@ -245,6 +247,10 @@ impl Ide {
         self.log(format!("{} {name} | {target} | 4 MHz | RustPIC {}",loc(self.settings.turkish,"Building","Derleniyor"),rustpic::VERSION),false);
         self.log(loc(self.settings.turkish,"Compiling current editor buffer (unsaved changes included).","Editördeki güncel içerik derleniyor (kaydedilmemiş değişiklikler dahil)."),false);
         if source.len()>1_000_000{return Err("Source exceeds 1 MB build limit".into());}
+        if project_build&&self.hardware.dirty(){return Err("Save or reload the hardware draft before F5".into());}
+        let hw=if let Some(p)=&project{hardware::build_check(p,&source)?}else{None};
+        let project_path=project.as_ref().map(|p|p.path.clone());
+        if let Some(b)=&hw{for f in b.findings(&target){self.log(format!("Hardware {}: {}",f.code,f.detail),false);}self.log("Saved hardware model and source passed modeled checks (not physical validation)",false);}
         let now=Instant::now();
         let build=rustpic::build(&source,&target,clock)?;
         let elapsed_ms=now.elapsed().as_millis();
@@ -253,7 +259,7 @@ impl Ide {
         }else{None};
         self.log(format!("{}: {} / {} {} | {} ms | {} HEX B",loc(self.settings.turkish,"SUCCESS","BAŞARILI"),build.words,build.page_limit,loc(self.settings.turkish,"words","sözcük"),elapsed_ms,build.hex.len()),false);
         if let Some(p)=&output{self.log(format!("HEX: {}",p.display()),false);}
-        self.artifact=Some(Artifact{build,name,elapsed_ms,output});Ok(())
+        self.artifact=Some(Artifact{build,name,elapsed_ms,output,hardware:hw,project_path});Ok(())
     }
     fn export(&mut self)->R<()>{
         if avr::is_avr(&self.selected_target){
@@ -303,7 +309,7 @@ impl Ide {
             Action::NewProject=>{self.new_target=self.selected_target.clone();self.new_project=true;Ok(())}
             Action::OpenFile=>{if let Some(p)=self.file_dialog().add_filter("Rust source",&["rs"]).pick_file(){self.open_doc(&p).map(|_|())}else{Ok(())}}
             Action::OpenProject=>{if let Some(p)=self.file_dialog().add_filter("Tunix Rust project",&["trs"]).pick_file(){self.load_project(&p)}else{Ok(())}}
-            Action::CloseProject=>{self.lab.stream=None;self.project=None;self.selected_target=rustpic::TARGET.into();self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
+            Action::CloseProject=>{self.lab.stream=None;if self.hardware.dirty(){self.log("Unsaved hardware draft discarded",false);}self.hardware=hardware::View::default();self.project=None;self.selected_target=rustpic::TARGET.into();self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
             Action::Save=>self.save_doc(self.active,false).map(|_|()),
             Action::SaveAs=>self.save_doc(self.active,true).map(|_|()),
             Action::SaveAll=>self.save_all().map(|_|()),
@@ -322,6 +328,7 @@ impl Ide {
             Action::Extensions=>{self.extensions_open=true;Ok(())}
             Action::Devices=>{self.devices_open=true;Ok(())}
             Action::Debug=>{if avr::is_avr(&self.selected_target){self.lab.open=true;Ok(())}else{self.suite.debug=true;Ok(())}}
+            Action::Hardware=>{if let Some(p)=&self.project{self.hardware.attach(p);self.hardware.open=true;Ok(())}else{Err("Open a .trs project first".into())}}
             Action::Programmer=>{if avr::is_avr(&self.selected_target){self.shell.upload_open=true;}else{self.suite.programmer=true;}Ok(())}
             Action::Market=>{self.suite.market=true;Ok(())}
             Action::Assistant=>{if avr::is_avr(&self.selected_target){Err("The current RS Intelligence prompt is PIC-specific; AVR AI support is not enabled".into())}else{self.suite.assistant=true;Ok(())}}
@@ -378,7 +385,7 @@ impl Ide {
                     if ui.button(t("Settings center","Ayarlar merkezi")).clicked(){action=Some(Action::Preferences);ui.close_menu();}
                     if ui.button(t("Device lab / serial monitor","Cihaz laboratuvarı / seri monitör")).clicked(){self.lab.open=true;ui.close_menu();}
                     if ui.button(t("Toolchains","Araç zincirleri")).clicked(){action=Some(Action::Toolchains);ui.close_menu();}
-                    for (label,a) in [(t("RS Debugger / Simulator","RS Debugger / Simülatör"),Action::Debug),(t("RS Programmer","RS Programlayıcı"),Action::Programmer),(t("RS Marketplace","RS Paket kataloğu"),Action::Market),(t("RS Intelligence","RS Intelligence"),Action::Assistant),(t("Device catalog","PIC cihaz kataloğu"),Action::Devices),(t("Extensions","Eklentiler"),Action::Extensions),(t("Check source","Kaynağı denetle"),Action::Check)]{if ui.button(label).clicked(){action=Some(a);ui.close_menu();}}
+                    for (label,a) in [(t("RS Debugger / Simulator","RS Debugger / Simülatör"),Action::Debug),(t("RS Programmer","RS Programlayıcı"),Action::Programmer),(t("RS Hardware Designer","RS Donanım Tasarımcısı"),Action::Hardware),(t("RS Marketplace","RS Paket kataloğu"),Action::Market),(t("RS Intelligence","RS Intelligence"),Action::Assistant),(t("Device catalog","PIC cihaz kataloğu"),Action::Devices),(t("Extensions","Eklentiler"),Action::Extensions),(t("Check source","Kaynağı denetle"),Action::Check)]{if ui.button(label).clicked(){action=Some(a);ui.close_menu();}}
                 });
                 ui.menu_button(t("Help","Yardım"),|ui|{
                     if ui.button(t("Updates","Güncellemeler")).clicked(){action=Some(Action::Updates);ui.close_menu();}
@@ -426,6 +433,7 @@ impl Ide {
                 ui.small(format!("v{}",p.manifest.version));
                 ui.horizontal(|ui|{if tool(ui,Icon::Settings,t("Project settings","Proje ayarları"),true){action=Some(Action::ProjectSettings);}if tool(ui,Icon::Refresh,t("Refresh files","Dosyaları yenile"),true){action=Some(Action::Refresh);}});
                 ui.separator();
+                if ui.button(t("Hardware Designer","Donanım Tasarımcısı")).clicked(){action=Some(Action::Hardware);}
                 ui.label(RichText::new(t("SOURCE FILES","KAYNAKLAR")).strong());
                 egui::ScrollArea::vertical().max_height(280.0).show(ui,|ui|{
                     for path in &self.files{
@@ -747,7 +755,7 @@ impl Ide {
         egui::Window::new(t("Command palette","Komut paleti")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,[0.0,85.0]).default_width(470.0).show(ctx,|ui|{
             let r=ui.add(egui::TextEdit::singleline(&mut self.command_query).hint_text(t("Type a command...","Komut yaz...")).desired_width(f32::INFINITY));
             if self.command_query.is_empty() && !r.has_focus(){r.request_focus();}
-            let commands=[(t("New project","Yeni proje"),Action::NewProject),(t("Open project","Proje aç"),Action::OpenProject),(t("New source","Yeni kaynak"),Action::NewFile),(t("Open source","Kaynak aç"),Action::OpenFile),(t("Save","Kaydet"),Action::Save),(t("Save all","Tümünü kaydet"),Action::SaveAll),(t("Build project F5","Projeyi derle F5"),Action::BuildProject),(t("Build file F7","Dosyayı derle F7"),Action::Build),(t("Export HEX","HEX dışa aktar"),Action::Export),(t("Open output folder","Çıktı klasörünü aç"),Action::OpenOutput),(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Focus mode F11","Odak modu F11"),Action::Focus),(t("Change language","Dili değiştir"),Action::ToggleLanguage),(t("Home","Başlangıç"),Action::Home)];
+            let commands=[(t("New project","Yeni proje"),Action::NewProject),(t("Open project","Proje aç"),Action::OpenProject),(t("New source","Yeni kaynak"),Action::NewFile),(t("Open source","Kaynak aç"),Action::OpenFile),(t("Save","Kaydet"),Action::Save),(t("Save all","Tümünü kaydet"),Action::SaveAll),(t("Build project F5","Projeyi derle F5"),Action::BuildProject),(t("Build file F7","Dosyayı derle F7"),Action::Build),(t("Export HEX","HEX dışa aktar"),Action::Export),(t("Hardware Designer","Donanım Tasarımcısı"),Action::Hardware),(t("Open output folder","Çıktı klasörünü aç"),Action::OpenOutput),(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Focus mode F11","Odak modu F11"),Action::Focus),(t("Change language","Dili değiştir"),Action::ToggleLanguage),(t("Home","Başlangıç"),Action::Home)];
             let q=self.command_query.to_lowercase();
             let matches:Vec<_>=commands.into_iter().filter(|(label,_)|label.to_lowercase().contains(&q)).collect();
             if ctx.input(|i|i.key_pressed(Key::Enter)){action=matches.first().map(|x|x.1);}
@@ -818,6 +826,16 @@ impl Ide {
         }
     }
 
+    fn hardware_window(&mut self,ctx:&egui::Context){
+        if !self.hardware.open{return;}
+        let Some(p)=self.project.clone()else{self.hardware.open=false;return;};
+        self.hardware.attach(&p);
+        match hardware::window(ctx,&mut self.hardware,&p,self.settings.turkish){
+            hardware::Effect::None=>{},
+            hardware::Effect::Saved=>{self.invalidate();self.log("Hardware schematic saved; rebuild project F5",false);},
+            hardware::Effect::Source(source)=>{match p.entry().and_then(|path|self.open_doc(&path)){Ok(i)=>{self.docs[i].text=source;self.invalidate();self.log("Generated matching firmware in entry editor; save and build F5",false);},Err(e)=>self.log(e,true)}}
+        }
+    }
     fn suite_windows(&mut self,ctx:&egui::Context){
         let tr=self.settings.turkish;let t=|en,tr_text|loc(tr,en,tr_text);
         if self.suite.program_job.is_some(){
@@ -919,7 +937,8 @@ impl Ide {
             let mut open=true;let mut choose=false;let mut scan=false;let mut run=None;let mut save_report=false;
             let busy=self.suite.program_job.is_some();
             let output=self.artifact.as_ref().and_then(|a|a.output.as_ref().map(|p|(a.build.target.clone(),p.clone(),a.build.hex.clone())));
-            let ready=output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
+            let hardware_ready=match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_none_or(|a|a.hardware.is_none()),Err(_)=>false},None=>true};
+            let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
             egui::Window::new("RS Hardware Diagnostics / Programmer").open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
                 ui.heading(t("Safe programming session","Güvenli programlama oturumu"));
                 ui.label(t("External 5 V recommended. PICkit 3 power for isolated low-current target only. Never power from two sources. Close MPLAB IPE/IDE before connecting. Tool firmware may be updated by Microchip during connection; no automatic RS Code retry.","Harici 5 V önerilir. PICkit 3 beslemesi yalnız izole düşük akımlı hedef içindir. İki kaynaktan besleme yapma. MPLAB IPE/IDE'yi kapat. Microchip bağlantıda programlayıcı firmware'ini güncelleyebilir; RS Code otomatik tekrar denemez."));
@@ -953,6 +972,7 @@ impl Ide {
                     let enabled=base&&check(programmer::Mode::Program);
                     if ui.add_enabled(base&&check(programmer::Mode::Diagnose),egui::Button::new(t("Diagnose / read physical Device ID","Teşhis / fiziksel Device ID oku"))).clicked(){run=Some(programmer::Mode::Diagnose);}
                     ui.separator();ui.strong(t("3 / Firmware & authorization","3 / Firmware ve onay"));
+                    if !hardware_ready{ui.colored_label(Color32::LIGHT_RED,t("Hardware model changed, invalid, or incompatible with selected power. Save model and rebuild F5.","Donanım modeli değişti, geçersiz veya besleme seçimiyle uyumsuz. Şemayı kaydet ve F5 ile derle."));}
                     if let Some((target,path,_))=&output{ui.label(format!("{} | {}",target.to_uppercase(),path.display()));}
                     ui.colored_label(if ready{Color32::LIGHT_GREEN}else{Color32::YELLOW},if ready{t("Fresh native HEX passed checksum, bounds and config checks","Güncel HEX checksum, adres ve config denetiminden geçti")}else{t("Build F5 / export fresh HEX before writing","Yazmadan önce F5 ile derle / güncel HEX dışa aktar")});
                     ui.checkbox(&mut self.suite.program_release,t("Request release from reset on verification (-OL); only with safe loads","Doğrulamada resetten çıkar (-OL); yalnız güvenli yüklerle"));
@@ -1190,7 +1210,7 @@ impl eframe::App for Ide{
         }
         self.update_check(false);
         if self.settings.live_check && !self.home && self.book.is_none(){ctx.request_repaint_after(std::time::Duration::from_millis(450));}
-        self.center(ctx);self.dialogs(ctx);self.command_palette(ctx);self.tools_windows(ctx);self.suite_windows(ctx);self.avr_windows(ctx);self.lab_window(ctx);
+        self.center(ctx);self.dialogs(ctx);self.command_palette(ctx);self.tools_windows(ctx);self.suite_windows(ctx);self.avr_windows(ctx);self.lab_window(ctx);if self.suite.program_job.is_none(){self.hardware_window(ctx);}
     }
 }
 fn main()->eframe::Result<()>{
