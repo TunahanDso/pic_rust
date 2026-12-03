@@ -54,6 +54,36 @@ fn actual_id(output:&str)->R<u16>{
  if ids.len()!=1{return Err("Target Device ID absent or ambiguous in tool output; no write authorized.".into());}
  let n=ids[0];if n==0||n==0x3fff||n>0x3fff{return Err(format!("Invalid physical Device ID 0x{n:04X}; check ICSP and supply."));}Ok(n)
 }
+/// A successful IPECMD -I may report a recognized model and revision instead
+/// of the raw device ID word. Keep these evidence types separate.
+fn identity_evidence(output:&str,target:&str)->R<String>{
+ let expected=expected_id(target)?;
+ let mut found=false;let mut revision:Option<u16>=None;let mut raw_present=false;
+ for line in output.lines(){
+  let l=line.trim().to_ascii_lowercase();
+  if let Some(model)=l.strip_prefix("target device ").and_then(|s|s.strip_suffix(" found.")){
+   if model!=target{return Err(format!("IPECMD reported a different target: {model}; expected {target}. No write authorized."));}
+   found=true;
+  }
+  if let Some(s)=l.strip_prefix("device revision id"){
+   let token=s.trim_start().strip_prefix('=').or_else(||s.trim_start().strip_prefix(':')).ok_or("Malformed Device Revision ID")?.trim();
+   let v=if let Some(hex)=token.strip_prefix("0x"){u16::from_str_radix(hex,16)}else{token.parse::<u16>()}.map_err(|_|"Invalid Device Revision ID")?;
+   if v>31||revision.is_some_and(|r|r!=v){return Err("Conflicting or out-of-range Device Revision ID; no write authorized.".into());}
+   revision=Some(v);
+  }
+  if (l.contains("device id")||l.contains("deviceid"))&&!l.contains("revision")&&!l.contains("expected"){raw_present=true;}
+ }
+ if raw_present{
+  let actual=actual_id(output)?;
+  if actual&0x3fe0!=expected{return Err(format!("Wrong physical device: read 0x{actual:04X}, expected 0x{expected:04X} masked by 0x3FE0. No write performed."));}
+  if revision.is_some_and(|r|r!=actual&31){return Err("Reported revision conflicts with raw Device ID; no write authorized.".into());}
+  return Ok(format!("Physical device match: raw ID 0x{actual:04X}, revision 0x{:02X}",actual&31));
+ }
+ if found&&output.lines().any(|l|l.trim().eq_ignore_ascii_case("Operation Succeeded")){
+  if let Some(rev)=revision{return Ok(format!("Physical device match: IPECMD recognized {} (revision {rev}); raw Device ID not reported. Model recognition evidence only.",target.to_ascii_uppercase()));}
+ }
+ Err("Target Device ID absent or ambiguous in tool output; no write authorized.".into())
+}
 fn selected_serial(output:&str,tool:&str)->R<String>{
  let model=match tool{"PK3"=>"pickit3","PK4"=>"pickit4","PK5"=>"pickit5",_=>return Err("Unsupported programmer".into())};
  let mut ids=Vec::new();
@@ -238,7 +268,7 @@ fn run_request(req:Request,log:&mut String,tx:&Sender<Event>)->R<String>{run_req
 fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl FnMut(&Path,Vec<String>,u64,&str,&mut String,&Sender<Event>)->R<Output>)->R<String>{
  let exe=checked_exe(&req.exe)?;
  if !["PK3","PK4","PK5"].contains(&req.tool.as_str()){return Err("Unsupported programmer selection".into());}
- let expected=expected_id(&req.target)?;
+ expected_id(&req.target)?;
  let mut snapshot=None;
  if matches!(req.mode,Mode::Program|Mode::Verify){
   let hex=req.hex.as_deref().ok_or("Build and export native HEX first")?;
@@ -282,9 +312,7 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  if let Some(flag)=power_arg{common.push(flag);}
  let mut args=common.clone();args.push("-I".into());
  let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;require_clean(&id)?;
- let actual=actual_id(&id.text)?;
- if actual&0x3fe0!=expected{return Err(format!("Wrong physical device: read 0x{actual:04X}, expected 0x{expected:04X} masked by 0x3FE0. No write performed."));}
- append(log,tx,&format!("Physical device match: 0x{actual:04X}, revision 0x{:02X}",actual&31));
+ append(log,tx,&identity_evidence(&id.text,&req.target)?);
  if req.mode==Mode::Diagnose{return Ok("Programmer and device ID passed. No memory write requested. Requested power is not proof of measured VDD; measure target while powered before writing.".into());}
  // No write for ambiguous or stale images; write the immutable session copy.
  if req.mode==Mode::Erase{
@@ -392,5 +420,23 @@ mod tests{
   assert!(require_clean(&Output{success:true,code:Some(0),text:"Measured VDD: 4.90 V\nVerify Succeeded.".into()}).is_ok());
   assert!(validate_reported_vdd("Measured VDD: 4.60 V\nMeasured VDD: 5.00 V").is_err());
   assert!(diagnostic_findings("No voltage evidence.").is_empty());
+ }
+
+ #[test]fn physical_v620_model_and_revision_evidence(){
+  let actual="DFP Version Used : PIC16Fxxx_DFP,1.6.156,Microchip\r\nConnecting to MPLAB PICkit 3...\r\nFirmware Suite Version.....01.56.09\r\nProgrammer to target power is enabled - VDD = 4,750000 volts.\r\nTarget device PIC16F887 found.\r\nDevice Revision ID = 2\r\nTarget device PIC16F887 found.\r\nDevice Revision ID = 2\r\nOperation Succeeded\r\n";
+  let evidence=identity_evidence(actual,"pic16f887").unwrap();assert!(evidence.contains("revision 2"));assert!(evidence.contains("raw Device ID not reported"));assert!(!evidence.contains("0x2082"));
+  assert!(identity_evidence(actual,"pic16f886").is_err());
+  assert!(identity_evidence(&actual.replace("Operation Succeeded",""),"pic16f887").is_err());
+  assert!(identity_evidence(&actual.replace("Device Revision ID = 2","Device Revision ID = 32"),"pic16f887").is_err());
+  assert!(identity_evidence(&format!("{actual}\nDevice Revision ID = 3"),"pic16f887").is_err());
+  assert!(identity_evidence(&format!("{actual}\nTarget device PIC16F886 found."),"pic16f887").is_err());
+  assert!(identity_evidence(&format!("{actual}\nTarget Device ID: 0x2062"),"pic16f887").is_err());
+  assert!(identity_evidence(&format!("{actual}\nTarget Device ID: 0x2083"),"pic16f887").is_err());
+  assert!(identity_evidence(&format!("{actual}\nTarget Device ID: 0x2082"),"pic16f887").unwrap().contains("raw ID 0x2082"));
+  assert!(identity_evidence(&format!("{actual}\nTarget Device ID: unreadable"),"pic16f887").is_err());
+  assert!(identity_evidence("Device Revision ID = 2\nOperation Succeeded","pic16f887").is_err());
+  assert!(require_clean(&Output{success:true,code:Some(0),text:format!("{actual}\nConnection Failed.")}).is_err());
+  assert!(require_clean(&Output{success:false,code:Some(1),text:actual.into()}).is_err());
+  assert!(measured_vdd(actual).is_none());
  }
 }
