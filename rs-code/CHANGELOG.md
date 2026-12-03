@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.16
+
+Experimental Windows Proteus automation: explicit PDS.exe launch, window scan, verified foreground shortcut dispatch, UI Automation component-field inspection and value readback, backup before explicit save dispatch. Native files are not binary-patched. Proteus results and compatibility need local qualification.
+
 ## 5.0.0-alpha.15
 
 Shared Proteus Bridge: bounded SDF/PADS import, explicit HEX handoff, saved-design net-label comparison, ERC findings and CSV report, mapping transfer to 3D. Start and project shortcuts, hardware overview and pull-up guidance. Native Proteus circuit editing and electrical co-simulation are not implemented.

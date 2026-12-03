@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.16
+
+Deneysel Windows Proteus otomasyonu: PDS.exe ile proje açma, pencere tarama, doğrulanmış ön pencereye simülasyon komutu, bileşen alanlarını UI Automation ile tarama/yazma/geri okuma, açık kaydetme öncesi yedek. Yerel proje dosyası binary olarak değiştirilmez. Proteus sonuçları ve uyumluluk yerel test gerektirir.
+
 ## 5.0.0-alpha.15
 
 Ortak Proteus Köprüsü: sınırlı SDF/PADS içe aktarma, açık HEX aktarımı, kayıtlı şema hat etiketi karşılaştırması, ERC ve CSV, 3D eşleme aktarımı. Başlangıç/proje kısayolları, donanım özeti ve pull-up önerileri. Proteus yerel devre düzenleme veya elektriksel ortak simülasyon yoktur.

@@ -3,7 +3,7 @@ use std::{collections::BTreeMap,fs,io::Read,path::{Path,PathBuf}};
 use eframe::egui::{self,Color32};
 use crate::{hardware,project::Project};
 #[derive(Default)]
-pub struct View{pub open:bool,project:Option<PathBuf>,netlist:Option<PathBuf>,native:Option<PathBuf>,nets:BTreeMap<String,String>,reference:String,query:String,status:String}
+pub struct View{pub open:bool,project:Option<PathBuf>,netlist:Option<PathBuf>,native:Option<PathBuf>,nets:BTreeMap<String,String>,reference:String,query:String,status:String,automation:crate::proteus_automation::View}
 pub fn read_netlist(path:&Path)->Result<BTreeMap<String,String>,String>{
  let mut raw=Vec::new();fs::File::open(path).map_err(|e|e.to_string())?.take(2_000_001).read_to_end(&mut raw).map_err(|e|e.to_string())?;
  if raw.len()>2_000_000{return Err("Netlist exceeds 2 MB".into());}
@@ -34,7 +34,7 @@ impl View{
  let mut open=self.open;let mut apply=false;
  egui::Window::new(t("Proteus Bridge","Proteus Köprüsü")).open(&mut open).default_width(740.).max_height((ctx.screen_rect().height()-80.).max(200.)).vscroll(true).show(ctx,|ui|{
   ui.heading(t("Project, netlist and firmware handoff","Proje, netlist ve firmware aktarımı"));
-  ui.small(t("No native Proteus project parsing, automatic circuit modification or simulation claim.","Yerel Proteus proje biçimi ayrıştırılmaz, devre otomatik değiştirilmez, simülasyon iddiası yoktur."));
+  ui.small(t("Native project files are not parsed; Windows automation is experimental.","Yerel proje dosyaları ayrıştırılmaz; Windows otomasyonu deneysel."));
   ui.group(|ui|{
    ui.strong(t("1. Firmware handoff","1. Firmware aktarımı"));
    if let Some(p)=hex.filter(|p|p.is_file()){ui.colored_label(Color32::LIGHT_GREEN,t("Current exported HEX available","Güncel dışa aktarılmış HEX mevcut"));ui.monospace(p.display().to_string());if ui.button(t("Copy HEX path","HEX yolunu kopyala")).clicked(){ctx.copy_text(p.display().to_string());}}
@@ -67,6 +67,7 @@ impl View{
    }}
    ui.small(t("Matching labels are not electrical equivalence or physical validation. Different names can describe the same net.","Eşleşen etiketler elektriksel eşdeğerlik veya fiziksel doğrulama değildir. Farklı adlar aynı hattı tanımlayabilir."));
   });
+  self.automation.show(ui,self.native.as_deref(),hex,project.map(|p|p.manifest.clock_hz),tr);
   ui.collapsing(t("Imported connectivity","İçe aktarılan bağlantılar"),|ui|{ui.text_edit_singleline(&mut self.query);let q=self.query.to_lowercase();egui::ScrollArea::vertical().id_salt("proteus_nets").max_height(220.).show(ui,|ui|{for (k,v) in self.nets.iter().filter(|(k,v)|k.to_lowercase().contains(&q)||v.to_lowercase().contains(&q)).take(500){ui.monospace(format!("{k} → {v}"));}});});
   ui.small(&self.status);
  });self.open=open;if apply{Some((self.nets.clone(),self.reference.clone()))}else{None}

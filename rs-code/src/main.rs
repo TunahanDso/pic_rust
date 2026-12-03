@@ -9,6 +9,7 @@ mod learn;
 mod package_view;
 mod signal_studio;
 mod proteus_bridge;
+mod proteus_automation;
 mod lab;
 mod recovery;
 mod icons;
@@ -872,7 +873,7 @@ impl Ide {
     }
     fn suite_windows(&mut self,ctx:&egui::Context){
         let tr=self.settings.turkish;let t=|en,tr_text|loc(tr,en,tr_text);
-        let hex=if avr::is_avr(&self.selected_target){self.shell.avr_hex.as_deref()}else{self.artifact.as_ref().and_then(|a|a.output.as_deref())};
+        let hex=if avr::is_avr(&self.selected_target){self.shell.avr_hex.as_deref().filter(|p|self.shell.avr_content.as_ref().is_some_and(|s|fs::read_to_string(p).ok().as_deref()==Some(s.as_str())))}else{self.artifact.as_ref().and_then(|a|a.output.as_deref().filter(|p|a.build.target==self.selected_target&&fs::read_to_string(p).ok().as_deref()==Some(a.build.hex.as_str())))};
         if let Some((nets,reference))=self.suite.proteus.show(ctx,self.project.as_ref(),hex,tr){self.suite.package_view.set_mapping(nets,reference);self.suite.debug=true;self.suite.inspector=1;}
         if self.suite.program_job.is_some(){
             let mut finished=None;
