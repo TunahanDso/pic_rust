@@ -1,5 +1,15 @@
 //! Presentation-only localization. Raw diagnostics remain unchanged for parsers and reports.
 const EXACT:&[(&str,&str)]=&[
+("Read","Oku"),("BlankCheck","Boşluk kontrolü"),("Program","Programlama"),("Verify","Doğrulama"),("Erase","Silme"),("Discover","Tarama"),("Diagnose","Teşhis"),
+("=== Read target into HEX (no memory write requested) ===","=== Hedef belleği HEX olarak oku (yazma yok) ==="),
+("=== Blank check (no memory write requested) ===","=== Boş bellek kontrolü (yazma yok) ==="),
+("Read result lacks explicit success evidence.","Bellek okuma işlemi için açık başarı kanıtı yok."),
+("Read failure or code protection reported.","Bellek okuma hatası veya kod koruması bildirildi."),
+("Target read reported successful; HEX checksum validated. Backup completeness not independently proven.","Bellek okuma başarılı bildirildi; HEX checksum doğrulandı. Yedeğin eksiksizliği bağımsız olarak doğrulanmadı."),
+("Target reported not blank or blank check failed. No erase requested.","Hedef boş değil veya kontrol başarısız. Silme istenmedi."),
+("Blank check result ambiguous; no blank status asserted.","Boşluk kontrolü belirsiz; bellek boş kabul edilmedi."),
+("Blank check reported successful; no erase requested.","Boş bellek kontrolü başarılı bildirildi; silme istenmedi."),
+
 ("Save or reload hardware draft before changing project","Proje değiştirmeden önce donanım taslağını kaydet veya yeniden yükle."),
 
 ("Device Erased...","Cihaz belleği silindi."),

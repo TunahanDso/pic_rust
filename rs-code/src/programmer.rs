@@ -3,18 +3,18 @@
 use std::{collections::BTreeMap,fs,io::{Read,Write},path::{Path,PathBuf},process::{Command,Stdio},sync::mpsc::{self,Receiver,Sender},time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
 type R<T>=Result<T,String>;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Mode { Discover, Diagnose, Program, Verify, Erase }
+pub enum Mode { Discover, Diagnose, Program, Verify, Erase, Read, BlankCheck }
 impl Mode {pub fn writes(self)->bool{matches!(self,Self::Program|Self::Erase)}}
 #[derive(Clone,Debug)]
 pub struct Request {pub exe:PathBuf,pub tool:String,pub target:String,pub mode:Mode,pub hex:Option<String>,pub voltage:String,pub tool_power:bool,pub setpoint:String,pub low_load:bool,pub wiring:bool,pub confirmed:bool,pub release:bool}
 #[derive(Clone,Debug)]
 pub struct Report{pub mode:Mode,pub ok:bool,pub summary:String,pub log:String,pub elapsed_ms:u128}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Phase { Hex, Power, Cli, Usb, Identity, Erase, Program, Verify }
+pub enum Phase { Hex, Power, Cli, Usb, Identity, Erase, Program, Verify, Read, BlankCheck }
 #[derive(Clone,Debug)]
-pub enum Event{Progress(String),Phase(Phase,bool),Evidence(Evidence),Done(Report)}
+pub enum Event{Progress(String),Live(String),Phase(Phase,bool),Evidence(Evidence),Done(Report)}
 #[derive(Clone,Debug)]
-pub enum Evidence { HexWords(usize), Programmer(String), Identity(String), ConfigVerified, ResetRequested }
+pub enum Evidence { HexWords(usize), Programmer(String), Identity(String), ConfigVerified, ResetRequested, MemoryRead(crate::memory_tools::Image) }
 pub struct Job{rx:Receiver<Event>,mode:Mode}
 impl Job{pub fn poll(&self)->Option<Event>{match self.rx.try_recv(){Ok(e)=>Some(e),Err(mpsc::TryRecvError::Empty)=>None,Err(_)=>Some(Event::Done(Report{mode:self.mode,ok:false,summary:"Worker disconnected; hardware state unknown. Inspect before retry.".into(),log:String::new(),elapsed_ms:0}))}}}
 pub fn discover_paths()->Vec<PathBuf>{
@@ -229,16 +229,16 @@ fn markers(output:&str,mode:Mode)->bool{
  }
 }
 fn read_limited(mut f:fs::File)->R<String>{let mut b=Vec::new();Read::by_ref(&mut f).take(250_001).read_to_end(&mut b).map_err(|e|e.to_string())?;if b.len()>250_000{return Err("Tool output exceeded safety limit; result unknown".into());}Ok(String::from_utf8_lossy(&b).into_owned())}
-fn invoke(exe:&Path,args:&[String],limit:Duration)->R<Output>{
+fn invoke(exe:&Path,args:&[String],limit:Duration,tx:&Sender<Event>)->R<Output>{
  let dir=tempfile::tempdir().map_err(|e|e.to_string())?;let stdout=dir.path().join("out.txt");let stderr=dir.path().join("err.txt");
  let out=fs::File::create(&stdout).map_err(|e|e.to_string())?;let err=fs::File::create(&stderr).map_err(|e|e.to_string())?;
  let mut cmd=Command::new(exe);cmd.args(args).stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err));
  if let Some(parent)=exe.parent(){cmd.current_dir(parent);}
  #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
- let mut child=cmd.spawn().map_err(|e|format!("IPECMD launch failed: {e}"))?;let start=Instant::now();
+ let mut child=cmd.spawn().map_err(|e|format!("IPECMD launch failed: {e}"))?;let start=Instant::now();let mut last_live=String::new();let mut last_poll=Instant::now();
  loop{match child.try_wait(){
   Ok(Some(status))=>{let a=read_limited(fs::File::open(&stdout).map_err(|e|e.to_string())?)?;let b=read_limited(fs::File::open(&stderr).map_err(|e|e.to_string())?)?;return Ok(Output{success:status.success(),code:status.code(),text:format!("{a}\n{b}")});},
-  Ok(None) if start.elapsed()<limit=>std::thread::sleep(Duration::from_millis(100)),
+  Ok(None) if start.elapsed()<limit=>{if last_poll.elapsed()>=Duration::from_millis(500){last_poll=Instant::now();let a=fs::File::open(&stdout).ok().and_then(|f|read_limited(f).ok()).unwrap_or_default();let b=fs::File::open(&stderr).ok().and_then(|f|read_limited(f).ok()).unwrap_or_default();let combined=format!("{a}\n{b}");let tail:String=combined.chars().rev().take(16000).collect::<Vec<_>>().into_iter().rev().collect();if tail!=last_live{last_live=tail.clone();let _=tx.send(Event::Live(tail));}}std::thread::sleep(Duration::from_millis(100));},
   Ok(None)=>{let _=child.kill();let _=child.wait();let partial=fs::File::open(&stdout).ok().and_then(|f|read_limited(f).ok()).unwrap_or_default();let errors=fs::File::open(&stderr).ok().and_then(|f|read_limited(f).ok()).unwrap_or_default();return Err(format!("Timeout after {} s. IPECMD stopped; child tool/target state may be unknown. Do not retry automatically; close tools, safely inspect power and reconnect.\nPartial output:\n{partial}\n{errors}",limit.as_secs()));},
   Err(e)=>{let _=child.kill();let _=child.wait();return Err(format!("IPECMD wait error: {e}; state unknown."));}
  }}
@@ -248,7 +248,7 @@ fn evidence(tx:&Sender<Event>,e:Evidence){let _=tx.send(Event::Evidence(e));}
 fn append(log:&mut String,tx:&Sender<Event>,msg:&str){log.push_str(msg);log.push('\n');let _=tx.send(Event::Progress(msg.to_owned()));}
 fn run_step(exe:&Path,args:Vec<String>,seconds:u64,label:&str,log:&mut String,tx:&Sender<Event>)->R<Output>{
  append(log,tx,&format!("=== {label} ===\n{exe:?} {args:?}"));
- let out=invoke(exe,&args,Duration::from_secs(seconds))?;
+ let _=tx.send(Event::Live(String::new()));let out=invoke(exe,&args,Duration::from_secs(seconds),tx)?;let _=tx.send(Event::Live(String::new()));
  append(log,tx,&format!("Exit {:?}\n{}",out.code,out.text));Ok(out)
 }
 fn require_clean(o:&Output)->R<()>{
@@ -308,7 +308,7 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  if req.mode!=Mode::Discover{
   if power_arg.is_some()&&(!has_option(&help.text,"W")||version!=Some((6,20))){return Err("Probe-power mode requires IPECMD 6.20 advertising W; otherwise use external power.".into());}
   for opt in ["I","P","T"]{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}; refusing target operation."));}}
-  let needed=match req.mode{Mode::Program=>Some("M"),Mode::Verify=>Some("Y"),Mode::Erase=>Some("E"),_=>None};
+  let needed=match req.mode{Mode::Program=>Some("M"),Mode::Verify=>Some("Y"),Mode::Erase=>Some("E"),Mode::Read=>Some("G"),Mode::BlankCheck=>Some("C"),_=>None};
   if let Some(opt)=needed{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}."));}}
   if matches!(req.mode,Mode::Program|Mode::Verify)&&!has_option(&help.text,"F"){return Err("CLI lacks HEX file option; operation blocked.".into());}
   if req.mode==Mode::Program&&!has_option(&help.text,"OV"){return Err("CLI lacks OV device ID verification before program; programming blocked.".into());}
@@ -330,6 +330,30 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;require_clean(&id)?;
  let identity=identity_evidence(&id.text,&req.target)?;append(log,tx,&identity);evidence(tx,Evidence::Identity(identity));phase(tx,Phase::Identity,true);
  if req.mode==Mode::Diagnose{return Ok(if req.tool_power{"Programmer and device ID passed. No memory write requested. PICkit/IPECMD manages target power; no independent numeric VDD measurement is implied. Manual measurement optional.".into()}else{"Programmer and device ID passed. No memory write requested. External supply measurement is operator-reported.".into()});}
+ if req.mode==Mode::Read{
+  phase(tx,Phase::Read,false);
+  let dir=tempfile::tempdir().map_err(|e|e.to_string())?;
+  let path=dir.path().join("readback.hex");let mut args=common;
+  args.push(format!("-GF{}",path.display()));
+  let o=step(&exe,args,120,"Read target into HEX (no memory write requested)",log,tx)?;require_clean(&o)?;
+  let lower=o.text.to_ascii_lowercase();
+  if ["read failed","read unsuccessful","failed to read","read error","code protected","code protection enabled","read not completed"].iter().any(|x|lower.contains(x)){return Err("Read failure or code protection reported.".into());}
+  if !o.text.lines().any(|l|l.trim().eq_ignore_ascii_case("Operation Succeeded")||l.trim().eq_ignore_ascii_case("Read Succeeded.")||l.trim().eq_ignore_ascii_case("Read successful.")){return Err("Read result lacks explicit success evidence.".into());}
+  let image=crate::memory_tools::Image::load(&path,&req.target)?;
+  if !image.bytes.keys().any(|a|*a<(rustpic::device_info(&req.target).unwrap().flash_words*2) as u32){return Err("Readback contains no program memory data.".into());}
+  append(log,tx,&format!("Readback validated: {} address bytes. Completeness and code-protection state not independently verified.",image.bytes.len()));
+  evidence(tx,Evidence::MemoryRead(image));phase(tx,Phase::Read,true);
+  return Ok("Target read reported successful; HEX checksum validated. Backup completeness not independently proven.".into());
+ }
+ if req.mode==Mode::BlankCheck{
+  phase(tx,Phase::BlankCheck,false);
+  let mut args=common;args.push("-C".into());
+  let o=step(&exe,args,120,"Blank check (no memory write requested)",log,tx)?;require_clean(&o)?;
+  let lower=o.text.to_ascii_lowercase();
+  if lower.contains("not blank")||lower.contains("blank check failed")||lower.contains("blank check unsuccessful"){return Err("Target reported not blank or blank check failed. No erase requested.".into());}
+  if !o.text.lines().any(|l|matches!(l.trim().to_ascii_lowercase().as_str(),"blank check successful"|"blank check successful."|"blank check succeeded"|"blank check succeeded."|"device is blank"|"device is blank."|"device blank check passed"|"blank check passed."|"blank check passed")){return Err("Blank check result ambiguous; no blank status asserted.".into());}
+  phase(tx,Phase::BlankCheck,true);return Ok("Blank check reported successful; no erase requested.".into());
+ }
  // No write for ambiguous or stale images; write the immutable session copy.
  if req.mode==Mode::Erase{
   phase(tx,Phase::Erase,false);
@@ -471,5 +495,27 @@ mod tests{
   assert!(require_clean(&Output{success:true,code:Some(0),text:format!("{actual}\nConnection Failed.")}).is_err());
   assert!(require_clean(&Output{success:false,code:Some(1),text:actual.into()}).is_err());
   assert!(measured_vdd(actual).is_none());
+ }
+
+ #[test]fn read_and_blank_mock_sequences(){
+  let dir=tempfile::tempdir().unwrap();let exe=dir.path().join("ipecmd.exe");fs::write(&exe,b"mock").unwrap();
+  let req=Request{exe,tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Read,hex:None,voltage:String::new(),tool_power:true,setpoint:"4.75".into(),low_load:true,wiring:true,confirmed:false,release:false};
+  let run=|mode:Mode,output:&str,create:bool|{
+   let mut r=req.clone();r.mode=mode;let(tx,rx)=mpsc::channel();let mut log=String::new();let mut calls=Vec::new();
+   let result=run_request_with(r,&mut log,&tx,|_,args,_,_,_,_|{
+    let n=calls.len();calls.push(args.clone());
+    let text=match n{0=>"IPECMD COMMAND LINE HELP\nVersion v6.20\nT P = tool\nI Display ID\nP<part> Part\nW Power\nG<Type><range/path> Read\nC Blank Check",1=>"1 PICkit3 S.No : BUR1234567",2=>"Target device PIC16F887 found.\nDevice Revision ID = 2\nOperation Succeeded",_=>{if create{if let Some(path)=args.iter().find_map(|x|x.strip_prefix("-GF")){fs::write(path,":020000003412B8\n:00000001FF\n").unwrap();}}output}};
+    Ok(Output{success:true,code:Some(0),text:text.into()})
+   });
+   assert!(calls.iter().flatten().all(|x|x!="-M"&&x!="-E"));
+   (result,rx.try_iter().any(|e|matches!(e,Event::Evidence(Evidence::MemoryRead(_)))))
+  };
+  assert!(!Mode::Read.writes()&&!Mode::BlankCheck.writes());
+  assert!(run(Mode::Read,"Read Succeeded.",true).1);
+  assert!(run(Mode::Read,"Operation Succeeded",false).0.is_err());
+  assert!(run(Mode::Read,"Read failed\nOperation Succeeded",true).0.is_err());
+  assert!(run(Mode::BlankCheck,"Blank Check successful.",false).0.is_ok());
+  assert!(run(Mode::BlankCheck,"Device is not blank.\nOperation Succeeded",false).0.is_err());
+  assert!(run(Mode::BlankCheck,"Operation Succeeded",false).0.is_err());
  }
 }

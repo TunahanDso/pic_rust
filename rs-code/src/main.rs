@@ -17,6 +17,7 @@ mod intelligence;
 mod suite;
 mod programmer;
 mod programmer_dashboard;
+mod memory_tools;
 mod localization;
 mod hardware;
 mod avr;
@@ -43,9 +44,9 @@ impl Theme {fn light(self)->bool{matches!(self,Self::Light|Self::Paper)}fn name(
 const THEMES:[Theme;8]=[Theme::Tunix,Theme::Dark,Theme::Light,Theme::Graphite,Theme::Ocean,Theme::Forest,Theme::Paper,Theme::HighContrast];
 #[derive(Serialize,Deserialize)]
 #[serde(default)]
-struct Settings { theme:Theme,font_size:f32,recent:Vec<PathBuf>,highlight:bool,turkish:bool,focus:bool,live_check:bool,completion:bool,extensions:Vec<Extension>,disabled_extensions:Vec<String>,show_explorer:bool,show_console:bool,preview_updates:bool }
+struct Settings { theme:Theme,font_size:f32,recent:Vec<PathBuf>,highlight:bool,turkish:bool,focus:bool,live_check:bool,completion:bool,extensions:Vec<Extension>,disabled_extensions:Vec<String>,show_explorer:bool,show_console:bool,preview_updates:bool,program_history:Vec<memory_tools::History> }
 impl Default for Settings {
-    fn default()->Self{Self{theme:Theme::Tunix,font_size:15.0,recent:Vec::new(),highlight:true,turkish:true,focus:false,live_check:true,completion:true,extensions:Vec::new(),disabled_extensions:Vec::new(),show_explorer:true,show_console:true,preview_updates:true}}
+    fn default()->Self{Self{theme:Theme::Tunix,font_size:15.0,recent:Vec::new(),highlight:true,turkish:true,focus:false,live_check:true,completion:true,extensions:Vec::new(),disabled_extensions:Vec::new(),show_explorer:true,show_console:true,preview_updates:true,program_history:Vec::new()}}
 }
 struct Doc { id:u64,path:Option<PathBuf>,text:String,saved:String }
 impl Doc {
@@ -60,10 +61,10 @@ enum CloseAction { Tab(usize), Exit }
 struct Suite {
  package_view:package_view::View,
  debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,momentary:bool,inspector:usize,input_port:usize,inputs:[u8;4],sim_message:String,
- programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_dashboard:Option<programmer_dashboard::Session>,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
+ programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_dashboard:Option<programmer_dashboard::Session>,program_live:String,program_readback:Option<memory_tools::Image>,program_memory_page:usize,program_config_draft:String,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
  market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
 }
-impl Default for Suite{fn default()->Self{Self{package_view:Default::default(),debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
+impl Default for Suite{fn default()->Self{Self{package_view:Default::default(),debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_live:String::new(),program_readback:None,program_memory_page:0,program_config_draft:String::new(),program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains}
 struct Shell {
  panel:Panel,errors_only:bool,
@@ -862,8 +863,8 @@ impl Ide {
         let tr=self.settings.turkish;let t=|en,tr_text|loc(tr,en,tr_text);
         if self.suite.program_job.is_some(){
             let mut finished=None;
-            if let Some(job)=&self.suite.program_job{while let Some(event)=job.poll(){match event{programmer::Event::Progress(msg)=>{self.suite.program_log.push_str(&msg);self.suite.program_log.push('\n');},programmer::Event::Phase(p,passed)=>{if let Some(s)=&mut self.suite.program_dashboard{s.phase(p,passed);}},programmer::Event::Evidence(e)=>{if let Some(s)=&mut self.suite.program_dashboard{s.evidence(e);}},programmer::Event::Done(report)=>{finished=Some(report);break;}}}}
-            if let Some(report)=finished{if let Some(s)=&mut self.suite.program_dashboard{s.finish(&report);}self.suite.program_log=report.log.clone();self.suite.program_report=Some(report);self.suite.program_job=None;self.suite.program_runtime=false;}else{ctx.request_repaint_after(std::time::Duration::from_millis(150));}
+            if let Some(job)=&self.suite.program_job{while let Some(event)=job.poll(){match event{programmer::Event::Progress(msg)=>{self.suite.program_log.push_str(&msg);self.suite.program_log.push('\n');},programmer::Event::Live(s)=>{self.suite.program_live=s;},programmer::Event::Phase(p,passed)=>{if let Some(s)=&mut self.suite.program_dashboard{s.phase(p,passed);}},programmer::Event::Evidence(e)=>{match e{programmer::Evidence::MemoryRead(image)=>{self.suite.program_readback=Some(image);self.suite.program_memory_page=0;},other=>{if let Some(s)=&mut self.suite.program_dashboard{s.evidence(other);}}}},programmer::Event::Done(report)=>{finished=Some(report);break;}}}}
+            if let Some(report)=finished{if let Some(s)=&mut self.suite.program_dashboard{s.finish(&report);}self.suite.program_live.clear();self.settings.program_history.push(memory_tools::History::new(&report,&self.selected_target));if self.settings.program_history.len()>100{let excess=self.settings.program_history.len()-100;self.settings.program_history.drain(..excess);}self.suite.program_log=report.log.clone();self.suite.program_report=Some(report);self.suite.program_job=None;self.suite.program_runtime=false;}else{ctx.request_repaint_after(std::time::Duration::from_millis(150));}
         }
         if let Some(job)=&self.suite.ai_job{if let Some(result)=job.poll(){self.suite.answer=result;self.suite.ai_job=None;}else{ctx.request_repaint_after(std::time::Duration::from_millis(200));}}
         if self.suite.debug{
@@ -956,7 +957,7 @@ impl Ide {
             self.suite.debug=open;if !open{self.suite.running=false;}
         }
         if self.suite.programmer && !avr::is_avr(&self.selected_target){
-            let mut open=true;let mut choose=false;let mut scan=false;let mut run=None;let mut save_report=false;
+            let mut open=true;let mut choose=false;let mut scan=false;let mut run=None;let mut save_report=false;let mut save_backup=false;
             let busy=self.suite.program_job.is_some();
             let output=self.artifact.as_ref().and_then(|a|a.output.as_ref().map(|p|(a.build.target.clone(),p.clone(),a.build.hex.clone())));
             let hardware_electrical=match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty(),Err(_)=>false},None=>true};
@@ -1014,6 +1015,12 @@ impl Ide {
                         if ui.add_enabled(enabled&&ready&&self.suite.confirm_program,egui::Button::new(t("Program + independent verify","Programla + bağımsız doğrula"))).clicked(){run=Some(programmer::Mode::Program);}
                         if ui.add_enabled(enabled&&ready,egui::Button::new(t("Verify only","Yalnız doğrula"))).clicked(){run=Some(programmer::Mode::Verify);}
                     });
+                    ui.separator();ui.strong(t("Read-only device maintenance","Salt okunur cihaz bakımı"));
+                    ui.horizontal_wrapped(|ui|{
+                        if ui.add_enabled(enabled,egui::Button::new(t("Read / backup memory","Belleği oku / yedekle"))).clicked(){run=Some(programmer::Mode::Read);}
+                        if ui.add_enabled(enabled,egui::Button::new(t("Blank check","Boş bellek kontrolü"))).clicked(){run=Some(programmer::Mode::BlankCheck);}
+                    });
+                    ui.small(t("Readback may contain protected or incomplete data; it is not a verified restoration image.","Okunan bellek korumalı veya eksik olabilir; doğrulanmış geri yükleme imajı değildir."));
                     ui.collapsing(t("Destructive operations","Yıkıcı işlemler"),|ui|{
                         ui.checkbox(&mut self.lab.erase_confirm,t("Authorize full device erase; data may be lost","Tam cihaz silme işlemini onaylıyorum; veriler kaybolabilir"));
                         if ui.add_enabled(enabled&&self.lab.erase_confirm,egui::Button::new(t("Erase PIC","PIC belleğini sil"))).clicked(){run=Some(programmer::Mode::Erase);}
@@ -1026,6 +1033,36 @@ impl Ide {
                     if let Some((_,target_log))=report.log.split_once("=== Read physical Device ID"){show_program_diagnostics(ui,target_log,tr);}
                     else if !report.ok{ui.small(t("Target telemetry unavailable; inspect session result.","Hedef ölçümü yok; oturum sonucunu incele."));}
                 }
+                if let Some(image)=&self.suite.program_readback{
+                    ui.collapsing(t("Memory viewer / readback","Bellek görüntüleyicisi / okunan yedek"),|ui|{
+                        ui.label(format!("{} | {} {}",image.target.to_uppercase(),image.bytes.len(),t("address bytes","adres baytı")));
+                        ui.small(t("Readback snapshot, not live memory. Unreported addresses are not assumed blank.","Okuma anındaki kopya, canlı bellek değil. Bildirilmeyen adresler boş varsayılmaz."));
+                        if ui.button(t("Export original readback HEX (new file)","Orijinal HEX yedeğini dışa aktar (yeni dosya)")).clicked(){save_backup=true;}
+                        let rows:Vec<_>=image.bytes.keys().map(|a|a/2).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+                        let pages=rows.len().div_ceil(64).max(1);self.suite.program_memory_page=self.suite.program_memory_page.min(pages-1);
+                        ui.horizontal(|ui|{if ui.add_enabled(self.suite.program_memory_page>0,egui::Button::new("◀")).clicked(){self.suite.program_memory_page-=1;}ui.label(format!("{} / {}",self.suite.program_memory_page+1,pages));if ui.add_enabled(self.suite.program_memory_page+1<pages,egui::Button::new("▶")).clicked(){self.suite.program_memory_page+=1;}});
+                        egui::ScrollArea::vertical().id_salt("readback_memory").max_height(240.).show(ui,|ui|{egui::Grid::new("readback_words").striped(true).show(ui,|ui|{
+                            ui.strong(t("Word address","Sözcük adresi"));ui.strong(t("Raw word","Ham sözcük"));ui.end_row();
+                            for a in rows.iter().skip(self.suite.program_memory_page*64).take(64){ui.monospace(format!("0x{a:04X}"));ui.monospace(image.word(*a).map(|v|format!("0x{v:04X}")).unwrap_or_else(||"—".into()));ui.end_row();}
+                        });});
+                    });
+                }
+                ui.collapsing(t("Configuration words / offline draft","Yapılandırma sözcükleri / çevrimdışı taslak"),|ui|{
+                    if let Some(dev)=rustpic::device_info(&self.selected_target){
+                        for (addr,value) in dev.config(){let read=self.suite.program_readback.as_ref().filter(|i|i.target==self.selected_target).and_then(|i|i.word(addr as u32));ui.monospace(format!("0x{addr:04X} | {} 0x{value:04X} | {} {}",t("Compiler","Derleyici"),t("Readback","Okunan"),read.map(|v|format!("0x{v:04X}")).unwrap_or_else(||"—".into())));}
+                        ui.label(t("Draft raw 14-bit word (hex, analysis only)","Taslak ham 14 bit sözcük (hex, yalnız analiz)"));
+                        ui.text_edit_singleline(&mut self.suite.program_config_draft);
+                        if let Ok(v)=u16::from_str_radix(self.suite.program_config_draft.trim().trim_start_matches("0x"),16){if v<=0x3fff{ui.monospace(format!("{v:014b}"));ui.small(t("Draft does not change the compiler or hardware.","Taslak derleyiciyi veya donanımı değiştirmez."));}else{ui.colored_label(Color32::LIGHT_RED,t("Outside 14-bit range","14 bit aralığı dışında"));}}
+                        ui.small(t("Device-specific fuse editing and hardware writes are not qualified; compiler safety profile remains enforced.","Cihaza özgü fuse düzenleme ve donanıma yazma doğrulanmadı; derleyicinin güvenli profili korunuyor."));
+                    }
+                });
+                ui.collapsing(t("Session history (local, last 100)","Oturum geçmişi (yerel, son 100)"),|ui|{
+                    let history=&self.settings.program_history;
+                    let ok=history.iter().filter(|x|x.ok).count();ui.label(format!("{}: {} | {}: {ok} | {}: {}",t("Total","Toplam"),history.len(),t("Successful","Başarılı"),t("Unsuccessful","Başarısız"),history.len()-ok));
+                    egui::ScrollArea::vertical().id_salt("program_history").max_height(200.).show(ui,|ui|{for x in history.iter().rev(){ui.horizontal_wrapped(|ui|{ui.colored_label(if x.ok{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},format!("{} · {}",x.target.to_uppercase(),localization::message(&x.mode,tr)));ui.small(format!("{:.1} s | UTC epoch {}",x.seconds,x.epoch));});ui.small(localization::message(&x.summary,tr));ui.separator();}});
+                    if ui.button(t("Copy history as JSON","Geçmişi JSON olarak kopyala")).clicked(){if let Ok(s)=serde_json::to_string_pretty(history){ui.ctx().copy_text(s);}}
+                });
+                if busy&&!self.suite.program_live.is_empty(){egui::CollapsingHeader::new(t("Live tool output (when flushed)","Canlı araç çıktısı (yazıldıkça)")).default_open(true).show(ui,|ui|{egui::ScrollArea::vertical().id_salt("live_ipe").max_height(180.).stick_to_bottom(true).show(ui,|ui|{ui.monospace(localization::message(&self.suite.program_live,tr));});});}
                 ui.collapsing(t("Analyze external MPLAB log (offline)","Harici MPLAB logunu analiz et (çevrimdışı)"),|ui|{
                     ui.add(egui::TextEdit::multiline(&mut self.suite.program_pasted_log).desired_rows(4).hint_text(t("Paste Microchip log here","Microchip logunu buraya yapıştır")));
                     show_program_diagnostics(ui,&self.suite.program_pasted_log,tr);
@@ -1038,6 +1075,7 @@ impl Ide {
             if !open{self.lab.erase_confirm=false;self.suite.confirm_program=false;}
             if scan{self.suite.program_paths=programmer::discover_paths();if self.suite.program_paths.is_empty(){self.suite.program_log="No standard installation found. Choose ipecmd.exe manually.".into();}}
             if choose{if let Some(p)=FileDialog::new().add_filter("IPECMD",&["exe"]).pick_file(){self.suite.ipe_path=p.display().to_string();self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}}
+            if save_backup{if let Some(image)=&self.suite.program_readback{if let Some(path)=FileDialog::new().add_filter("Intel HEX",&["hex"]).set_file_name("readback.hex").save_file(){if let Err(e)=image.save_new(&path){self.log(e,true);}else{self.log(t("Readback exported","Bellek yedeği dışa aktarıldı"),false);}}}}
             if save_report{if let Some(report)=&self.suite.program_report{if let Some(p)=FileDialog::new().set_file_name("RS_Programmer_Session.txt").save_file(){let summary=self.suite.program_dashboard.as_ref().map(|s|s.summary(Some(report),self.suite.program_runtime,tr)).unwrap_or_default();let data=format!("{summary}\n\n=== RAW IPECMD LOG ===\n{}\nRuntime observation (manual): {}\n",report.log,self.suite.program_runtime);if let Err(e)=fs::write(p,data){self.log(e.to_string(),true);}}}}
             if let Some(mode)=run{
                 let hex=if ready{output.map(|(_,_,hex)|hex)}else{None};
@@ -1045,6 +1083,7 @@ impl Ide {
                 let request=programmer::Request{exe:PathBuf::from(&self.suite.ipe_path),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex,voltage:self.suite.program_voltage.clone(),tool_power:self.suite.program_tool_power,setpoint:self.suite.program_setpoint.clone(),low_load:self.suite.program_low_load,wiring:self.suite.program_wiring,confirmed,release:self.suite.program_release&&matches!(mode,programmer::Mode::Program|programmer::Mode::Verify)};
                 self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;self.suite.program_log.clear();self.suite.program_runtime=false;
                 self.suite.debug=false;self.suite.running=false;self.suite.market=false;self.suite.assistant=false;
+                if mode==programmer::Mode::Read{self.suite.program_readback=None;self.suite.program_memory_page=0;}self.suite.program_live.clear();
                 self.suite.program_dashboard=Some(programmer_dashboard::Session::new(&request));
                 self.suite.program_job=Some(programmer::start(request));
             }

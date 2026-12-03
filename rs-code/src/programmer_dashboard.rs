@@ -3,7 +3,7 @@ use crate::{localization,programmer::{Mode,Phase,Evidence,Report,Request}};
 use eframe::egui::{self,Color32,RichText};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum Status { Pending, Running, Passed, Failed, NotReported }
-const PHASES:[Phase;8]=[Phase::Hex,Phase::Power,Phase::Cli,Phase::Usb,Phase::Identity,Phase::Erase,Phase::Program,Phase::Verify];
+const PHASES:[Phase;10]=[Phase::Hex,Phase::Power,Phase::Cli,Phase::Usb,Phase::Identity,Phase::Erase,Phase::Program,Phase::Verify,Phase::Read,Phase::BlankCheck];
 fn ix(p:Phase)->usize{PHASES.iter().position(|x|*x==p).unwrap()}
 fn t<'a>(tr:bool,en:&'a str,turkish:&'a str)->&'a str{if tr{turkish}else{en}}
 fn label(p:Phase,tr:bool)->&'static str{match p{
@@ -15,6 +15,8 @@ fn label(p:Phase,tr:bool)->&'static str{match p{
  Phase::Erase=>t(tr,"Memory erase reported","Bellek silme bildirimi"),
  Phase::Program=>t(tr,"Flash programming","Flash programlama"),
  Phase::Verify=>t(tr,"Independent memory verification","Bağımsız bellek doğrulaması"),
+ Phase::Read=>t(tr,"Memory readback","Bellek okuma"),
+ Phase::BlankCheck=>t(tr,"Blank check","Boş bellek kontrolü"),
 }}
 fn status_label(s:Status,tr:bool)->&'static str{match s{
  Status::Pending=>t(tr,"Not started","Başlatılmadı"),
@@ -26,10 +28,10 @@ fn status_label(s:Status,tr:bool)->&'static str{match s{
 pub struct Session {
  mode:Mode,target:String,tool:String,tool_power:bool,setpoint:String,manual:String,
  capacity:Option<usize>,words:Option<usize>,serial:Option<String>,identity:Option<String>,
- config_verified:bool,reset_requested:bool,stages:[Status;8],
+ config_verified:bool,reset_requested:bool,stages:[Status;10],
 }
 impl Session{
- pub fn new(r:&Request)->Self{Self{mode:r.mode,target:r.target.clone(),tool:r.tool.clone(),tool_power:r.tool_power,setpoint:r.setpoint.clone(),manual:r.voltage.clone(),capacity:rustpic::device_info(&r.target).map(|d|d.flash_words),words:None,serial:None,identity:None,config_verified:false,reset_requested:false,stages:[Status::Pending;8]}}
+ pub fn new(r:&Request)->Self{Self{mode:r.mode,target:r.target.clone(),tool:r.tool.clone(),tool_power:r.tool_power,setpoint:r.setpoint.clone(),manual:r.voltage.clone(),capacity:rustpic::device_info(&r.target).map(|d|d.flash_words),words:None,serial:None,identity:None,config_verified:false,reset_requested:false,stages:[Status::Pending;10]}}
  pub fn phase(&mut self,p:Phase,passed:bool){self.stages[ix(p)]=if passed{Status::Passed}else{Status::Running};}
  pub fn evidence(&mut self,e:Evidence){match e{
   Evidence::HexWords(n)=>self.words=Some(n),
@@ -37,6 +39,7 @@ impl Session{
   Evidence::Identity(s)=>self.identity=Some(s),
   Evidence::ConfigVerified=>self.config_verified=true,
   Evidence::ResetRequested=>self.reset_requested=true,
+  Evidence::MemoryRead(_)=>{},
  }}
  pub fn finish(&mut self,r:&Report){if !r.ok{for status in &mut self.stages{if *status==Status::Running{*status=Status::Failed;}}}
   if self.mode==Mode::Program&&self.stages[ix(Phase::Erase)]==Status::Pending{self.stages[ix(Phase::Erase)]=Status::NotReported;}
@@ -48,6 +51,8 @@ impl Session{
   Phase::Erase=>self.mode==Mode::Erase||self.mode==Mode::Program&&self.stages[ix(p)]!=Status::Pending,
   Phase::Program=>self.mode==Mode::Program,
   Phase::Verify=>matches!(self.mode,Mode::Program|Mode::Verify),
+  Phase::Read=>self.mode==Mode::Read,
+  Phase::BlankCheck=>self.mode==Mode::BlankCheck,
  }}
  fn flash(&self)->Option<(usize,usize,f32)>{let w=self.words?;let c=self.capacity?;if c==0||w>c{return None;}Some((w,c,w as f32/c as f32))}
  fn title(&self,report:Option<&Report>,tr:bool)->&'static str{match report{
@@ -59,6 +64,8 @@ impl Session{
    Mode::Erase=>t(tr,"Erase reported successful","Silme başarılı bildirildi"),
    Mode::Discover=>t(tr,"Programmer detected","Programlayıcı bulundu"),
    Mode::Diagnose=>t(tr,"Target identified","Hedef cihaz tanındı"),
+   Mode::Read=>t(tr,"Readback received","Bellek okuma tamamlandı"),
+   Mode::BlankCheck=>t(tr,"Blank check successful","Boş bellek kontrolü başarılı"),
   }
  }}
  pub fn summary(&self,r:Option<&Report>,runtime:bool,tr:bool)->String{
