@@ -73,3 +73,9 @@ RS Programmer supports PICkit with MPLAB IPECMD for programming, verification an
 The learning center discovers UTF-8 JSON pages from the **lessons** directory beside RSCode.exe whenever a book is opened or **Reload pages** is clicked. Copy any shipped page, give it a new chapter number, and edit its Turkish and English text. Book values are Guide, Pic and Arduino. Book and chapter number together identify the page. Local copies override the bundled offline edition. A malformed page is reported in the reader.
 
 To sign in, choose YTÜ CORE on the welcome screen, sign in on the portal and paste its single-use code into the IDE within five minutes. The verified display name is kept until sign-out or application exit. The portal needs its Tunix routes and D1 migration 0015 deployed.
+
+### Windows launcher and PIC package view
+
+TunixLauncher checks successful Windows push builds on main and feature/device-lab-encyclopedia. It compares downloaded archives to the digest from GitHub and starts the newest installed IDE under %LOCALAPPDATA%/Tunix/RSCode. Previously installed versions remain usable offline. To build the network-only launcher, run go build -o TunixLauncher.exe ../launcher/main.go from rs-code on Windows.
+
+In the PIC simulator load a successful build, expand **3D PIC**, run or step, then click a package lead. Green denotes a simulated high level. Import a PADS ASCII netlist and enter the schematic reference (e.g. U1) to see the connected net and endpoints for a DIP pin. The firmware comes from the active build. Imported connections label probes; external components and Proteus VSM models are not simulated.

@@ -6,6 +6,7 @@ use std::{fs,path::{Path,PathBuf},time::Instant};
 mod project;
 mod highlight;
 mod learn;
+mod package_view;
 mod lab;
 mod account;
 mod intelligence;
@@ -49,11 +50,12 @@ enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,S
 #[derive(Clone,Copy)]
 enum CloseAction { Tab(usize), Exit }
 struct Suite {
+ package_view:package_view::View,
  debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,input:u8,sim_message:String,
  programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<suite::Job>,
  market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
 }
-impl Default for Suite{fn default()->Self{Self{debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,input:0,sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK4".into(),confirm_program:false,program_log:String::new(),program_job:None,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
+impl Default for Suite{fn default()->Self{Self{package_view:Default::default(),debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,input:0,sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK4".into(),confirm_program:false,program_log:String::new(),program_job:None,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains}
 struct Shell {
  panel:Panel,started:Instant,splash_done:bool,
@@ -852,6 +854,7 @@ impl Ide {
                     });
                     ui.label(format!("Breakpoints: {:?}",m.breakpoints));ui.label(format!("Stack: {:?}",m.stack));
                     ui.separator();
+                    ui.collapsing("3D PIC · Canlı pinler ve şema bağlantıları",|ui|self.suite.package_view.show(ui,m));
                     egui::Grid::new("gpio_state").striped(true).show(ui,|ui|{
                         for name in ["PORTA","PORTB","PORTC","PORTD"]{if let Some(a)=m.device.register(name){ui.strong(name);ui.monospace(format!("{:08b}",m.memory(a)));ui.label(format!("TRIS {:08b}",m.memory(a+128)));ui.end_row();}}
                     });
