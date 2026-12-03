@@ -22,7 +22,7 @@ fn small_inspector_keeps_navigation_visible_and_accepts_porta_input() {
     for label in ["RA0","RAM","3D PIC","Komut izi","Pinler"] {
         let p=labels[label];assert!(screen.contains(p));
         render(click(p,true));render(click(p,false));labels=render(vec![]);
-        assert!(screen.contains(labels["RS Debugger / Simulator"]));
+        assert!(screen.contains(labels["RS Simülasyon Stüdyosu"]));
     }
     assert_eq!(ide.suite.machine.unwrap().memory(5)&1,1);
 }
