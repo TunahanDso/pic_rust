@@ -87,3 +87,6 @@ See [safe PIC programming](docs/hardware-diagnostics.md). The new panel supersed
 ## Hardware Designer (v5.0.0-alpha.5)
 
 Project-local PIC16F887 design model, ERC, source generation, logical pin diagram, current budget, isolated virtual keypad tests, BOM and assembly report, open JSON/CSV exchange and opaque Proteus attachments. See [Hardware Designer](docs/hardware-designer.md). Physical validation remains pending.
+
+## v5.0.0-alpha.11 — complete new-project scaffold
+New Project asks for a parent folder and displays the resulting path and files before creation. It creates `<name>/<name>.trs`, `src/main.rs`, `build/`, `docs/README.md`, `hardware/README.md`, `README.md` and `.gitignore`; Arduino also gets `Cargo.toml` and `.cargo/config.toml`. PIC RustPIC does not require Cargo. The created manifest is reopened and the source editor is attached automatically. F5 produces the configured HEX, never a placeholder. No empty schematic is generated because an unconfigured circuit must not be treated as a validated design. Existing directories are never overwritten; incomplete I/O failures preserve files and report the path. Older projects remain compatible. The explorer lists existing scaffold files and actual output. Tests cover PIC and AVR layouts, reopen/build and no-overwrite.

@@ -80,7 +80,7 @@ struct Ide {
     settings:Settings, docs:Vec<Doc>, active:usize, next_id:u64,
     project:Option<Project>, files:Vec<PathBuf>, artifact:Option<Artifact>,
     logs:Vec<(String,bool)>, last_status:String,
-    new_project:bool, project_name:String, template:usize, new_target:String,
+    new_project:bool, project_name:String, template:usize, new_target:String, new_project_parent:Option<PathBuf>, new_project_error:Option<String>,
     editing_manifest:Option<Manifest>,
     close:Option<CloseAction>, allow_exit:bool,
     about:bool, search:bool, find:String, replacement:String, show_hex:bool,show_listing:bool,
@@ -102,7 +102,7 @@ impl Ide {
         let recovery_choices=recovery.as_ref().map(|r|r.available()).unwrap_or_default();
         let mut app=Self{recovery,recovery_choices,pages,page_errors,lab:Default::default(),start:Default::default(),settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
             logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
-            last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,new_target:rustpic::TARGET.into(),
+            last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,new_target:rustpic::TARGET.into(),new_project_parent:None,new_project_error:None,
             editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),hardware:hardware::View::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
         app.apply_theme(&cc.egui_ctx);
         if let Some(arg)=std::env::args_os().nth(1){
@@ -309,7 +309,7 @@ impl Ide {
         let tr=self.settings.turkish;
         let result:R<()>=match a{
             Action::NewFile=>{let code=if avr::is_avr(&self.selected_target){"// Rust module\n"}else{EMPTY};self.add_doc(None,code.into(),String::new());self.invalidate();Ok(())}
-            Action::NewProject=>{self.new_target=self.selected_target.clone();self.new_project=true;Ok(())}
+            Action::NewProject=>{self.new_target=self.selected_target.clone();self.new_project_error=None;self.new_project=true;Ok(())}
             Action::OpenFile=>{if let Some(p)=self.file_dialog().add_filter("Rust source",&["rs"]).pick_file(){self.open_doc(&p).map(|_|())}else{Ok(())}}
             Action::OpenProject=>{if let Some(p)=self.file_dialog().add_filter("Tunix Rust project",&["trs"]).pick_file(){self.load_project(&p)}else{Ok(())}}
             Action::CloseProject if self.hardware.dirty()=>{self.hardware.open=true;Err("Save or reload hardware draft before closing project".into())}
@@ -438,6 +438,13 @@ impl Ide {
                 ui.horizontal(|ui|{if tool(ui,Icon::Settings,t("Project settings","Proje ayarları"),true){action=Some(Action::ProjectSettings);}if tool(ui,Icon::Refresh,t("Refresh files","Dosyaları yenile"),true){action=Some(Action::Refresh);}});
                 ui.separator();
                 if ui.button(t("Hardware Designer","Donanım Tasarımcısı")).clicked(){action=Some(Action::Hardware);}
+                ui.collapsing(t("Project structure","Proje yapısı"),|ui|{
+                    let manifest=p.path.file_name().unwrap_or_default().to_string_lossy();
+                    if ui.small_button(format!("{manifest} · {}",t("settings","ayarlar"))).clicked(){action=Some(Action::ProjectSettings);}
+                    for dir in ["src","build","docs","hardware",".cargo"]{if p.root().join(dir).is_dir(){ui.monospace(format!("{dir}/"));}}
+                    for file in ["README.md",".gitignore","Cargo.toml",".cargo/config.toml","docs/README.md","hardware/README.md","hardware/schematic.json"]{if p.root().join(file).is_file(){ui.small(file);}}
+                    if p.root().join(&p.manifest.output).is_file(){ui.small(&p.manifest.output);if ui.small_button(t("Open output folder","Çıktı klasörünü aç")).clicked(){action=Some(Action::OpenOutput);}}else{ui.small(t("HEX generated after F5","HEX, F5 sonrası oluşturulur"));}
+                });
                 ui.label(RichText::new(t("SOURCE FILES","KAYNAKLAR")).strong());
                 egui::ScrollArea::vertical().max_height(280.0).show(ui,|ui|{
                     for path in &self.files{
@@ -595,7 +602,7 @@ impl Ide {
     fn dialogs(&mut self,ctx:&egui::Context){
         let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         if self.new_project{
-            let mut open=true;let mut create=false;
+            let mut open=true;let mut create=false;let mut choose_parent=false;
             egui::Window::new(t("Create a new project","Yeni proje oluştur")).open(&mut open).collapsible(false).default_width(540.0).resizable(true).show(ctx,|ui|{
                 ui.heading(t("Target platform","Hedef platform"));ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui|{
@@ -613,15 +620,26 @@ impl Ide {
                 if avr::is_avr(&self.new_target){ui.label("LED Blink (Rust / no_std / Cargo)");ui.small("ATmega328P • 16 MHz • D13 / PB5");}
                 else{egui::ComboBox::from_id_salt("template").selected_text(template_name(self.template,tr)).show_ui(ui,|ui|{for i in 0..TEMPLATES.len(){ui.selectable_value(&mut self.template,i,template_name(i,tr));}});ui.small("XT 4 MHz / RustPIC");}
                 ui.separator();
-                ui.label(t("A new project folder will be created in the selected location.","Seçilen konumda yeni proje klasörü oluşturulur."));
+                ui.strong(t("Project location","Proje konumu"));
+                ui.horizontal_wrapped(|ui|{ui.label(self.new_project_parent.as_ref().map(|p|p.display().to_string()).unwrap_or_else(||t("No location selected","Henüz konum seçilmedi").into()));if ui.button(t("Choose parent folder","Üst klasörü seç")).clicked(){choose_parent=true;}});
+                if let Some(parent)=&self.new_project_parent{ui.small(parent.join(&self.project_name).display().to_string());}
+                ui.separator();ui.strong(t("Automatically created files","Otomatik oluşturulacak dosyalar"));
+                ui.group(|ui|{for item in Project::scaffold_layout(&self.new_target,&self.project_name){ui.monospace(item);}ui.small(format!("build/{}.hex — {}",self.project_name,t("after successful F5 build","başarılı F5 derlemesinden sonra")));});
+                if let Some(e)=&self.new_project_error{ui.colored_label(Color32::LIGHT_RED,localization::message(e,tr));}
                 let compatible=avr::is_avr(&self.new_target)||match self.template{5=>self.new_target=="pic16f887",3|4=>rustpic::device_info(&self.new_target).is_some_and(|d|d.port_d),_=>true};
                 if !compatible{ui.label(RichText::new(if self.template==5{t("Select PIC16F887 for this lab.","Bu deney için PIC16F887 seç.")}else{t("Calculator template requires PORTD; choose a 40-pin target.","Hesap makinesi şablonu PORTD gerektirir; 40 pinli hedef seç.")}).color(Color32::LIGHT_RED));}
-                create=ui.add_enabled(project::valid_name(&self.project_name)&&compatible,egui::Button::new(t("Choose folder and create","Klasörü seç ve oluştur"))).clicked();
+                let collision=self.new_project_parent.as_ref().is_some_and(|p|p.join(&self.project_name).exists());
+                if collision{ui.colored_label(Color32::LIGHT_RED,t("Project folder already exists; choose another name or location.","Proje klasörü zaten var; başka ad veya konum seç."));}
+                create=ui.add_enabled(project::valid_name(&self.project_name)&&compatible&&self.new_project_parent.is_some()&&!collision,egui::Button::new(t("Create and open project","Projeyi oluştur ve aç"))).clicked();
             });
             if !open{self.new_project=false;}
-            if create{if let Some(parent)=FileDialog::new().pick_folder(){
-                let result=Project::create_target(&parent,&self.project_name,if avr::is_avr(&self.new_target){avr::BLINK}else{TEMPLATES[self.template].1},&self.new_target).and_then(|p|self.attach_project(p));
-                match result{Ok(())=>self.new_project=false,Err(e)=>self.log(e,true)}
+            if choose_parent{let mut dialog=FileDialog::new();if let Some(p)=&self.new_project_parent{dialog=dialog.set_directory(p);}if let Some(p)=dialog.pick_folder(){self.new_project_parent=Some(p);self.new_project_error=None;}}
+            if create{if let Some(parent)=self.new_project_parent.clone(){
+                if self.hardware.dirty(){self.hardware.open=true;self.new_project_error=Some("Save or reload hardware draft before changing project".into());}
+                else{
+                    let result=Project::create_target(&parent,&self.project_name,if avr::is_avr(&self.new_target){avr::BLINK}else{TEMPLATES[self.template].1},&self.new_target).and_then(|p|self.attach_project(p));
+                    match result{Ok(())=>{self.new_project=false;self.new_project_error=None;self.log(t("Project scaffold created; main.rs opened. F5 creates HEX.","Proje yapısı oluşturuldu; main.rs açıldı. F5 ile HEX üret."),false);},Err(e)=>{self.new_project_error=Some(e.clone());self.log(e,true);}}
+                }
             }}
         }
         if let Some(mut m)=self.editing_manifest.take(){

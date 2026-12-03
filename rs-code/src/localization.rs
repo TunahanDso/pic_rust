@@ -1,5 +1,7 @@
 //! Presentation-only localization. Raw diagnostics remain unchanged for parsers and reports.
 const EXACT:&[(&str,&str)]=&[
+("Save or reload hardware draft before changing project","Proje değiştirmeden önce donanım taslağını kaydet veya yeniden yükle."),
+
 ("Device Erased...","Cihaz belleği silindi."),
 ("Erasing...","Bellek siliniyor..."),
 ("Erase successful","Silme başarılı."),
@@ -124,6 +126,10 @@ const EXACT:&[(&str,&str)]=&[
 ("=== Explicit erase ===","=== Onaylı bellek silme ===")
 ];
 const PREFIX:&[(&str,&str)]=&[
+("Project folder already exists: ","Proje klasörü zaten var: "),
+("Cannot create project folder: ","Proje klasörü oluşturulamadı: "),
+("Project creation incomplete at ","Proje oluşturma tamamlanamadı; konum: "),
+
 ("IPECMD not found: ","IPECMD bulunamadı: "),
 ("IPECMD launch failed: ","IPECMD başlatılamadı: "),
 ("IPECMD wait error: ","IPECMD bekleme hatası: "),
