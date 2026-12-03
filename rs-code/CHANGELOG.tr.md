@@ -1,0 +1,33 @@
+# Sürüm geçmişi
+
+## 4.0.0-beta.1
+
+Yerel u8 dizilerine ve yapı alanlarına yazılabilir. Derleme sonrası RAM kullanımı görüntülenebilir. Başlangıç merkezi kesilen oturumdaki kaydedilmemiş taslakları geri açabilir. Linux x86_64 için paketleme eklendi.
+
+Sabit u8 tablolarında 1–64 değer ve sınır denetimli indeksleme desteklenir.
+
+Yardımcı fonksiyonlar en fazla üç değişmez u8 parametresi alabilir. Argümanlar soldan sağa değerlendirilir.
+
+PIC16F887 için Deney 6 motor şablonu eklendi. Timer2 komut çevrimleriyle ilerliyor. CCP2 görev oranı periyot sınırında yükleniyor ve RC1 pinine yansıyor. Pinler panelinde darbe genişliği, görev oranı ve dalga görünümü var. Girişlerde basılı tutma veya tıklayarak seviye değiştirme seçilebilir.
+
+Başlangıç merkezinden çevrimdışı sürüm geçmişi açılabilir. Pencere başlığı ve dağıtım paketinin adı IDE sürümünü izler. Motor ve programlayıcı için fiziksel kabul testleri bekleniyor.
+
+## 3.0.0-rc.1
+
+Arduino Uno ve klasik Nano projeleri, ayarlar ve güncelleme merkezi eklendi. Bu sürümün geliştirme paketlerinde Windows launcher, seri monitör, 3D PIC ve şema bağlantıları, dosya tabanlı ansiklopedi ve sekmeli simülatör kullanıma girdi.
+
+## 2.0.0-rc.1
+
+PIC komut simülatörü, PICkit programlama köprüsü ve çok sayfalı program desteği eklendi.
+
+## 1.0.0-rc.1
+
+Dokuz PIC16 hedef profili, çok dosyalı projeler, komut listesi ve hedefe göre tanı eklendi.
+
+## 0.2.0
+
+Türkçe ve İngilizce eğitim merkezi, komut paleti ve odak modu eklendi.
+
+## 0.1.0
+
+İlk masaüstü editörü ve Windows paketi.

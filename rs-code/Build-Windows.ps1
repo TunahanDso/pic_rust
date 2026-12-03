@@ -10,6 +10,7 @@ try {
     Copy-Item README.md dist/README.md -Force
     Copy-Item lessons dist -Recurse -Force
     Copy-Item docs dist/docs -Recurse -Force
-    Compress-Archive -Path dist/RSCode.exe,dist/README.md,dist/docs,dist/lessons -DestinationPath dist/RSCode-v3.0.0-rc.1-windows.zip -Force
+    $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+    Compress-Archive -Path dist/RSCode.exe,dist/README.md,dist/docs,dist/lessons -DestinationPath "dist/RSCode-v$version-windows.zip" -Force
     Write-Host "Portable EXE: $PSScriptRoot\dist\RSCode.exe"
 } finally { Pop-Location }

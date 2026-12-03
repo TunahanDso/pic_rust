@@ -8,6 +8,7 @@ mod highlight;
 mod learn;
 mod package_view;
 mod lab;
+mod recovery;
 mod icons;
 #[cfg(test)] mod inspector_tests;
 use icons::{button as tool, Icon};
@@ -26,9 +27,9 @@ const ARITH:&str=include_str!("../../examples/arithmetic/main.rs");
 const JHD:&str=include_str!("../../examples/calculator_jhd/main.rs");
 const PCF:&str=include_str!("../../examples/calculator/main.rs");
 const EMPTY:&str="fn main() {\n    loop {\n        // Your code here\n    }\n}\n";
-const TEMPLATES:[(&str,&str);5]=[("Empty",EMPTY),("GPIO Blink",BLINK),("Arithmetic",ARITH),("Calculator - JHD I2C",JHD),("Calculator - PCF8574 I2C",PCF)];
+const TEMPLATES:[(&str,&str);6]=[("Empty",EMPTY),("GPIO Blink",BLINK),("Arithmetic",ARITH),("Calculator - JHD I2C",JHD),("Calculator - PCF8574 I2C",PCF),("Experiment 6 · PWM motor",include_str!("../../examples/experiment6/main.rs"))];
 fn template_name(i:usize,tr:bool)->&'static str{
-    if tr{["Boş proje","GPIO LED yakıp söndürme","Aritmetik","Hesap makinesi - JHD I2C","Hesap makinesi - PCF8574 I2C"][i]}else{TEMPLATES[i].0}
+    if tr{["Boş proje","GPIO LED yakıp söndürme","Aritmetik","Hesap makinesi - JHD I2C","Hesap makinesi - PCF8574 I2C","Deney 6 · PWM motor"][i]}else{TEMPLATES[i].0}
 }
 const ACCENT:Color32=Color32::from_rgb(74,169,224);
 fn loc<'a>(turkish:bool,en:&'a str,tr:&'a str)->&'a str { if turkish {tr}else{en} }
@@ -54,11 +55,11 @@ enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,S
 enum CloseAction { Tab(usize), Exit }
 struct Suite {
  package_view:package_view::View,
- debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,inspector:usize,input_port:usize,inputs:[u8;4],sim_message:String,
+ debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,momentary:bool,inspector:usize,input_port:usize,inputs:[u8;4],sim_message:String,
  programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<suite::Job>,
  market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
 }
-impl Default for Suite{fn default()->Self{Self{package_view:Default::default(),debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK4".into(),confirm_program:false,program_log:String::new(),program_job:None,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
+impl Default for Suite{fn default()->Self{Self{package_view:Default::default(),debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK4".into(),confirm_program:false,program_log:String::new(),program_job:None,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains}
 struct Shell {
  panel:Panel,errors_only:bool,
@@ -70,6 +71,7 @@ struct Shell {
 impl Default for Shell{fn default()->Self{Self{panel:Panel::Workspace,errors_only:false,update_job:None,update_info:None,update_status:String::new(),avr_job:None,avr_hex:None,avr_content:None,avr_stale:false,trust_open:false,upload_open:false,upload_confirm:false,serial_port:"COM3".into(),old_bootloader:false,upload_job:None,upload_log:String::new(),tool_job:None,tool_log:String::new()}}}
 
 struct Ide {
+    recovery:Option<recovery::Recovery>, recovery_choices:Vec<PathBuf>,
     pages:Vec<learn::Lesson>, page_errors:Vec<String>, lab:lab::Lab, start:start_center::Start,
     settings:Settings, docs:Vec<Doc>, active:usize, next_id:u64,
     project:Option<Project>, files:Vec<PathBuf>, artifact:Option<Artifact>,
@@ -91,7 +93,9 @@ impl Ide {
         settings.extensions.retain(|e|e.id!="tunix-core"&&e.validate().is_ok());
         let turkish=settings.turkish;
         let (pages,page_errors)=learn::load();
-        let mut app=Self{pages,page_errors,lab:Default::default(),start:Default::default(),settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
+        let recovery=recovery::Recovery::open().ok();
+        let recovery_choices=recovery.as_ref().map(|r|r.available()).unwrap_or_default();
+        let mut app=Self{recovery,recovery_choices,pages,page_errors,lab:Default::default(),start:Default::default(),settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
             logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
             last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,new_target:rustpic::TARGET.into(),
             editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
@@ -310,7 +314,7 @@ impl Ide {
             Action::About=>{self.about=true;Ok(())}
             Action::Guide=>{self.show_book(Book::Guide);Ok(())}
             Action::Course=>{self.show_book(Book::Pic);Ok(())}
-            Action::Home=>{self.start.account=false;self.shell.panel=Panel::Workspace;self.home=true;self.book=None;Ok(())}
+            Action::Home=>{self.start.page=start_center::Page::Projects;self.shell.panel=Panel::Workspace;self.home=true;self.book=None;Ok(())}
             Action::Focus=>{self.settings.focus=!self.settings.focus;Ok(())}
             Action::ToggleLanguage=>{self.settings.turkish=!self.settings.turkish;Ok(())}
             Action::OpenOutput=>self.open_output(),
@@ -459,7 +463,7 @@ impl Ide {
                 if ui.small_button(t("Clear","Temizle")).clicked(){self.logs.clear();}
                 if ui.small_button(t("Copy","Kopyala")).clicked(){ctx.copy_text(self.logs.iter().map(|x|x.0.as_str()).collect::<Vec<_>>().join("\n"));}
                 if let Some(a)=&self.artifact{
-                    ui.separator();ui.label(format!("{} | {} {} | {} ms",a.name,a.build.words,t("words","sözcük"),a.elapsed_ms));
+                    ui.separator();ui.label(format!("{} · {} {} · {} ms · Bank 0 RAM {}/80 B",a.name,a.build.words,t("words","sözcük"),a.elapsed_ms,a.build.bank_zero_slots));
                     ui.checkbox(&mut self.show_hex,t("HEX preview","HEX önizleme"));
                 }
             });
@@ -597,8 +601,8 @@ impl Ide {
                 else{egui::ComboBox::from_id_salt("template").selected_text(template_name(self.template,tr)).show_ui(ui,|ui|{for i in 0..TEMPLATES.len(){ui.selectable_value(&mut self.template,i,template_name(i,tr));}});ui.small("XT 4 MHz / RustPIC");}
                 ui.separator();
                 ui.label(t("A new project folder will be created in the selected location.","Seçilen konumda yeni proje klasörü oluşturulur."));
-                let compatible=avr::is_avr(&self.new_target)||self.template<3||rustpic::device_info(&self.new_target).is_some_and(|d|d.port_d);
-                if !compatible{ui.label(RichText::new(t("Calculator template requires PORTD; choose a 40-pin target.","Hesap makinesi şablonu PORTD gerektirir; 40 pinli hedef seç.")).color(Color32::LIGHT_RED));}
+                let compatible=avr::is_avr(&self.new_target)||match self.template{5=>self.new_target=="pic16f887",3|4=>rustpic::device_info(&self.new_target).is_some_and(|d|d.port_d),_=>true};
+                if !compatible{ui.label(RichText::new(if self.template==5{t("Select PIC16F887 for this lab.","Bu deney için PIC16F887 seç.")}else{t("Calculator template requires PORTD; choose a 40-pin target.","Hesap makinesi şablonu PORTD gerektirir; 40 pinli hedef seç.")}).color(Color32::LIGHT_RED));}
                 create=ui.add_enabled(project::valid_name(&self.project_name)&&compatible,egui::Button::new(t("Choose folder and create","Klasörü seç ve oluştur"))).clicked();
             });
             if !open{self.new_project=false;}
@@ -835,19 +839,21 @@ impl Ide {
                     });
                     ui.separator();
                     egui::ScrollArea::both().id_salt(("inspector_body",self.suite.inspector)).auto_shrink([false,false]).show(ui,|ui|{
+                    if self.suite.momentary && self.suite.inspector!=0 {self.suite.inputs=[0;4];for port in 5..=8{let _=m.input(port,0);}}
                     match self.suite.inspector{
                     0=>{
                         ui.horizontal_wrapped(|ui|{
                             ui.label(t("Input port","Giriş portu"));
                             for (i,name) in ["PORTA","PORTB","PORTC","PORTD"].iter().enumerate(){if m.device.register(name).is_some(){ui.selectable_value(&mut self.suite.input_port,i,*name);}}
                         });
+                        if ui.checkbox(&mut self.suite.momentary,t("Hold to press","Basılı tut")).changed() || self.suite.momentary {self.suite.inputs=[0;4];}
                         let port=self.suite.input_port;
                         if port==3&&!m.device.port_d{self.suite.input_port=0;}
                         let port=self.suite.input_port;
                         let a=5+port as u16;
                         ui.horizontal_wrapped(|ui|{
                             for bit in 0..8{let mask=1<<bit;let pin=format!("R{}{}",(b'A'+port as u8)as char,bit);
-                                if ui.add_enabled(m.memory(a+128)&mask!=0,egui::Button::new(pin).selected(self.suite.inputs[port]&mask!=0)).on_hover_text(t("Click to toggle input level","Giriş seviyesini değiştirmek için tıkla")).clicked(){self.suite.inputs[port]^=mask;}
+                                let response=ui.add_enabled(m.memory(a+128)&mask!=0,egui::Button::new(pin).selected(self.suite.inputs[port]&mask!=0)).on_hover_text(t("Click to toggle input level","Giriş seviyesini değiştirmek için tıkla"));if self.suite.momentary{if response.is_pointer_button_down_on(){self.suite.inputs[port]|=mask;}}else if response.clicked(){self.suite.inputs[port]^=mask;}
                             }
                         });
                         for (i,&v) in self.suite.inputs.iter().enumerate(){let _=m.input(5+i as u16,v);}
@@ -858,7 +864,17 @@ impl Ide {
                         });
                         ui.collapsing(t("Peripheral registers","Çevre birimi yazmaçları"),|ui|{
                            for name in ["CCPR2L","CCP2CON","PR2","T2CON"]{if let Some(a)=m.device.register(name){ui.monospace(format!("{name:8}  {:3}",m.memory(a)));}}
-                           ui.weak(t("Register values only. PWM waveform is not simulated.","Yazmaç değerleri gösterilir. PWM dalga biçimi simüle edilmez."));
+                           if let Some((period,high,level))=m.ccp2_pwm(){
+                                ui.monospace(format!("RC1  {} Hz   {:.1}%   HIGH {:.2} µs   {}",1_000_000./period as f32,100.*high/period as f32,high,if level{"HIGH"}else{"LOW"}));
+                                let (rect,_)=ui.allocate_exact_size(egui::vec2(280.,40.),egui::Sense::hover());
+                                let width=rect.width()/2.;
+                                for n in 0..2{let x=rect.left()+width*n as f32;let edge=x+width*high/period as f32;
+                                    let top=rect.top()+5.;let low=rect.bottom()-5.;let stroke=egui::Stroke::new(2_f32,ACCENT);
+                                    if high>0.{ui.painter().line_segment([egui::pos2(x,top),egui::pos2(edge,top)],stroke);}
+                                    if high<period as f32{ui.painter().line_segment([egui::pos2(edge,low),egui::pos2(x+width,low)],stroke);}
+                                    if high>0.&&high<period as f32{for xx in [x,edge]{ui.painter().line_segment([egui::pos2(xx,low),egui::pos2(xx,top)],stroke);}}
+                                }
+                           }
                         });
                     }
                     1=>self.suite.package_view.show(ui,m),
@@ -1082,7 +1098,9 @@ impl Ide {
 
 }
 impl eframe::App for Ide{
+    fn auto_save_interval(&self)->std::time::Duration{std::time::Duration::from_secs(10)}
     fn save(&mut self,storage:&mut dyn eframe::Storage){
+        if let Some(r)=&self.recovery{if let Err(e)=r.write(&self.docs,self.allow_exit){self.log(e.to_string(),true);}}
         if let Ok(s)=serde_json::to_string(&self.settings){storage.set_string("rs-code-settings",s);}
     }
     fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
@@ -1119,6 +1137,6 @@ impl eframe::App for Ide{
     }
 }
 fn main()->eframe::Result<()>{
-    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1280.0,800.0]).with_min_inner_size([850.0,560.0]),..Default::default()};
-    eframe::run_native("Tunix RS Code 3",options,Box::new(|cc|Ok(Box::new(Ide::new(cc)))))
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_app_id("Tunix RS Code 3").with_inner_size([1280.0,800.0]).with_min_inner_size([850.0,560.0]),..Default::default()};
+    eframe::run_native(&format!("Tunix RS Code {IDE_VERSION}"),options,Box::new(|cc|Ok(Box::new(Ide::new(cc)))))
 }

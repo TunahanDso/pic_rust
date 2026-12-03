@@ -1,8 +1,20 @@
 # Changelog
 
+## 4.0.0-beta.1
+
+Local byte arrays and struct fields support mutation. The IDE reports RAM usage and can recover unsaved drafts after interruption. Linux x86_64 packaging is available in CI.
+
+Read-only u8 lookup tables support 1–64 literal entries and checked indexing.
+
+Helpers accept up to three immutable u8 parameters, including nested calls in argument position.
+
+PIC16F887 Experiment 6 is now a project template. The simulator advances Timer2 on instruction cycles, latches CCP2 duty at the period boundary and drives RC1. The pin inspector shows the active pulse width, duty and period waveform. Choose hold or latched input for the RA buttons.
+
+The start center now includes an offline release history. The window title and distribution package use the IDE version. Physical motor and programmer acceptance are pending.
+
 ## 3.0.0-rc.1
 
-Modern startup and workspace shell, eight themes, settings and release update center, toolchain probes, Arduino Uno R3/Nano Classic Cargo projects, ELF to HEX conversion and AVRDUDE bridge. Experimental AVR validation.
+Modern startup and workspace shell, eight themes, settings and release update center, toolchain probes, Arduino Uno R3/Nano Classic Cargo projects, ELF to HEX conversion and AVRDUDE bridge. Experimental AVR validation. Subsequent preview builds added the Windows launcher, serial monitor, 3D package/netlist probes, file-based lessons and tabbed inspector.
 
 ## 2.0.0-rc.1
 

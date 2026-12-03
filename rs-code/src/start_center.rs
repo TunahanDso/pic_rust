@@ -1,9 +1,12 @@
 use crate::{loc, Action, Ide, ACCENT, IDE_VERSION};
 use eframe::egui::{self, Color32, RichText};
 
+#[derive(Default,PartialEq,Clone,Copy)]
+pub(super) enum Page { #[default] Projects, Account, Notes }
+
 #[derive(Default)]
 pub(super) struct Start {
-    pub account: bool,
+    pub page: Page,
     filter: String,
 }
 impl Ide {
@@ -12,6 +15,7 @@ impl Ide {
         let t = |en, tr_text| loc(tr, en, tr_text);
         let mut action = None;
         let mut open = None;
+        let mut recover=None;
         egui::SidePanel::left("start_navigation")
             .exact_width(208.)
             .resizable(false)
@@ -21,12 +25,13 @@ impl Ide {
                 ui.label(RichText::new("Tunix").strong().size(32.).color(ACCENT));
                 ui.label(RichText::new("RS Code").size(20.));
                 ui.add_space(32.);
-                ui.selectable_value(&mut self.start.account, false, t("Projects", "Projeler"));
+                ui.selectable_value(&mut self.start.page, Page::Projects, t("Projects", "Projeler"));
                 ui.selectable_value(
-                    &mut self.start.account,
-                    true,
+                    &mut self.start.page,
+                    Page::Account,
                     t("YTÜ CORE account", "YTÜ CORE hesabı"),
                 );
+                ui.selectable_value(&mut self.start.page,Page::Notes,t("Release notes","Sürüm notları"));
                 ui.separator();
                 for (label, a) in [
                     (t("Learning center", "Eğitim merkezi"), Action::Guide),
@@ -45,7 +50,13 @@ impl Ide {
         egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).inner_margin(28)).show(ctx,|ui|{
           egui::ScrollArea::vertical().show(ui,|ui|{
             ui.add_space(12.);
-            if self.start.account {
+            if self.start.page==Page::Notes {
+                ui.heading(t("Release notes","Sürüm notları"));
+                let notes=if tr{include_str!("../CHANGELOG.tr.md")}else{include_str!("../CHANGELOG.md")};
+                for line in notes.lines(){if let Some(heading)=line.strip_prefix("## "){ui.add_space(12.);ui.separator();ui.heading(heading);}else if !line.starts_with('#')&&!line.is_empty(){ui.label(line);}}
+                return
+            }
+            if self.start.page==Page::Account {
                 ui.label(RichText::new(t("Account","Hesap")).size(32.).strong());
                 ui.add_space(20.);
                 egui::Frame::group(ui.style()).inner_margin(20).show(ui,|ui|{
@@ -61,7 +72,7 @@ impl Ide {
                     });
                 });
                 ui.add_space(16.);
-                if ui.button(t("Continue as guest","Misafir olarak devam et")).clicked(){self.start.account=false;}
+                if ui.button(t("Continue as guest","Misafir olarak devam et")).clicked(){self.start.page=Page::Projects;}
                 return
             }
             ui.label(RichText::new(t("Start a project","Proje başlangıcı")).size(32.).strong());
@@ -72,6 +83,10 @@ impl Ide {
                 ui.menu_button(t("Source file","Kaynak dosyası"),|ui|{for (label,a) in [(t("New file","Yeni dosya"),Action::NewFile),(t("Open file…","Dosya aç…"),Action::OpenFile)]{if ui.button(label).clicked(){action=Some(a);ui.close_menu();}}});
                 if !self.docs.is_empty() && ui.button(t("Resume editing","Editöre dön")).clicked(){self.home=false;}
             });
+            if !self.recovery_choices.is_empty(){
+                ui.add_space(18.);ui.heading(t("Recover unsaved work","Kaydedilmemiş çalışmayı kurtar"));
+                for (i,path) in self.recovery_choices.iter().enumerate(){if ui.button(format!("{} {}",t("Restore session","Oturumu geri yükle"),i+1)).clicked(){recover=Some(path.clone());}}
+            }
             ui.add_space(32.);ui.heading(t("Recent projects","Son projeler"));
             if self.settings.recent.is_empty(){ui.add_space(10.);ui.weak(t("Projects you open will appear here.","Açtığın projeler burada listelenecek."));}
             else{
@@ -88,6 +103,18 @@ impl Ide {
             if self.logs.last().is_some_and(|x|x.1){ui.colored_label(ui.visuals().error_fg_color,&self.last_status);}
           });
         });
+        if let Some(path)=recover {
+            let result=(||->std::io::Result<()>{
+                let _lock=crate::recovery::Recovery::claim(&path)?;
+                let snapshot=path.join("drafts.json");
+                let drafts:Vec<crate::recovery::Draft>=serde_json::from_reader(std::fs::File::open(&snapshot)?)?;
+                for draft in drafts{self.add_doc(None,draft.text,String::new());self.log(format!("{} · {}",t("Restored","Kurtarıldı"),draft.name),false);}
+                self.invalidate();
+                if let Some(r)=&self.recovery{r.write(&self.docs,false)?;std::fs::remove_file(snapshot)?;}
+                Ok(())
+            })();
+            if let Err(e)=result{self.log(e.to_string(),true);}else{self.recovery_choices.retain(|p|p!=&path);}
+        }
         if let Some(path) = open {
             if let Err(e) = self.load_project(&path) {
                 self.log(e, true);
