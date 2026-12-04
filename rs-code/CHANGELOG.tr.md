@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.25
+
+Açık geçersiz sıfır/bir cihaz kimliği bildirimi için tek oturumluk deneysel programlama onayı. Normal kimlik ve -OV denetimleri varsayılan kalır. Diğer elektrik, yanlış model ve araç hataları engeller. Açık yazma başarısı varsa bağımsız doğrulama denenir; doğrulanmamış kimlik başarılı oturum veya resetten çıkarma üretmez. Otomatik tekrar yok.
+
 ## 5.0.0-alpha.24
 
 Yalnız firmware programlama artık besleme seçimini kısıtlamaz veya mod değişiminde seçilen beslemeyi sıfırlamaz. PICkit 3 ve harici besleme mevcut programlayıcı elektrik kontrollerini kullanır. Firmware hazır olma durumu besleme uygunluğundan ayrıdır; izole düşük akımlı hedef onayı, gerilim, ICSP, HEX ve bağımsız doğrulama korunur.

@@ -54,7 +54,7 @@ fn firmware_only_project_build_preserves_invalid_schematic_and_allows_both_power
     assert!(ide.firmware_only_ready());
     ide.suite.program_tool_power=true;
     assert!(ide.firmware_only_ready());
-    let req=programmer::Request{exe:PathBuf::new(),tool:"PK3".into(),target:"pic16f887".into(),mode:programmer::Mode::Program,hex:None,voltage:String::new(),tool_power:true,setpoint:"4.75".into(),low_load:false,wiring:true,confirmed:true,release:false};
+    let req=programmer::Request{exe:PathBuf::new(),tool:"PK3".into(),target:"pic16f887".into(),mode:programmer::Mode::Program,hex:None,voltage:String::new(),tool_power:true,setpoint:"4.75".into(),low_load:false,wiring:true,confirmed:true,release:false,experimental_id:false};
     assert!(programmer::electrical_check(&req).is_err());
     let req=programmer::Request{low_load:true,..req};
     assert!(programmer::electrical_check(&req).is_ok());

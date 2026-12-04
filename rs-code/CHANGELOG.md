@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.25
+
+Opt-in, single-session experimental programming on explicit invalid all-zero/all-one device ID reports. Normal identity and -OV controls remain default. Other electrical, wrong-model, and tool errors block. An independent verify is attempted only on explicit programming success; unverified identity never produces a successful session or reset release. No automatic retries.
+
 ## 5.0.0-alpha.24
 
 Firmware-only programming no longer restricts supply selection or resets the selected supply when switching modes. PICkit 3 and external power both use the existing programmer electrical checks. Schematic-independent firmware readiness is separate from power eligibility; isolated low-current target confirmation, voltage checks, ICSP, HEX and independent verification remain required.

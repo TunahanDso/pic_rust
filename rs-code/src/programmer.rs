@@ -6,7 +6,7 @@ type R<T>=Result<T,String>;
 pub enum Mode { Discover, Diagnose, Program, Verify, Erase, Read, BlankCheck }
 impl Mode {pub fn writes(self)->bool{matches!(self,Self::Program|Self::Erase)}}
 #[derive(Clone,Debug)]
-pub struct Request {pub exe:PathBuf,pub tool:String,pub target:String,pub mode:Mode,pub hex:Option<String>,pub voltage:String,pub tool_power:bool,pub setpoint:String,pub low_load:bool,pub wiring:bool,pub confirmed:bool,pub release:bool}
+pub struct Request {pub exe:PathBuf,pub tool:String,pub target:String,pub mode:Mode,pub hex:Option<String>,pub voltage:String,pub tool_power:bool,pub setpoint:String,pub low_load:bool,pub wiring:bool,pub confirmed:bool,pub release:bool,pub experimental_id:bool}
 #[derive(Clone,Debug)]
 pub struct Report{pub mode:Mode,pub ok:bool,pub summary:String,pub log:String,pub elapsed_ms:u128}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -258,6 +258,33 @@ fn require_clean(o:&Output)->R<()>{
  if !o.success{return Err(format!("IPECMD exit {:?}; inspect output. No operation success asserted.",o.code));}Ok(())
 }
 // IPECMD 6.20 returns 50 for informational tool listing, even when a tool is present.
+// Accept only the exact documented IPE invalid-ID warning for all-zero/all-one
+// reads. Do not suppress any wrong-model or unrelated communication/power fault.
+fn unreadable_id_only(output:&str,preflight:bool)->Option<String>{
+ let mut warning=false;let mut rest=String::new();
+ for line in output.lines(){
+  let l=line.trim().to_ascii_lowercase();
+  if ["0x0","0x0000","0x3fff"].iter().any(|id|l==format!("target device id ({id}) is an invalid device id. please check your connections to the target device.")){
+   warning=true;continue;
+  }
+  if preflight&&l=="operation failed"{continue;}
+  if (l.contains("device id")||l.contains("deviceid")||l.starts_with("target device "))&&!l.contains("revision"){return None;}
+  rest.push_str(line);rest.push('\n');
+ }
+ if !warning||power_error(output).is_some()||fail_reason(&rest).is_some()||rest.to_ascii_lowercase().contains("could not detect target voltage"){return None;}
+ Some(rest)
+}
+fn experimental_clean(o:&Output,target:&str)->R<()>{
+ if let Some(rest)=unreadable_id_only(&o.text,false){
+  let filtered=Output{success:o.success,code:o.code,text:rest};return require_clean(&filtered);
+ }
+ require_clean(o)?;
+ // Any positive identity evidence must still agree with the selected model.
+ if o.text.lines().any(|line|{let l=line.to_ascii_lowercase();(l.contains("device id")&&!l.contains("revision")&&!l.contains("expected"))||l.trim().starts_with("target device ")&&l.trim().ends_with(" found.")}){
+  identity_evidence(&o.text,target)?;
+ }
+ Ok(())
+}
 fn discovery_serial(o:&Output,tool:&str)->R<String>{
  if let Some((title,advice))=fail_reason(&o.text){return Err(format!("{title}: {advice}"));}
  if !o.success && !(o.code==Some(50)&&o.text.lines().any(|l|l.trim().eq_ignore_ascii_case("Available Tool List"))){return Err(format!("IPECMD discovery exit {:?}; inspect output.",o.code));}
@@ -327,8 +354,15 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  if let Some(flag)=power_arg{common.push(flag);}
  phase(tx,Phase::Identity,false);
  let mut args=common.clone();args.push("-I".into());
- let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;require_clean(&id)?;
- let identity=identity_evidence(&id.text,&req.target)?;append(log,tx,&identity);evidence(tx,Evidence::Identity(identity));phase(tx,Phase::Identity,true);
+ let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;
+ let mut experimental=false;
+ if req.mode==Mode::Program&&req.experimental_id&&req.confirmed&&(id.success||id.code==Some(1))&&unreadable_id_only(&id.text,true).is_some(){
+  experimental=true;
+  append(log,tx,"EXPERIMENTAL: physical ID unreadable; operator authorized one write attempt without -OV. Identity is NOT verified. No reset release.");
+ }else{
+  require_clean(&id)?;
+  let identity=identity_evidence(&id.text,&req.target)?;append(log,tx,&identity);evidence(tx,Evidence::Identity(identity));phase(tx,Phase::Identity,true);
+ }
  if req.mode==Mode::Diagnose{return Ok(if req.tool_power{"Programmer and device ID passed. No memory write requested. PICkit/IPECMD manages target power; no independent numeric VDD measurement is implied. Manual measurement optional.".into()}else{"Programmer and device ID passed. No memory write requested. External supply measurement is operator-reported.".into()});}
  if req.mode==Mode::Read{
   phase(tx,Phase::Read,false);
@@ -366,17 +400,20 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  let mut args=common.clone();args.push(format!("-F{}",path.display()));
  if req.mode==Mode::Program{
   phase(tx,Phase::Program,false);
-  args.push("-OV".into());args.push("-M".into());let o=step(&exe,args,180,"Program (may erase flash and EEPROM)",log,tx)?;require_clean(&o)?;
+  if !experimental{args.push("-OV".into());}args.push("-M".into());
+  let o=step(&exe,args,180,if experimental{"Experimental write attempt (identity unverified; may erase flash and EEPROM)"}else{"Program (may erase flash and EEPROM)"},log,tx)?;
+  if experimental{experimental_clean(&o,&req.target)?;}else{require_clean(&o)?;}
   if !markers(&o.text,Mode::Program){return Err("Programming result ambiguous; separate verification not started. Inspect output.".into());}
   if o.text.lines().any(|l|l.trim().eq_ignore_ascii_case("Device Erased...")){phase(tx,Phase::Erase,true);}
   phase(tx,Phase::Program,true);
  }
  phase(tx,Phase::Verify,false);
- let mut args=common;args.push(format!("-F{}",path.display()));args.push("-Y".into());if req.release{args.push("-OL".into());evidence(tx,Evidence::ResetRequested);}
- let o=step(&exe,args,120,"Independent memory verification",log,tx)?;require_clean(&o)?;
+ let mut args=common;args.push(format!("-F{}",path.display()));args.push("-Y".into());if req.release&&!experimental{args.push("-OL".into());evidence(tx,Evidence::ResetRequested);}
+ let o=step(&exe,args,120,"Independent memory verification",log,tx)?;if experimental{experimental_clean(&o,&req.target)?;}else{require_clean(&o)?;}
  if !markers(&o.text,Mode::Verify){return Err("No explicit verification success marker; target state unknown. Do not claim verified.".into());}
  if o.text.lines().any(|l|l.trim().eq_ignore_ascii_case("configuration memory")){evidence(tx,Evidence::ConfigVerified);}
  phase(tx,Phase::Verify,true);
+ if experimental{return Err("Experimental write and verify reported by IPECMD; physical identity unverified. Firmware validity and runtime are NOT established.".into());}
  Ok(if req.mode==Mode::Program{"Program and independent verification reported successful; runtime test still required.".into()}else{"Verification reported successful; runtime not tested.".into()})
 }
 pub fn start(req:Request)->Job{
@@ -409,7 +446,7 @@ mod tests{
   let dir=tempfile::tempdir().unwrap();
   let exe=dir.path().join("ipecmd.exe");fs::write(&exe,b"mock").unwrap();
   let build=rustpic::build("fn main(){loop{gpio_high();delay_ms(10);gpio_low();delay_ms(10);}}","pic16f887",4_000_000).unwrap();
-  let req=Request{exe,tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Program,hex:Some(build.hex),voltage:"5.00".into(),tool_power:false,setpoint:"4.75".into(),low_load:false,wiring:true,confirmed:true,release:false};
+  let req=Request{exe,tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Program,hex:Some(build.hex),voltage:"5.00".into(),tool_power:false,setpoint:"4.75".into(),low_load:false,wiring:true,confirmed:true,release:false,experimental_id:false};
   let help="IPECMD COMMAND LINE HELP\nVersion v6.20\nT P = tool\nI Display Device ID\nP<part> Part\nF<file> Hex\nM<memory> Program\nY<memory> Verify\nE Erase\nOL Release\nOV Verify Device ID before program\nW Power target from tool";
   let discovery="1 PICkit3 S.No : BUR1234567";
   let case=|r:Request,transcript:Vec<&str>|{
@@ -424,6 +461,19 @@ mod tests{
   let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Connection Failed."]);assert!(r.is_err());assert_eq!(calls.len(),4);
   let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Program Succeeded.","Operation Succeeded."]);assert!(r.is_err());assert_eq!(calls.len(),5);
   let (r,calls)=case(req.clone(),vec![help,discovery,"Device ID: 0x2083","Program Succeeded.","Verify failed"]);assert!(r.is_err());assert_eq!(calls.len(),5);
+  let invalid="Target Device ID (0x0) is an Invalid Device ID. Please check your connections to the Target Device.";
+  let (r,calls)=case(req.clone(),vec![help,discovery,invalid]);assert!(r.is_err());assert_eq!(calls.len(),3);
+  let mut experimental=req.clone();experimental.experimental_id=true;
+  let (r,calls)=case(experimental.clone(),vec![help,discovery,invalid,"Program Succeeded.","Verify Succeeded."]);assert!(r.unwrap_err().contains("physical identity unverified"));assert_eq!(calls.len(),5);assert!(!calls[3].contains(&"-OV".into()));assert!(calls[3].contains(&"-M".into()));assert!(calls[4].contains(&"-Y".into()));
+  let (r,calls)=case(experimental.clone(),vec![help,discovery,"Device ID: 0x2061"]);assert!(r.is_err());assert_eq!(calls.len(),3);
+  let mixed=format!("{invalid}\nMeasured VDD: 4.625 V");
+  let (r,calls)=case(experimental.clone(),vec![help,discovery,&mixed]);assert!(r.is_err());assert_eq!(calls.len(),3);
+  let mixed=format!("{invalid}\nConnection Failed.");
+  let (r,calls)=case(experimental.clone(),vec![help,discovery,&mixed]);assert!(r.is_err());assert_eq!(calls.len(),3);
+  let (r,calls)=case(experimental.clone(),vec![help,discovery,invalid,"Operation Failed."]);assert!(r.is_err());assert_eq!(calls.len(),4);
+  experimental.release=true;
+  let warning_success=format!("{invalid}\nProgram Succeeded.");
+  let (r,calls)=case(experimental,vec![help,discovery,invalid,&warning_success,"Verify Succeeded."]);assert!(r.is_err());assert_eq!(calls.len(),5);assert!(!calls[4].contains(&"-OL".into()));
   let mut wrong=req.clone();wrong.voltage="3.3".into();let (r,calls)=case(wrong,vec![]);assert!(r.is_err());assert!(calls.is_empty());
   let mut denied=req.clone();denied.confirmed=false;let (r,calls)=case(denied,vec![]);assert!(r.is_err());assert!(calls.is_empty());
   let (r,calls)=case(req.clone(),vec![&help.replace("6.20","6.30")]);assert!(r.is_err());assert_eq!(calls.len(),1);
@@ -499,7 +549,7 @@ mod tests{
 
  #[test]fn read_and_blank_mock_sequences(){
   let dir=tempfile::tempdir().unwrap();let exe=dir.path().join("ipecmd.exe");fs::write(&exe,b"mock").unwrap();
-  let req=Request{exe,tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Read,hex:None,voltage:String::new(),tool_power:true,setpoint:"4.75".into(),low_load:true,wiring:true,confirmed:false,release:false};
+  let req=Request{exe,tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Read,hex:None,voltage:String::new(),tool_power:true,setpoint:"4.75".into(),low_load:true,wiring:true,confirmed:false,release:false,experimental_id:false};
   let run=|mode:Mode,output:&str,create:bool|{
    let mut r=req.clone();r.mode=mode;let(tx,rx)=mpsc::channel();let mut log=String::new();let mut calls=Vec::new();
    let result=run_request_with(r,&mut log,&tx,|_,args,_,_,_,_|{

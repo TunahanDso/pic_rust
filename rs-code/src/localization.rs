@@ -93,6 +93,7 @@ const EXACT:&[(&str,&str)]=&[
 ("Target power / VDD","Hedef beslemesi / VDD"),
 ("Electrical fault","Elektriksel hata"),
 ("Device ID error","Cihaz kimliği hatası"),
+("Experimental write and verify reported by IPECMD; physical identity unverified. Firmware validity and runtime are NOT established.","IPECMD deneysel yazma ve doğrulama bildirdi; fiziksel kimlik doğrulanmadı. Firmware geçerliliği ve fiziksel çalışma kanıtlanmadı."),
 ("Target supply/connection error","Hedef besleme/bağlantı hatası"),
 ("Programmer firmware error","Programlayıcı firmware hatası"),
 ("Tool/version incompatibility","Araç/sürüm uyumsuzluğu"),

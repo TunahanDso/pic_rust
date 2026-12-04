@@ -118,7 +118,7 @@ pub fn show(ui:&mut egui::Ui,s:&Session,r:Option<&Report>,runtime:bool,tr:bool){
 }
 #[cfg(test)]mod tests{
  use super::*;use std::path::PathBuf;
- fn request()->Request{Request{exe:PathBuf::new(),tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Program,hex:None,voltage:String::new(),tool_power:true,setpoint:"4.75".into(),low_load:true,wiring:true,confirmed:true,release:true}}
+ fn request()->Request{Request{exe:PathBuf::new(),tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Program,hex:None,voltage:String::new(),tool_power:true,setpoint:"4.75".into(),low_load:true,wiring:true,confirmed:true,release:true,experimental_id:false}}
  #[test]fn partial_failure_does_not_hide_program_success(){let mut s=Session::new(&request());s.evidence(Evidence::HexWords(992));s.phase(Phase::Program,true);s.phase(Phase::Verify,false);let r=Report{mode:Mode::Program,ok:false,summary:"Verify failed".into(),log:String::new(),elapsed_ms:1000};s.finish(&r);assert_eq!(s.stages[ix(Phase::Program)],Status::Passed);assert_eq!(s.stages[ix(Phase::Verify)],Status::Failed);assert_eq!(s.flash().unwrap().0,992);assert_eq!(s.flash().unwrap().1,8192);assert!(s.summary(Some(&r),false,true).contains("Gözlemlenmedi")||s.summary(Some(&r),false,true).contains("gözlemlenmedi"));assert!(!s.config_verified);}
  #[test]fn evidence_and_timestamp(){let mut s=Session::new(&request());assert!(s.flash().is_none());s.evidence(Evidence::HexWords(992));s.evidence(Evidence::ResetRequested);assert!(s.summary(None,false,false).contains("execution not proven"));assert_eq!(tool_timestamp("2026-12-03, 18:37:12\n2026-12-03, 18:37:30"),Some("2026-12-03, 18:37:30"));assert!(tool_timestamp("not a date").is_none());}
 }
