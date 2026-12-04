@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.24
+
+Yalnız firmware programlama artık besleme seçimini kısıtlamaz veya mod değişiminde seçilen beslemeyi sıfırlamaz. PICkit 3 ve harici besleme mevcut programlayıcı elektrik kontrollerini kullanır. Firmware hazır olma durumu besleme uygunluğundan ayrıdır; izole düşük akımlı hedef onayı, gerilim, ICSP, HEX ve bağımsız doğrulama korunur.
+
 ## 5.0.0-alpha.23
 
 Programlayıcı: oturuma özel açık yalnız firmware modu, doğrudan proje derleme düğmesi ve şema/ERC denetiminden bağımsız firmware derlemesi. Kayıtlı şemalar ve taslaklar korunur. Yalnız firmware modunda harici regüle besleme zorunludur; ölçülen gerilim, ICSP, HEX, cihaz kimliği ve bağımsız doğrulama kontrolleri korunur. Mod değişince önceki derleme ve onaylar geçersiz olur. Donanım denetimli yöntem kullanılabilir.

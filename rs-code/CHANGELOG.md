@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.24
+
+Firmware-only programming no longer restricts supply selection or resets the selected supply when switching modes. PICkit 3 and external power both use the existing programmer electrical checks. Schematic-independent firmware readiness is separate from power eligibility; isolated low-current target confirmation, voltage checks, ICSP, HEX and independent verification remain required.
+
 ## 5.0.0-alpha.23
 
 Programmer: explicit session-local firmware-only mode, direct project build button, and independent firmware builds without schematic/ ERC validation. Existing schematic files and unsaved drafts are preserved. Firmware-only mode requires external regulated power and retains measured voltage, ICSP, HEX, device identity and independent verify protections. Switching modes invalidates the previous build and approvals. Hardware-checked workflow remains available.

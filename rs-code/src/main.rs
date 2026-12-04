@@ -243,13 +243,13 @@ impl Ide {
     fn set_firmware_only(&mut self,enabled:bool){
         if self.suite.firmware_only==enabled{return;}
         self.suite.firmware_only=enabled;
-        self.suite.program_tool_power=false;
+        // Preserve the selected supply; require renewed physical confirmation.
         self.suite.program_voltage.clear();self.suite.program_wiring=false;self.suite.program_low_load=false;
         self.invalidate();
     }
     fn firmware_only_active(&self)->bool{self.project.is_some()&&self.suite.firmware_only}
     fn firmware_only_ready(&self)->bool{
-        self.firmware_only_active()&&!self.suite.program_tool_power&&self.project.as_ref().is_some_and(|p|
+        self.firmware_only_active()&&self.project.as_ref().is_some_and(|p|
             self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.is_none()))
     }
     fn build(&mut self,project_build:bool)->R<()>{
@@ -276,7 +276,7 @@ impl Ide {
         let independent=project_build&&self.firmware_only_active();
         if project_build&&!independent&&self.hardware.dirty(){return Err("Save or reload the hardware draft before F5".into());}
         let hw=if independent{
-            self.log(loc(self.settings.turkish,"Firmware-only build: hardware model not checked; external regulated supply and physical review required.","Yalnız firmware derlemesi: donanım modeli denetlenmedi; harici regüle besleme ve fiziksel kontrol zorunlu."),false);
+            self.log(loc(self.settings.turkish,"Firmware-only build: hardware model not checked; standard programmer electrical checks and physical review required.","Yalnız firmware derlemesi: donanım modeli denetlenmedi; standart programlayıcı elektrik kontrolleri ve fiziksel kontrol zorunlu."),false);
             None
         }else if let Some(p)=&project{hardware::build_check(p,&source)?}else{None};
         let project_path=project.as_ref().map(|p|p.path.clone());
@@ -1007,7 +1007,7 @@ impl Ide {
             let busy=self.suite.program_job.is_some();
             let output=self.artifact.as_ref().and_then(|a|a.output.as_ref().map(|p|(a.build.target.clone(),p.clone(),a.build.hex.clone())));
             let firmware_only=self.firmware_only_active();
-            let hardware_electrical=if firmware_only{!self.suite.program_tool_power}else{match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty(),Err(_)=>false},None=>true}};
+            let hardware_electrical=if firmware_only{true}else{match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty(),Err(_)=>false},None=>true}};
             let hardware_ready=if firmware_only{self.firmware_only_ready()}else{match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.is_none()),Err(_)=>false},None=>true}};
             let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
             egui::Window::new(t("RS Hardware Diagnostics / Programmer","RS Donanım Teşhisi / Programlayıcı")).open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
@@ -1027,7 +1027,7 @@ impl Ide {
                             ui.radio_value(&mut requested_mode,true,t("Firmware only — no schematic required","Yalnız firmware — şema zorunlu değil"));
                             rebuild=ui.button(t("Build project F5","Projeyi derle F5")).clicked();
                         });
-                        if requested_mode{ui.colored_label(Color32::YELLOW,t("Model and ERC are not checked in this mode. Use measured external 5 V, inspect physical wiring and loads; PICkit target power is disabled. Saved schematics and drafts are preserved.","Bu modda şema ve ERC denetlenmez. Ölçülmüş harici 5 V kullan, fiziksel bağlantıları ve yükleri kontrol et; PICkit hedef beslemesi kapalıdır. Kayıtlı şema ve taslaklar korunur."));}
+                        if requested_mode{ui.colored_label(Color32::YELLOW,t("Model and ERC are not checked in this mode. Both supply options remain available under standard electrical checks. PICkit power requires an isolated target with confirmed load <=20 mA; disconnect LCD/backlight and motors. Saved schematics and drafts are preserved.","Bu modda şema ve ERC denetlenmez. Her iki besleme seçeneği standart elektrik kontrolleriyle kullanılabilir. PICkit beslemesi için doğrulanmış <=20 mA izole hedef gerekir; LCD/arka ışığı ve motorları ayır. Kayıtlı şema ve taslaklar korunur."));}
                     });
                     if requested_mode!=self.suite.firmware_only||rebuild{return;}
                 }
@@ -1044,7 +1044,7 @@ impl Ide {
                     let old_power=self.suite.program_tool_power;
                     ui.horizontal_wrapped(|ui|{
                         ui.radio_value(&mut self.suite.program_tool_power,false,t("External regulated 5 V","Harici regüle 5 V"));
-                        ui.add_enabled_ui(!firmware_only,|ui|{ui.radio_value(&mut self.suite.program_tool_power,true,t("PICkit 3 target power","PICkit 3 hedef beslemesi"));});
+                        ui.radio_value(&mut self.suite.program_tool_power,true,t("PICkit 3 target power","PICkit 3 hedef beslemesi"));
                     });
                     if old_power!=self.suite.program_tool_power{
                         self.suite.program_voltage.clear();self.suite.program_wiring=false;self.suite.program_low_load=false;self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;
@@ -1065,7 +1065,7 @@ impl Ide {
                     let enabled=base&&hardware_electrical&&check(programmer::Mode::Program);
                     if ui.add_enabled(base&&hardware_electrical&&check(programmer::Mode::Diagnose),egui::Button::new(t("Diagnose / read physical Device ID","Teşhis / fiziksel Device ID oku"))).clicked(){run=Some(programmer::Mode::Diagnose);}
                     ui.separator();ui.strong(t("3 / Firmware & authorization","3 / Firmware ve onay"));
-                    if !hardware_ready{ui.colored_label(Color32::LIGHT_RED,if firmware_only{t("Build current project in firmware-only mode; use external power.","Güncel projeyi yalnız firmware modunda derle; harici besleme kullan.")}else{t("Hardware model changed, invalid, or incompatible with selected power. Save model and rebuild F5, or explicitly select firmware-only mode.","Donanım modeli değişti, geçersiz veya beslemeyle uyumsuz. Şemayı kaydet ve F5 ile derle ya da açıkça yalnız firmware modunu seç.")});}
+                    if !hardware_ready{ui.colored_label(Color32::LIGHT_RED,if firmware_only{t("Build current project in firmware-only mode.","Güncel projeyi yalnız firmware modunda derle.")}else{t("Hardware model changed, invalid, or incompatible with selected power. Save model and rebuild F5, or explicitly select firmware-only mode.","Donanım modeli değişti, geçersiz veya beslemeyle uyumsuz. Şemayı kaydet ve F5 ile derle ya da açıkça yalnız firmware modunu seç.")});}
                     if let Some((target,path,_))=&output{ui.label(format!("{} | {}",target.to_uppercase(),path.display()));}
                     ui.colored_label(if ready{Color32::LIGHT_GREEN}else{Color32::YELLOW},if ready{t("Fresh native HEX passed checksum, bounds and config checks","Güncel HEX checksum, adres ve config denetiminden geçti")}else{t("Build F5 / export fresh HEX before writing","Yazmadan önce F5 ile derle / güncel HEX dışa aktar")});
                     ui.checkbox(&mut self.suite.program_release,t("Request release from reset on verification (-OL); only with safe loads","Doğrulamada resetten çıkar (-OL); yalnız güvenli yüklerle"));
