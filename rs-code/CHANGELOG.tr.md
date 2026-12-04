@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.23
+
+Programlayıcı: oturuma özel açık yalnız firmware modu, doğrudan proje derleme düğmesi ve şema/ERC denetiminden bağımsız firmware derlemesi. Kayıtlı şemalar ve taslaklar korunur. Yalnız firmware modunda harici regüle besleme zorunludur; ölçülen gerilim, ICSP, HEX, cihaz kimliği ve bağımsız doğrulama kontrolleri korunur. Mod değişince önceki derleme ve onaylar geçersiz olur. Donanım denetimli yöntem kullanılabilir.
+
 ## 5.0.0-alpha.22
 
 Güncelleme merkezi launcher ile aynı başarılı Windows geliştirme paketlerini izler. Süresi dolmuş paketler ve farklı dallar elenir; sürümler semantik olarak karşılaştırılır. Kanal değiştirildiğinde eski sonuç temizlenir. Launcher ile güncelleme adımları ve doğrudan paket bağlantısı gösterilir.

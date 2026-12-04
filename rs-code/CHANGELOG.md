@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.23
+
+Programmer: explicit session-local firmware-only mode, direct project build button, and independent firmware builds without schematic/ ERC validation. Existing schematic files and unsaved drafts are preserved. Firmware-only mode requires external regulated power and retains measured voltage, ICSP, HEX, device identity and independent verify protections. Switching modes invalidates the previous build and approvals. Hardware-checked workflow remains available.
+
 ## 5.0.0-alpha.22
 
 The update center follows the same successful Windows development builds as the launcher, filtering expired packages and unrelated branches with semantic version comparison. Changing channels clears previous results. Launcher update instructions and a direct package link are available.

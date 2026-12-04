@@ -26,3 +26,29 @@ fn small_inspector_keeps_navigation_visible_and_accepts_porta_input() {
     }
     assert_eq!(ide.suite.machine.unwrap().memory(5)&1,1);
 }
+
+#[test]
+fn firmware_only_project_build_preserves_invalid_schematic_and_requires_external_power(){
+    let dir=tempfile::tempdir().unwrap();
+    let p=Project::create(dir.path(),"firmware_mode_test","fn main(){loop{}}").unwrap();
+    let mut b=hardware::Board::new(hardware::Profile::Custom);
+    b.decoupling=false;
+    hardware::save(&p,&b).unwrap();
+    let ctx=egui::Context::default();
+    let mut ide=Ide::new(&eframe::CreationContext::_new_kittest(ctx));
+    ide.attach_project(p.clone()).unwrap();
+    assert!(ide.build(true).is_err());
+    ide.hardware.attach(&p);
+    ide.hardware.board.as_mut().unwrap().notes.push_str(" unsaved draft");
+    ide.hardware.open=false;
+    ide.set_firmware_only(true);
+    assert!(ide.hardware.dirty());
+    ide.build(true).unwrap();
+    assert!(ide.firmware_only_ready());
+    assert_eq!(hardware::load(&p).unwrap(),Some(b));
+    ide.suite.program_tool_power=true;
+    assert!(!ide.firmware_only_ready());
+    ide.set_firmware_only(false);
+    assert!(ide.artifact.is_none());
+    assert!(ide.build(true).is_err());
+}

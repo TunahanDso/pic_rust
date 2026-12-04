@@ -70,10 +70,10 @@ enum CloseAction { Tab(usize), Exit }
 struct Suite {
  instruments:virtual_instruments::View,circuit_lab:virtual_circuit::View,assembly_preview:assembly_scene::View,proteus:proteus_bridge::View,package_view:package_view::View,signal_view:signal_studio::View,sim_budget:usize,
  debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,momentary:bool,inspector:usize,input_port:usize,inputs:[u8;4],sim_message:String,
- programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_dashboard:Option<programmer_dashboard::Session>,program_live:String,program_readback:Option<memory_tools::Image>,program_memory_page:usize,program_config_draft:String,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
+ firmware_only:bool,programmer:bool,ipe_path:String,tool:String,confirm_program:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_dashboard:Option<programmer_dashboard::Session>,program_live:String,program_readback:Option<memory_tools::Image>,program_memory_page:usize,program_config_draft:String,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
  market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
 }
-impl Default for Suite{fn default()->Self{Self{instruments:Default::default(),circuit_lab:Default::default(),assembly_preview:Default::default(),proteus:Default::default(),package_view:Default::default(),signal_view:Default::default(),sim_budget:20000,debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_live:String::new(),program_readback:None,program_memory_page:0,program_config_draft:String::new(),program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
+impl Default for Suite{fn default()->Self{Self{instruments:Default::default(),circuit_lab:Default::default(),assembly_preview:Default::default(),proteus:Default::default(),package_view:Default::default(),signal_view:Default::default(),sim_budget:20000,debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),firmware_only:false,programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_live:String::new(),program_readback:None,program_memory_page:0,program_config_draft:String::new(),program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains}
 struct Shell {
  panel:Panel,errors_only:bool,
@@ -201,7 +201,7 @@ impl Ide {
         self.settings.recent.retain(|x|x!=&p.path);
         self.settings.recent.insert(0,p.path.clone());self.settings.recent.truncate(10);
         self.log(format!("Project {} v{}",p.manifest.name,p.manifest.version),false);
-        self.hardware=hardware::View::default();self.project=Some(p);self.refresh();self.invalidate();Ok(())
+        self.hardware=hardware::View::default();self.suite.firmware_only=false;self.project=Some(p);self.refresh();self.invalidate();Ok(())
     }
     fn load_project(&mut self,path:&Path)->R<()>{self.attach_project(Project::open(path)?)}
     fn file_dialog(&self)->FileDialog{
@@ -239,6 +239,19 @@ impl Ide {
     fn request_close(&mut self,i:usize){
         if self.docs.get(i).is_some_and(Doc::dirty){self.close=Some(CloseAction::Tab(i));}else{self.remove_doc(i);}
     }
+    // Explicit, session-local choice. Never change policy merely by closing the designer.
+    fn set_firmware_only(&mut self,enabled:bool){
+        if self.suite.firmware_only==enabled{return;}
+        self.suite.firmware_only=enabled;
+        self.suite.program_tool_power=false;
+        self.suite.program_voltage.clear();self.suite.program_wiring=false;self.suite.program_low_load=false;
+        self.invalidate();
+    }
+    fn firmware_only_active(&self)->bool{self.project.is_some()&&self.suite.firmware_only}
+    fn firmware_only_ready(&self)->bool{
+        self.firmware_only_active()&&!self.suite.program_tool_power&&self.project.as_ref().is_some_and(|p|
+            self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.is_none()))
+    }
     fn build(&mut self,project_build:bool)->R<()>{
         if avr::is_avr(&self.selected_target){return self.request_avr_build(project_build);}
         self.invalidate();
@@ -260,8 +273,12 @@ impl Ide {
         self.log(format!("{} {name} | {target} | 4 MHz | RustPIC {}",loc(self.settings.turkish,"Building","Derleniyor"),rustpic::VERSION),false);
         self.log(loc(self.settings.turkish,"Compiling current editor buffer (unsaved changes included).","Editördeki güncel içerik derleniyor (kaydedilmemiş değişiklikler dahil)."),false);
         if source.len()>1_000_000{return Err("Source exceeds 1 MB build limit".into());}
-        if project_build&&self.hardware.dirty(){return Err("Save or reload the hardware draft before F5".into());}
-        let hw=if let Some(p)=&project{hardware::build_check(p,&source)?}else{None};
+        let independent=project_build&&self.firmware_only_active();
+        if project_build&&!independent&&self.hardware.dirty(){return Err("Save or reload the hardware draft before F5".into());}
+        let hw=if independent{
+            self.log(loc(self.settings.turkish,"Firmware-only build: hardware model not checked; external regulated supply and physical review required.","Yalnız firmware derlemesi: donanım modeli denetlenmedi; harici regüle besleme ve fiziksel kontrol zorunlu."),false);
+            None
+        }else if let Some(p)=&project{hardware::build_check(p,&source)?}else{None};
         let project_path=project.as_ref().map(|p|p.path.clone());
         if let Some(b)=&hw{for f in b.findings(&target){self.log(format!("Hardware {}: {}",f.code,f.detail),false);}self.log("Saved hardware model and source passed modeled checks (not physical validation)",false);}
         let now=Instant::now();
@@ -323,7 +340,7 @@ impl Ide {
             Action::OpenFile=>{if let Some(p)=self.file_dialog().add_filter("Rust source",&["rs"]).pick_file(){self.open_doc(&p).map(|_|())}else{Ok(())}}
             Action::OpenProject=>{if let Some(p)=self.file_dialog().add_filter("Tunix Rust project",&["trs"]).pick_file(){self.load_project(&p)}else{Ok(())}}
             Action::CloseProject if self.hardware.dirty()=>{self.hardware.open=true;Err("Save or reload hardware draft before closing project".into())}
-            Action::CloseProject=>{self.lab.stream=None;self.hardware=hardware::View::default();self.project=None;self.selected_target=rustpic::TARGET.into();self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
+            Action::CloseProject=>{self.lab.stream=None;self.hardware=hardware::View::default();self.suite.firmware_only=false;self.project=None;self.selected_target=rustpic::TARGET.into();self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
             Action::Save=>self.save_doc(self.active,false).map(|_|()),
             Action::SaveAs=>self.save_doc(self.active,true).map(|_|()),
             Action::SaveAll=>self.save_all().map(|_|()),
@@ -986,11 +1003,12 @@ impl Ide {
             self.suite.debug=open;if !open{self.suite.running=false;}
         }
         if self.suite.programmer && !avr::is_avr(&self.selected_target){
-            let mut open=true;let mut choose=false;let mut scan=false;let mut run=None;let mut save_report=false;let mut save_backup=false;
+            let mut open=true;let mut choose=false;let mut scan=false;let mut run=None;let mut save_report=false;let mut save_backup=false;let mut rebuild=false;let mut requested_mode=self.suite.firmware_only;
             let busy=self.suite.program_job.is_some();
             let output=self.artifact.as_ref().and_then(|a|a.output.as_ref().map(|p|(a.build.target.clone(),p.clone(),a.build.hex.clone())));
-            let hardware_electrical=match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty(),Err(_)=>false},None=>true};
-            let hardware_ready=match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_none_or(|a|a.hardware.is_none()),Err(_)=>false},None=>true};
+            let firmware_only=self.firmware_only_active();
+            let hardware_electrical=if firmware_only{!self.suite.program_tool_power}else{match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty(),Err(_)=>false},None=>true}};
+            let hardware_ready=if firmware_only{self.firmware_only_ready()}else{match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.is_none()),Err(_)=>false},None=>true}};
             let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
             egui::Window::new(t("RS Hardware Diagnostics / Programmer","RS Donanım Teşhisi / Programlayıcı")).open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
                 if (busy||self.suite.program_report.is_some())&&self.suite.program_dashboard.is_some(){
@@ -1000,6 +1018,18 @@ impl Ide {
                         if ui.button(t("Save session report","Oturum raporunu kaydet")).clicked(){save_report=true;}
                     }
                     ui.separator();
+                }
+                if self.project.is_some(){
+                    ui.group(|ui|{
+                        ui.strong(t("Programming workflow","Programlama yöntemi"));
+                        ui.add_enabled_ui(!busy,|ui|{
+                            ui.radio_value(&mut requested_mode,false,t("Hardware-checked (saved model if present)","Donanım denetimli (varsa kayıtlı şema)"));
+                            ui.radio_value(&mut requested_mode,true,t("Firmware only — no schematic required","Yalnız firmware — şema zorunlu değil"));
+                            rebuild=ui.button(t("Build project F5","Projeyi derle F5")).clicked();
+                        });
+                        if requested_mode{ui.colored_label(Color32::YELLOW,t("Model and ERC are not checked in this mode. Use measured external 5 V, inspect physical wiring and loads; PICkit target power is disabled. Saved schematics and drafts are preserved.","Bu modda şema ve ERC denetlenmez. Ölçülmüş harici 5 V kullan, fiziksel bağlantıları ve yükleri kontrol et; PICkit hedef beslemesi kapalıdır. Kayıtlı şema ve taslaklar korunur."));}
+                    });
+                    if requested_mode!=self.suite.firmware_only||rebuild{return;}
                 }
                 ui.heading(t("Safe programming session","Güvenli programlama oturumu"));
                 ui.label(t("External 5 V recommended. PICkit 3 power for isolated low-current target only. Never power from two sources. Close MPLAB IPE/IDE before connecting. Tool firmware may be updated by Microchip during connection; no automatic RS Code retry.","Harici 5 V önerilir. PICkit 3 beslemesi yalnız izole düşük akımlı hedef içindir. İki kaynaktan besleme yapma. MPLAB IPE/IDE'yi kapat. Microchip bağlantıda programlayıcı firmware'ini güncelleyebilir; RS Code otomatik tekrar denemez."));
@@ -1014,7 +1044,7 @@ impl Ide {
                     let old_power=self.suite.program_tool_power;
                     ui.horizontal_wrapped(|ui|{
                         ui.radio_value(&mut self.suite.program_tool_power,false,t("External regulated 5 V","Harici regüle 5 V"));
-                        ui.radio_value(&mut self.suite.program_tool_power,true,t("PICkit 3 target power","PICkit 3 hedef beslemesi"));
+                        ui.add_enabled_ui(!firmware_only,|ui|{ui.radio_value(&mut self.suite.program_tool_power,true,t("PICkit 3 target power","PICkit 3 hedef beslemesi"));});
                     });
                     if old_power!=self.suite.program_tool_power{
                         self.suite.program_voltage.clear();self.suite.program_wiring=false;self.suite.program_low_load=false;self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;
@@ -1035,7 +1065,7 @@ impl Ide {
                     let enabled=base&&hardware_electrical&&check(programmer::Mode::Program);
                     if ui.add_enabled(base&&hardware_electrical&&check(programmer::Mode::Diagnose),egui::Button::new(t("Diagnose / read physical Device ID","Teşhis / fiziksel Device ID oku"))).clicked(){run=Some(programmer::Mode::Diagnose);}
                     ui.separator();ui.strong(t("3 / Firmware & authorization","3 / Firmware ve onay"));
-                    if !hardware_ready{ui.colored_label(Color32::LIGHT_RED,t("Hardware model changed, invalid, or incompatible with selected power. Save model and rebuild F5.","Donanım modeli değişti, geçersiz veya besleme seçimiyle uyumsuz. Şemayı kaydet ve F5 ile derle."));}
+                    if !hardware_ready{ui.colored_label(Color32::LIGHT_RED,if firmware_only{t("Build current project in firmware-only mode; use external power.","Güncel projeyi yalnız firmware modunda derle; harici besleme kullan.")}else{t("Hardware model changed, invalid, or incompatible with selected power. Save model and rebuild F5, or explicitly select firmware-only mode.","Donanım modeli değişti, geçersiz veya beslemeyle uyumsuz. Şemayı kaydet ve F5 ile derle ya da açıkça yalnız firmware modunu seç.")});}
                     if let Some((target,path,_))=&output{ui.label(format!("{} | {}",target.to_uppercase(),path.display()));}
                     ui.colored_label(if ready{Color32::LIGHT_GREEN}else{Color32::YELLOW},if ready{t("Fresh native HEX passed checksum, bounds and config checks","Güncel HEX checksum, adres ve config denetiminden geçti")}else{t("Build F5 / export fresh HEX before writing","Yazmadan önce F5 ile derle / güncel HEX dışa aktar")});
                     ui.checkbox(&mut self.suite.program_release,t("Request release from reset on verification (-OL); only with safe loads","Doğrulamada resetten çıkar (-OL); yalnız güvenli yüklerle"));
@@ -1101,6 +1131,8 @@ impl Ide {
                 });
                 ui.collapsing(t("Raw Microchip / IPECMD technical log","Ham Microchip / IPECMD teknik kaydı"),|ui|{if ui.button(t("Copy raw log","Ham kaydı kopyala")).clicked(){ui.ctx().copy_text(self.suite.program_log.clone());}egui::ScrollArea::vertical().id_salt("raw_program_log").max_height(240.0).show(ui,|ui|{ui.monospace(&self.suite.program_log);});});
             });self.suite.programmer=open||busy;
+            if !busy&&requested_mode!=self.suite.firmware_only{self.set_firmware_only(requested_mode);}
+            if !busy&&rebuild{self.action(Action::BuildProject);}
             if !open{self.lab.erase_confirm=false;self.suite.confirm_program=false;}
             if scan{self.suite.program_paths=programmer::discover_paths();if self.suite.program_paths.is_empty(){self.suite.program_log="No standard installation found. Choose ipecmd.exe manually.".into();}}
             if choose{if let Some(p)=FileDialog::new().add_filter("IPECMD",&["exe"]).pick_file(){self.suite.ipe_path=p.display().to_string();self.suite.confirm_program=false;self.lab.erase_confirm=false;self.suite.program_report=None;}}
