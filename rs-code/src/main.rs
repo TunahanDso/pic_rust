@@ -1188,13 +1188,13 @@ impl Ide {
                 Panel::Updates=>{
                     ui.heading(t("Updates & release channels","Güncellemeler ve sürüm kanalları"));ui.add_space(12.0);
                     ui.label(RichText::new(format!("RS Code {IDE_VERSION}")).size(25.0).strong());ui.label(format!("RustPIC {}",rustpic::VERSION));
-                    ui.checkbox(&mut self.settings.preview_updates,t("Include release candidates","Aday sürümleri dahil et"));
+                    if ui.add_enabled(self.shell.update_job.is_none(),egui::Checkbox::new(&mut self.settings.preview_updates,t("Windows development packages (launcher)", "Windows geliştirme paketleri (launcher)"))).changed(){self.shell.update_info=None;self.shell.update_status.clear();}
                     if ui.add_enabled(self.shell.update_job.is_none(),egui::Button::new(t("Check for updates","Güncellemeleri denetle"))).clicked(){self.shell.update_info=None;self.shell.update_status=t("Checking GitHub…","GitHub denetleniyor…").into();self.shell.update_job=Some(updates::check(self.settings.preview_updates));}
                     if self.shell.update_job.is_some(){ui.spinner();}
                     ui.label(&self.shell.update_status);
-                    if let Some(i)=&self.shell.update_info{ui.label(format!("{}: {}",t("Available release","Yayımlanan sürüm"),i.version));if i.available{ui.strong(t("New version available","Yeni sürüm var"));}else{ui.label(t("No newer published release","Daha yeni yayımlanmış sürüm yok"));}ui.hyperlink_to(t("Open release / download","Sürümü aç / indir"),&i.url);}
+                    if let Some(i)=&self.shell.update_info{ui.label(format!("{}: {}",t("Available release","Yayımlanan sürüm"),i.version));if i.available{ui.strong(t("New version available","Yeni sürüm var"));}else{ui.label(t("No newer published release","Daha yeni yayımlanmış sürüm yok"));}if i.preview_build{ui.weak(t("Successful Windows build · GitHub sign-in may be required for direct download","Başarılı Windows derlemesi · Doğrudan indirmede GitHub girişi gerekebilir"));}ui.hyperlink_to(t("Open package / download","Paketi aç / indir"),&i.url);}
                     ui.hyperlink_to(t("All releases","Tüm sürümler"),"https://github.com/TunahanDso/pic_rust/releases");ui.hyperlink_to(t("Build artifacts","Derleme paketleri"),"https://github.com/TunahanDso/pic_rust/actions");
-                    ui.separator();ui.small(t("Manual update: download and replace the portable EXE after closing RS Code. No automatic executable replacement.","Elle güncelleme: RS Code'u kapatıp indirilen portable EXE'yi değiştir. Otomatik EXE değiştirme yok."));
+                    ui.separator();ui.small(t("Windows launcher checks development packages on each start. Save your work, close RS Code and reopen the launcher to update. Portable installations can use the download link.","Windows launcher her açılışta geliştirme paketlerini denetler. Çalışmanı kaydet, RS Code’u kapat ve güncellemek için launcher’ı yeniden aç. Taşınabilir kurulumda indirme bağlantısını kullanabilirsin."));
                 },
                 Panel::Toolchains=>{
                     ui.heading(t("Toolchain manager","Araç zinciri yöneticisi"));ui.add_space(10.0);
@@ -1228,7 +1228,7 @@ impl Ide {
                 else{self.log("AVR build completed for previous workspace; rebuild active project",false);}
             },Err(e)=>self.log(e,true)}
         }else{ctx.request_repaint_after(std::time::Duration::from_millis(150));}}
-        if let Some(job)=&self.shell.update_job{match job.try_recv(){Ok(r)=>{self.shell.update_job=None;match r{Ok(info)=>{self.shell.update_status=if info.is_some(){"Release check completed".into()}else{"No RS Code release tags found for this channel".into()};self.shell.update_info=info;},Err(e)=>self.shell.update_status=e}},Err(std::sync::mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(std::time::Duration::from_millis(150)),Err(_)=>{self.shell.update_job=None;self.shell.update_status="Update worker disconnected".into();}}}
+        if let Some(job)=&self.shell.update_job{match job.try_recv(){Ok(r)=>{self.shell.update_job=None;match r{Ok(info)=>{self.shell.update_status=if info.is_some(){loc(self.settings.turkish,"Update check completed","Güncelleme denetimi tamamlandı").into()}else{loc(self.settings.turkish,"No downloadable package found for this channel","Bu kanalda indirilebilir paket bulunamadı").into()};self.shell.update_info=info;},Err(e)=>self.shell.update_status=e}},Err(std::sync::mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(std::time::Duration::from_millis(150)),Err(_)=>{self.shell.update_job=None;self.shell.update_status="Update worker disconnected".into();}}}
         if let Some(job)=&self.shell.tool_job{if let Some(r)=job.poll(){self.shell.tool_log=r;self.shell.tool_job=None;}else{ctx.request_repaint_after(std::time::Duration::from_millis(150));}}
         if let Some(job)=&self.shell.upload_job{if let Some(r)=job.poll(){self.shell.upload_log=r;self.shell.upload_job=None;}else{ctx.request_repaint_after(std::time::Duration::from_millis(150));}}
     }

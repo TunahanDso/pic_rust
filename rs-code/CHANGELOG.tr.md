@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.22
+
+Güncelleme merkezi launcher ile aynı başarılı Windows geliştirme paketlerini izler. Süresi dolmuş paketler ve farklı dallar elenir; sürümler semantik olarak karşılaştırılır. Kanal değiştirildiğinde eski sonuç temizlenir. Launcher ile güncelleme adımları ve doğrudan paket bağlantısı gösterilir.
+
 ## 5.0.0-alpha.21
 
 Sanal ölçüm araçları: iki kanallı dijital osiloskop, yükselen/düşen kenar tetikleme, sınırlı geçmiş, süre ağırlıklı duty ve ideal DC/RMS modeli, gözlenen periyot ve tam darbe genişlikleri, kenar/yön sayımı, pencere CSV ve iki sinyal görüntüleyicisinde duraklatılan kayıt sınırı. Fiziksel gerilim, akım, direnç, analog dalga veya çevrim altı zamanlama iddiası yoktur.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.22
+
+The update center follows the same successful Windows development builds as the launcher, filtering expired packages and unrelated branches with semantic version comparison. Changing channels clears previous results. Launcher update instructions and a direct package link are available.
+
 ## 5.0.0-alpha.21
 
 Virtual Instruments: dual-channel digital scope, rising/falling edge trigger, bounded history, time-weighted duty and ideal DC/RMS mapping, observed period and complete pulse widths, edge/direction counts, window CSV, and conservative paused-capture bounds in both signal viewers. No physical voltage, current, resistance, analog waveform, or sub-cycle timing claim.

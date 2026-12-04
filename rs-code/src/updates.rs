@@ -1,25 +1,149 @@
-use serde::Deserialize;
-use std::sync::mpsc::{self,Receiver};
+use serde::{Deserialize, de::DeserializeOwned};
+use std::sync::mpsc::{self, Receiver};
+
+const API: &str = "https://api.github.com/repos/TunahanDso/pic_rust";
+const WEB: &str = "https://github.com/TunahanDso/pic_rust";
+
 #[derive(Deserialize)]
-struct Release {tag_name:String,html_url:String,draft:bool,prerelease:bool}
-#[derive(Clone,Debug)]
-pub struct Info{pub version:String,pub url:String,pub available:bool}
-pub fn newer(current:&str,tag:&str)->bool{
- let a=semver::Version::parse(current);let b=semver::Version::parse(tag.trim_start_matches("rs-code-v").trim_start_matches('v'));
- matches!((a,b),(Ok(a),Ok(b)) if b>a)
+struct Release {
+    tag_name: String,
+    html_url: String,
+    draft: bool,
+    prerelease: bool,
 }
-pub fn check(preview:bool)->Receiver<Result<Option<Info>,String>>{
- let (tx,rx)=mpsc::channel();
- std::thread::spawn(move||{
- let result=(||{
- let agent=ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(15)).build();
- let releases:Vec<Release>=agent.get("https://api.github.com/repos/TunahanDso/pic_rust/releases?per_page=30").set("User-Agent","Tunix-RS-Code").set("Accept","application/vnd.github+json").call().map_err(|e|e.to_string())?.into_json().map_err(|e|e.to_string())?;
- let best=releases.into_iter().filter(|r|!r.draft&&(preview||!r.prerelease)&&r.tag_name.starts_with("rs-code-v")&&r.html_url.starts_with("https://github.com/TunahanDso/pic_rust/releases/tag/")).filter_map(|r|semver::Version::parse(r.tag_name.trim_start_matches("rs-code-v")).ok().map(|v|(v,r))).max_by(|a,b|a.0.cmp(&b.0));
- Ok(best.map(|(v,r)|Info{available:newer(crate::project::IDE_VERSION,&r.tag_name),version:v.to_string(),url:r.html_url}))
- })();let _=tx.send(result);
- });rx
+#[derive(Deserialize)]
+struct Run {
+    id: u64,
+    head_branch: String,
+    event: String,
+    conclusion: Option<String>,
 }
-#[cfg(test)]mod tests{use super::*;#[test]fn ordering(){assert!(newer("3.0.0-rc.1","rs-code-v3.0.0"));assert!(!newer("3.0.0","rs-code-v3.0.0-rc.2"));assert!(!newer("3.0.0","garbage"));}}
+#[derive(Deserialize)]
+struct Runs { workflow_runs: Vec<Run> }
+#[derive(Deserialize)]
+struct Artifact { id: u64, name: String, expired: bool, digest: Option<String> }
+#[derive(Deserialize)]
+struct Artifacts { artifacts: Vec<Artifact> }
+#[derive(Clone, Debug)]
+pub struct Info {
+    pub version: String,
+    pub url: String,
+    pub available: bool,
+    pub preview_build: bool,
+}
+
+pub fn newer(current: &str, tag: &str) -> bool {
+    let a = semver::Version::parse(current);
+    let b = semver::Version::parse(tag.trim_start_matches("rs-code-v").trim_start_matches('v'));
+    matches!((a, b), (Ok(a), Ok(b)) if b > a)
+}
+
+fn get<T: DeserializeOwned>(agent: &ureq::Agent, path: &str) -> Result<T, String> {
+    agent.get(&format!("{API}{path}"))
+        .set("User-Agent", "Tunix-RS-Code")
+        .set("Accept", "application/vnd.github+json")
+        .call().map_err(|e| e.to_string())?
+        .into_json().map_err(|e| e.to_string())
+}
+
+fn eligible(run: &Run) -> bool {
+    run.event == "push" && run.conclusion.as_deref() == Some("success")
+        && matches!(run.head_branch.as_str(), "main" | "feature/device-lab-encyclopedia")
+}
+
+// Match the launcher's first usable Windows artifact from successful push runs.
+fn artifact_info(run: &Run, artifact: &Artifact, current: &str) -> Option<Info> {
+    if !eligible(run) || artifact.expired
+        || !artifact.digest.as_deref().is_some_and(|d| d.starts_with("sha256:")) {
+        return None;
+    }
+    let version = artifact.name.strip_prefix("RSCode-v")?.strip_suffix("-windows")?;
+    semver::Version::parse(version).ok()?;
+    Some(Info {
+        version: version.into(),
+        url: format!("{WEB}/actions/runs/{}/artifacts/{}", run.id, artifact.id),
+        available: newer(current, version),
+        preview_build: true,
+    })
+}
+
+pub fn check(preview: bool) -> Receiver<Result<Option<Info>, String>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = (|| {
+            let agent = ureq::AgentBuilder::new()
+                .timeout(std::time::Duration::from_secs(15)).build();
+            if preview {
+                let runs: Runs = get(&agent,
+                    "/actions/workflows/rs-code-windows.yml/runs?event=push&status=success&per_page=30")?;
+                for run in runs.workflow_runs.iter().filter(|r| eligible(r)) {
+                    let artifacts: Artifacts = get(&agent, &format!("/actions/runs/{}/artifacts", run.id))?;
+                    for artifact in artifacts.artifacts {
+                        if let Some(info) = artifact_info(run, &artifact, crate::project::IDE_VERSION) {
+                            return Ok(Some(info));
+                        }
+                    }
+                }
+                return Ok(None);
+            }
+            let releases: Vec<Release> = get(&agent, "/releases?per_page=30")?;
+            let best = releases.into_iter()
+                .filter(|r| !r.draft && !r.prerelease
+                    && r.html_url.starts_with(&format!("{WEB}/releases/tag/")))
+                .filter_map(|r| {
+                    let version = semver::Version::parse(r.tag_name.strip_prefix("rs-code-v")?).ok()?;
+                    if !version.pre.is_empty() { return None; }
+                    Some((version, r))
+                }).max_by(|a,b| a.0.cmp(&b.0));
+            Ok(best.map(|(version, release)| Info {
+                available: newer(crate::project::IDE_VERSION, &release.tag_name),
+                version: version.to_string(),
+                url: release.html_url,
+                preview_build: false,
+            }))
+        })();
+        let _ = tx.send(result);
+    });
+    rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preview_requires_successful_trusted_push_and_live_versioned_artifact() {
+        let mut run = Run { id: 8, head_branch: "feature/device-lab-encyclopedia".into(),
+            event: "push".into(), conclusion: Some("success".into()) };
+        let mut artifact = Artifact { id: 9, name: "RSCode-v5.0.0-alpha.22-windows".into(),
+            expired: false, digest: Some("sha256:test".into()) };
+        let info = artifact_info(&run, &artifact, "5.0.0-alpha.21").unwrap();
+        assert!(info.available);
+        assert!(info.url.ends_with("/runs/8/artifacts/9"));
+        assert!(!artifact_info(&run, &artifact, "5.0.0-alpha.22").unwrap().available);
+        artifact.expired = true;
+        assert!(artifact_info(&run, &artifact, "1.0.0").is_none());
+        artifact.expired = false;
+        run.event = "pull_request".into();
+        assert!(artifact_info(&run, &artifact, "1.0.0").is_none());
+        run.event = "push".into();
+        run.head_branch = "unreviewed".into();
+        assert!(artifact_info(&run, &artifact, "1.0.0").is_none());
+        run.head_branch = "main".into();
+        run.conclusion = Some("failure".into());
+        assert!(artifact_info(&run, &artifact, "1.0.0").is_none());
+        run.conclusion = Some("success".into());
+        artifact.name = "RSCode-vinvalid-windows".into();
+        assert!(artifact_info(&run, &artifact, "1.0.0").is_none());
+        artifact.name = "TunixLauncher-windows".into();
+        assert!(artifact_info(&run, &artifact, "1.0.0").is_none());
+    }
+    #[test]
+    fn semantic_ordering() {
+        assert!(newer("5.0.0-alpha.9", "5.0.0-alpha.22"));
+        assert!(!newer("5.0.0", "5.0.0-alpha.22"));
+        assert!(!newer("5.0.0", "bad"));
+    }
+}
 
 #[cfg(windows)]
 pub fn previous_installation() -> Option<std::path::PathBuf> {
