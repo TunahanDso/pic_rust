@@ -19,12 +19,13 @@ pub struct Build {
     pub words: usize,
     pub page_limit: usize,
     pub flash_words: usize,
+    pub bank_zero_slots:u8,
 }
 pub fn build(source: &str, target: &str, clock_hz: u32) -> Result<Build, String> {
     let device=*device_info(target).ok_or_else(||format!("Unsupported native target: {target}; see device catalog"))?;
     if clock_hz != CLOCK_HZ { return Err("Only XT 4 MHz is supported by this compiler".into()); }
-    let words = compiler::compile_for(source,device)?;
-    Ok(Build { target:device.id.into(),hex: hex_for(&words,device)?, listing:listing(&words), words: words.len(), page_limit:device.flash_words, flash_words: device.flash_words,image:words })
+    let (words,bank_zero_slots) = compiler::compile_image(source,device)?;
+    Ok(Build { bank_zero_slots,target:device.id.into(),hex: hex_for(&words,device)?, listing:listing(&words), words: words.len(), page_limit:device.flash_words, flash_words: device.flash_words,image:words })
 }
 
 fn listing(words:&[u16])->String{
@@ -140,3 +141,34 @@ pub fn semantic_symbols(source:&str)->Vec<SemanticSymbol>{
 #[cfg(test)]mod language_v2_tests{use super::*;#[test]fn const_continue_comparisons(){let s="const LIMIT:u8=3; fn main(){let mut n:u8=0;while n<LIMIT{n=n.wrapping_add(1);if n<=2{continue;}gpio_high();}loop{}}";let b=build(s,TARGET,CLOCK_HZ).unwrap();let mut m=simulator::Machine::from_build(&b).unwrap();m.run(500).unwrap();assert_eq!(m.memory(8)&1,1);assert_eq!(m.memory(0x20),3);assert_eq!(semantic_symbols(s).len(),2);}}
 
 #[cfg(test)]mod experiment6_tests{use super::*;#[test]fn motor_pwm_registers(){let b=build(include_str!("../examples/experiment6/main.rs"),TARGET,CLOCK_HZ).unwrap();let mut m=simulator::Machine::from_build(&b).unwrap();m.run(20000).unwrap();assert_eq!(m.latch(0x92),249);assert_eq!(m.latch(0x1d),12);assert_eq!(m.latch(0x12),6);assert_eq!(m.latch(0x1b),0);assert_eq!(m.latch(0x87),241);assert_eq!(m.latch(7),8);}}
+
+#[cfg(test)]
+mod argument_tests {
+    use super::*;
+    #[test]
+    fn nested_multi_argument_calls_preserve_evaluation_order() {
+        let code="fn sum(a:u8,b:u8)->u8{a.wrapping_add(b)} fn three(a:u8,b:u8,c:u8)->u8{a.wrapping_add(b).wrapping_add(c)} fn main(){let x:u8=three(1,sum(2,3),sum(4,sum(5,6)));write_reg(PORTD,x);loop{}}";
+        let image=build(code,TARGET,CLOCK_HZ).unwrap();
+        let mut m=simulator::Machine::from_build(&image).unwrap();m.run(1000).unwrap();
+        assert_eq!(m.latch(8),21);
+        assert!(build("fn f(a:u8,a:u8){} fn main(){}",TARGET,CLOCK_HZ).is_err());
+    }
+}
+
+#[cfg(test)] mod table_tests{
+ use super::*;
+ #[test] fn indexed_and_literal_lookup(){
+    let b=build("const MAP:[u8;3]=[8,23,45];fn main(){let i:u8=1;let a:u8=MAP[i];write_reg(PORTD,a.wrapping_add(MAP[2]));loop{}}",TARGET,CLOCK_HZ).unwrap();
+    let mut m=simulator::Machine::from_build(&b).unwrap();m.run(1000).unwrap();assert_eq!(m.latch(8),68);
+    assert!(build("const A:[u8;1]=[1];fn main(){let x:u8=A[1];}",TARGET,CLOCK_HZ).is_err());
+ }
+}
+
+#[cfg(test)] mod aggregate_tests{
+ use super::*;
+ #[test] fn array_and_record_mutation(){
+ let b=build("struct Pins{dir:u8,duty:u8} fn main(){let mut a:[u8;3]=[0;3];let mut p:Pins=Pins{duty:25,dir:1};let i:u8=2;a[i]=p.duty;p.duty=a[i].wrapping_add(p.dir);write_reg(PORTD,p.duty);loop{}}",TARGET,CLOCK_HZ).unwrap();
+ let mut m=simulator::Machine::from_build(&b).unwrap();m.run(1000).unwrap();assert_eq!(m.latch(8),26);
+ assert!(build("fn main(){let a:[u8;2]=[1,2];a[1]=3;}",TARGET,CLOCK_HZ).is_err());
+ }
+}

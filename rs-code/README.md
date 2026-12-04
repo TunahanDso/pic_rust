@@ -1,4 +1,4 @@
-# TUNIX | RS Code 0.2.0
+# TUNIX | RS Code
 
 Native desktop IDE for the experimental RustPIC compiler. Written in Rust with eframe/egui; the compiler is linked as a library. No Node.js, C compiler for firmware, external rustpic executable or web server required at runtime.
 
@@ -62,4 +62,34 @@ See [Suite architecture and acceptance tests](docs/suite-v2.md). The v2 debugger
 
 ## v3.0.0-rc.1
 
-See [multi-target workspace and Arduino guide](docs/workspace-v3.md). Eight themes, splash, start hub, settings/update/toolchain center; Arduino Uno R3 and Nano Classic experimental Cargo/AVR backend. PIC projects remain compatible. Windows and hardware validation separate.
+See [multi-target workspace and Arduino guide](docs/workspace-v3.md). Eight themes, persistent start center, settings/update/toolchain center; Arduino Uno R3 and Nano Classic experimental Cargo/AVR backend. PIC projects remain compatible. Windows and hardware validation separate.
+
+## Device lab and encyclopedia
+
+In Tools → Device lab, open a serial port at the baud rate used by the firmware. The monitor reads live UART output on either platform. For PIC use a compatible USB–UART bridge. Stop the monitor to release the port. The PIC debugger shows the simulated CPU and GPIO. For an Uno R3 or classic Nano, build with F5 and launch the current image in simavr (install on PATH). A GPIO-only blink does not print serial messages.
+
+RS Programmer supports PICkit with MPLAB IPECMD for programming, verification and explicit device erase. Arduino USB bootloader upload uses avrdude. Full ATmega328P chip erase requires a USBasp ISP programmer and also removes the bootloader. Restore the bootloader before subsequent serial uploads.
+
+The learning center discovers UTF-8 JSON pages from the **lessons** directory beside RSCode.exe whenever a book is opened or **Reload pages** is clicked. Copy any shipped page, give it a new chapter number, and edit its Turkish and English text. Book values are Guide, Pic and Arduino. Book and chapter number together identify the page. Local copies override the bundled offline edition. A malformed page is reported in the reader.
+
+RS Code opens in a persistent project center. Open or create a project as a guest, filter recent workspaces, or visit the account screen. The planned portal email/password fields are disabled until authentication is integrated.
+
+### Windows launcher and PIC package view
+
+TunixLauncher checks successful Windows push builds on main and feature/device-lab-encyclopedia. It compares downloaded archives to the digest from GitHub and starts the newest installed IDE under %LOCALAPPDATA%/Tunix/RSCode. Previously installed versions remain usable offline. To build the network-only launcher, run go build -o TunixLauncher.exe ../launcher/main.go from rs-code on Windows.
+
+In the PIC simulator load a successful build, expand **3D PIC**, run or step, then click a package lead. Green denotes a simulated high level. Import a Proteus ISIS SDF or PADS ASCII netlist and enter the schematic reference (e.g. U1) to see the connected net and endpoints for a DIP pin. The firmware comes from the active build. Imported connections label probes; external components and Proteus VSM models are not simulated.
+
+## Hardware diagnostics (5.0.0-alpha.2)
+
+See [safe PIC programming](docs/hardware-diagnostics.md). The new panel supersedes the original raw programmer bridge. PICkit hardware validation remains pending.
+
+## Hardware Designer (v5.0.0-alpha.5)
+
+Project-local PIC16F887 design model, ERC, source generation, logical pin diagram, current budget, isolated virtual keypad tests, BOM and assembly report, open JSON/CSV exchange and opaque Proteus attachments. See [Hardware Designer](docs/hardware-designer.md). Physical validation remains pending.
+
+## v5.0.0-alpha.11 — complete new-project scaffold
+New Project asks for a parent folder and displays the resulting path and files before creation. It creates `<name>/<name>.trs`, `src/main.rs`, `build/`, `docs/README.md`, `hardware/README.md`, `README.md` and `.gitignore`; Arduino also gets `Cargo.toml` and `.cargo/config.toml`. PIC RustPIC does not require Cargo. The created manifest is reopened and the source editor is attached automatically. F5 produces the configured HEX, never a placeholder. No empty schematic is generated because an unconfigured circuit must not be treated as a validated design. Existing directories are never overwritten; incomplete I/O failures preserve files and report the path. Older projects remain compatible. The explorer lists existing scaffold files and actual output. Tests cover PIC and AVR layouts, reopen/build and no-overwrite.
+
+## v5.0.0-alpha.13 — canonical encyclopedia
+All learning content now lives in [docs/encyclopedia](../docs/encyclopedia/README.md). The 22 existing lessons and two original bilingual handbooks are indexed there. The IDE embeds this directory and portable packages copy it beside the EXE under docs/encyclopedia. Reload reads a complete valid external catalog; an invalid one reports an error and falls back to the embedded archive. Legacy lessons JSON is retired. Markdown is the authoring source, not a claim of a full LaTeX renderer.

@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "pages": [
+    {
+      "book": "Guide",
+      "number": "01",
+      "path": "01-guide/01-workspace/01",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Guide",
+      "number": "02",
+      "path": "01-guide/01-workspace/02",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Guide",
+      "number": "03",
+      "path": "01-guide/01-workspace/03",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Guide",
+      "number": "04",
+      "path": "01-guide/02-build-and-hardware/04",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Guide",
+      "number": "05",
+      "path": "01-guide/02-build-and-hardware/05",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Guide",
+      "number": "06",
+      "path": "01-guide/03-tools/06",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Guide",
+      "number": "07",
+      "path": "01-guide/03-tools/07",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "01",
+      "path": "02-pic/01-foundations/01",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "02",
+      "path": "02-pic/01-foundations/02",
+      "example": true,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "03",
+      "path": "02-pic/01-foundations/03",
+      "example": true,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "04",
+      "path": "02-pic/01-foundations/04",
+      "example": true,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "05",
+      "path": "02-pic/02-peripherals/05",
+      "example": true,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "06",
+      "path": "02-pic/02-peripherals/06",
+      "example": true,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "07",
+      "path": "02-pic/02-peripherals/07",
+      "example": true,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "08",
+      "path": "02-pic/03-applications/08",
+      "example": true,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "09",
+      "path": "02-pic/03-applications/09",
+      "example": true,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "10",
+      "path": "02-pic/03-applications/10",
+      "example": true,
+      "archived": false
+    },
+    {
+      "book": "Pic",
+      "number": "11",
+      "path": "02-pic/03-applications/11",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Arduino",
+      "number": "01",
+      "path": "03-arduino/01-avr/01",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Arduino",
+      "number": "02",
+      "path": "03-arduino/01-avr/02",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Arduino",
+      "number": "03",
+      "path": "03-arduino/01-avr/03",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Arduino",
+      "number": "04",
+      "path": "03-arduino/01-avr/04",
+      "example": false,
+      "archived": false
+    },
+    {
+      "book": "Reference",
+      "number": "01",
+      "path": "04-reference/01-original-handbooks/01",
+      "example": false,
+      "archived": true
+    },
+    {
+      "book": "Reference",
+      "number": "02",
+      "path": "04-reference/01-original-handbooks/02",
+      "example": false,
+      "archived": true
+    }
+  ]
+}

@@ -1,8 +1,64 @@
 # Changelog
 
+## 5.0.0-alpha.22
+
+The update center follows the same successful Windows development builds as the launcher, filtering expired packages and unrelated branches with semantic version comparison. Changing channels clears previous results. Launcher update instructions and a direct package link are available.
+
+## 5.0.0-alpha.21
+
+Virtual Instruments: dual-channel digital scope, rising/falling edge trigger, bounded history, time-weighted duty and ideal DC/RMS mapping, observed period and complete pulse widths, edge/direction counts, window CSV, and conservative paused-capture bounds in both signal viewers. No physical voltage, current, resistance, analog waveform, or sub-cycle timing claim.
+
+## 5.0.0-alpha.20
+
+Virtual circuit lab: digital net probe, explicit single-GPIO button with opposite-rail pull resistor, virtual input priority and reset, logical LED state for the Blink template and simple custom series-resistor circuits. Unsupported nets remain unknown; output contention is indicated for supported closed switches. No analog solver, real voltage/current, contact bounce, LCD/keypad model, or Proteus live connection.
+
+## 5.0.0-alpha.19
+
+Custom circuit editor: 14 reference component kinds, add/remove/value editing, visual two-terminal net assignment and disconnect, explicit no-merge protection, component CSV, project persistence and assembly report. Managed profiles preserved. Custom component current remains unknown and probe power is ineligible. No electrical solver or native Proteus circuit editing.
+
+## 5.0.0-alpha.18
+
+Interactive assembly workspace: projected reference components, editable visual placement, camera, net highlighting and terminal inspector; layout saved with the board. Simulator read-only build snapshot with virtual MCU pin colors. No implicit wiring, PCB routing or analog simulation.
+
+## 5.0.0-alpha.17
+
+Project-local Proteus link metadata, restored references without automatic execution, clickable window scan results, Windows extended-path normalization, worker polling while bridge is hidden, and offline measurement studio with numeric CSV/TSV import, peak-preserving envelope, statistics and timing cursors. Real Proteus export variants require local qualification.
+
+## 5.0.0-alpha.16
+
+Experimental Windows Proteus automation: explicit PDS.exe launch, window scan, verified foreground shortcut dispatch, UI Automation component-field inspection and value readback, backup before explicit save dispatch. Native files are not binary-patched. Proteus results and compatibility need local qualification.
+
+## 5.0.0-alpha.15
+
+Shared Proteus Bridge: bounded SDF/PADS import, explicit HEX handoff, saved-design net-label comparison, ERC findings and CSV report, mapping transfer to 3D. Start and project shortcuts, hardware overview and pull-up guidance. Native Proteus circuit editing and electrical co-simulation are not implemented.
+
+## 5.0.0-alpha.14
+
+Simulator Studio: bounded instruction-boundary GPIO capture, multi-lane digital signal viewer, CSV, speed controls and CPU/Flash inspection. Projected DIP model improved with zoom, rotation and direction colors. Offline snippet catalog expanded. No analog or full peripheral co-simulation claim.
+
+## 5.0.0-alpha.13
+
+Moved all 22 existing bilingual lessons and two bilingual long-form handbooks to `docs/encyclopedia`; separate Rust examples, indexed chapters, all-book search, embedded fallback, portable Markdown archive and reload. Historical handbook limitations remain flagged. No network dependency.
+
+## 5.0.0-alpha.1
+
+Windows launcher installations can open the previous cached package in a separate window from this page. The updated launcher also accepts the offline `--previous` option. Physical acceptance on PIC16F887 and PIC16F877A is pending.
+
+## 4.0.0-beta.1
+
+Local byte arrays and struct fields support mutation. The IDE reports RAM usage and can recover unsaved drafts after interruption. Linux x86_64 packaging is available in CI.
+
+Read-only u8 lookup tables support 1–64 literal entries and checked indexing.
+
+Helpers accept up to three immutable u8 parameters, including nested calls in argument position.
+
+PIC16F887 Experiment 6 is now a project template. The simulator advances Timer2 on instruction cycles, latches CCP2 duty at the period boundary and drives RC1. The pin inspector shows the active pulse width, duty and period waveform. Choose hold or latched input for the RA buttons.
+
+The start center now includes an offline release history. The window title and distribution package use the IDE version. Physical motor and programmer acceptance are pending.
+
 ## 3.0.0-rc.1
 
-Modern startup and workspace shell, eight themes, settings and release update center, toolchain probes, Arduino Uno R3/Nano Classic Cargo projects, ELF to HEX conversion and AVRDUDE bridge. Experimental AVR validation.
+Modern startup and workspace shell, eight themes, settings and release update center, toolchain probes, Arduino Uno R3/Nano Classic Cargo projects, ELF to HEX conversion and AVRDUDE bridge. Experimental AVR validation. Subsequent preview builds added the Windows launcher, serial monitor, 3D package/netlist probes, file-based lessons and tabbed inspector.
 
 ## 2.0.0-rc.1
 

@@ -19,8 +19,25 @@ jobs:
           Copy-Item rs-code/target/release/rs-code.exe dist/RSCode.exe
           Copy-Item rs-code/README.md dist/README.md
           Copy-Item rs-code/docs dist/docs -Recurse
-          Compress-Archive -Path dist/* -DestinationPath RSCode-v3.0.0-rc.1-windows.zip -Force
+          Copy-Item docs/encyclopedia dist/docs/encyclopedia -Recurse
+          $version = (cargo metadata --no-deps --format-version 1 --manifest-path rs-code/Cargo.toml | ConvertFrom-Json).packages[0].version
+          "RS_CODE_VERSION=$version" >> $env:GITHUB_ENV
+          Compress-Archive -Path dist/* -DestinationPath "RSCode-v$version-windows.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: RSCode-v3.0.0-rc.1-windows
-          path: RSCode-v3.0.0-rc.1-windows.zip
+          name: RSCode-v${{ env.RS_CODE_VERSION }}-windows
+          path: RSCode-v${{ env.RS_CODE_VERSION }}-windows.zip
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Test and build launcher
+        working-directory: launcher
+        run: |
+          go test main.go main_test.go
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -o TunixLauncher.exe main.go
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TunixLauncher-windows
+          path: launcher/TunixLauncher.exe

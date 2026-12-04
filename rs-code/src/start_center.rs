@@ -1,0 +1,141 @@
+use crate::{loc, Action, Ide, ACCENT, IDE_VERSION};
+use eframe::egui::{self, Color32, RichText};
+
+#[derive(Default,PartialEq,Clone,Copy)]
+pub(super) enum Page { #[default] Projects, Account, Notes }
+
+#[derive(Default)]
+pub(super) struct Start {
+    pub page: Page,
+    filter: String,
+    #[cfg(windows)]
+    previous: Option<Option<std::path::PathBuf>>,
+}
+impl Ide {
+    pub(super) fn welcome(&mut self, ctx: &egui::Context) {
+        let tr = self.settings.turkish;
+        let t = |en, tr_text| loc(tr, en, tr_text);
+        let mut action = None;
+        let mut open = None;
+        let mut recover=None;
+        egui::SidePanel::left("start_navigation")
+            .exact_width(208.)
+            .resizable(false)
+            .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(18))
+            .show(ctx, |ui| {
+                ui.add_space(18.);
+                ui.label(RichText::new("Tunix").strong().size(32.).color(ACCENT));
+                ui.label(RichText::new("RS Code").size(20.));
+                ui.add_space(32.);
+                ui.selectable_value(&mut self.start.page, Page::Projects, t("Projects", "Projeler"));
+                ui.selectable_value(
+                    &mut self.start.page,
+                    Page::Account,
+                    t("YTÜ CORE account", "YTÜ CORE hesabı"),
+                );
+                ui.selectable_value(&mut self.start.page,Page::Notes,t("Release notes","Sürüm notları"));
+                ui.separator();
+                for (label, a) in [
+                    (t("Learning center", "Eğitim merkezi"), Action::Guide),
+                    (t("Simulator studio","Simülasyon stüdyosu"),Action::Debug),
+                    (t("Hardware designer","Donanım tasarımcısı"),Action::Hardware),
+                    (t("Proteus bridge","Proteus köprüsü"),Action::Proteus),
+                    (t("Extension library","Eklenti kütüphanesi"),Action::Market),
+                    (t("Preferences", "Tercihler"), Action::Preferences),
+                    (t("Updates", "Güncellemeler"), Action::Updates),
+                ] {
+                    if ui.link(label).clicked() {
+                        action = Some(a);
+                    }
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.small(format!("RS Code  {IDE_VERSION}"));
+                    ui.weak(t("Local workspace", "Yerel çalışma alanı"));
+                });
+            });
+        egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).inner_margin(28)).show(ctx,|ui|{
+          egui::ScrollArea::vertical().show(ui,|ui|{
+            ui.add_space(12.);
+            if self.start.page==Page::Notes {
+                ui.heading(t("Release notes","Sürüm notları"));
+                #[cfg(windows)]
+                if let Some(path) = self.start.previous.get_or_insert_with(crate::updates::previous_installation) {
+                    if ui.button(t("Open previous installed version", "Önceki kurulu sürümü aç")).clicked() {
+                        if let Err(error) = std::process::Command::new(path.as_path()).spawn() {
+                            self.log(error.to_string(), true);
+                        }
+                    }
+                }
+                let notes=if tr{include_str!("../CHANGELOG.tr.md")}else{include_str!("../CHANGELOG.md")};
+                for line in notes.lines(){if let Some(heading)=line.strip_prefix("## "){ui.add_space(12.);ui.separator();ui.heading(heading);}else if !line.starts_with('#')&&!line.is_empty(){ui.label(line);}}
+                return
+            }
+            if self.start.page==Page::Account {
+                ui.label(RichText::new(t("Account","Hesap")).size(32.).strong());
+                ui.add_space(20.);
+                egui::Frame::group(ui.style()).inner_margin(20).show(ui,|ui|{
+                    ui.set_max_width(400.);
+                    ui.heading("YTÜ CORE");
+                    ui.label(t("Portal email and password sign-in is planned.","Portal e-postası ve şifresiyle giriş henüz kullanıma açılmadı."));
+                    ui.add_space(12.);
+                    ui.add_enabled_ui(false,|ui|{
+                        for label in [t("Portal email","Portal e-postası"),t("Password","Şifre")] {
+                            ui.label(label);ui.add(egui::TextEdit::singleline(&mut String::new()).desired_width(310.));
+                        }
+                        ui.button(t("Sign in","Giriş yap")).on_disabled_hover_text(t("Integration pending","Entegrasyon bekleniyor"));
+                    });
+                });
+                ui.add_space(16.);
+                if ui.button(t("Continue as guest","Misafir olarak devam et")).clicked(){self.start.page=Page::Projects;}
+                return
+            }
+            ui.label(RichText::new(t("Start a project","Proje başlangıcı")).size(32.).strong());
+            ui.add_space(18.);
+            ui.horizontal_wrapped(|ui|{
+                if ui.add(egui::Button::new(RichText::new(t("+  New project","+  Yeni proje")).strong().color(Color32::WHITE)).fill(Color32::from_rgb(28,96,112)).min_size([142.,38.].into())).clicked(){action=Some(Action::NewProject);}
+                if ui.add(egui::Button::new(t("Open project…","Proje aç…")).min_size([132.,38.].into())).clicked(){action=Some(Action::OpenProject);}
+                ui.menu_button(t("Source file","Kaynak dosyası"),|ui|{for (label,a) in [(t("New file","Yeni dosya"),Action::NewFile),(t("Open file…","Dosya aç…"),Action::OpenFile)]{if ui.button(label).clicked(){action=Some(a);ui.close_menu();}}});
+                if !self.docs.is_empty() && ui.button(t("Resume editing","Editöre dön")).clicked(){self.home=false;}
+            });
+            if !self.recovery_choices.is_empty(){
+                ui.add_space(18.);ui.heading(t("Recover unsaved work","Kaydedilmemiş çalışmayı kurtar"));
+                for (i,path) in self.recovery_choices.iter().enumerate(){if ui.button(format!("{} {}",t("Restore session","Oturumu geri yükle"),i+1)).clicked(){recover=Some(path.clone());}}
+            }
+            ui.add_space(32.);ui.heading(t("Recent projects","Son projeler"));
+            if self.settings.recent.is_empty(){ui.add_space(10.);ui.weak(t("Projects you open will appear here.","Açtığın projeler burada listelenecek."));}
+            else{
+                ui.add_space(8.);ui.add(egui::TextEdit::singleline(&mut self.start.filter).hint_text(t("Filter by name or folder","Ad veya klasöre göre filtrele")).desired_width(320.));ui.add_space(8.);
+                let q=self.start.filter.to_lowercase();let mut count=0;
+                for path in self.settings.recent.iter().filter(|p|p.to_string_lossy().to_lowercase().contains(&q)){
+                    count+=1;ui.separator();
+                    let name=path.file_stem().unwrap_or_default().to_string_lossy();
+                    if ui.link(RichText::new(name).strong().size(17.)).clicked(){open=Some(path.clone());}
+                    ui.weak(path.display().to_string());
+                }
+                if count==0{ui.weak(t("No matching project","Eşleşen proje bulunamadı"));}
+            }
+            if self.logs.last().is_some_and(|x|x.1){ui.colored_label(ui.visuals().error_fg_color,&self.last_status);}
+          });
+        });
+        if let Some(path)=recover {
+            let result=(||->std::io::Result<()>{
+                let _lock=crate::recovery::Recovery::claim(&path)?;
+                let snapshot=path.join("drafts.json");
+                let drafts:Vec<crate::recovery::Draft>=serde_json::from_reader(std::fs::File::open(&snapshot)?)?;
+                for draft in drafts{self.add_doc(None,draft.text,String::new());self.log(format!("{} · {}",t("Restored","Kurtarıldı"),draft.name),false);}
+                self.invalidate();
+                if let Some(r)=&self.recovery{r.write(&self.docs,false)?;std::fs::remove_file(snapshot)?;}
+                Ok(())
+            })();
+            if let Err(e)=result{self.log(e.to_string(),true);}else{self.recovery_choices.retain(|p|p!=&path);}
+        }
+        if let Some(path) = open {
+            if let Err(e) = self.load_project(&path) {
+                self.log(e, true);
+            }
+        }
+        if let Some(a) = action {
+            self.action(a);
+        }
+    }
+}

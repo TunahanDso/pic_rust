@@ -1,0 +1,77 @@
+# Sürüm geçmişi
+
+## 5.0.0-alpha.22
+
+Güncelleme merkezi launcher ile aynı başarılı Windows geliştirme paketlerini izler. Süresi dolmuş paketler ve farklı dallar elenir; sürümler semantik olarak karşılaştırılır. Kanal değiştirildiğinde eski sonuç temizlenir. Launcher ile güncelleme adımları ve doğrudan paket bağlantısı gösterilir.
+
+## 5.0.0-alpha.21
+
+Sanal ölçüm araçları: iki kanallı dijital osiloskop, yükselen/düşen kenar tetikleme, sınırlı geçmiş, süre ağırlıklı duty ve ideal DC/RMS modeli, gözlenen periyot ve tam darbe genişlikleri, kenar/yön sayımı, pencere CSV ve iki sinyal görüntüleyicisinde duraklatılan kayıt sınırı. Fiziksel gerilim, akım, direnç, analog dalga veya çevrim altı zamanlama iddiası yoktur.
+
+## 5.0.0-alpha.20
+
+Sanal devre laboratuvarı: dijital hat probu, tek GPIO ve karşı beslemeye pull direnci olan buton, sanal giriş önceliği ve sıfırlama, Blink şablonu ve basit seri dirençli özel devrelerde lojik LED durumu. Desteklenmeyen hatlar bilinmez; desteklenen kapalı butonda çıkış çakışması belirtilir. Analog çözücü, gerçek gerilim/akım, kontak sıçraması, LCD/keypad modeli veya canlı Proteus bağlantısı yoktur.
+
+## 5.0.0-alpha.19
+
+Özel devre düzenleyicisi: 14 referans bileşen türü, ekleme/kaldırma/değer düzenleme, iki uçlu görsel hat atama ve ayırma, otomatik hat birleştirme engeli, bileşen CSV, proje kaydı ve montaj raporu. Yönetilen şablonlar korunur. Özel bileşen akımı bilinmez ve PICkit beslemesine uygun sayılmaz. Elektriksel çözücü veya yerel Proteus devre düzenleme yoktur.
+
+## 5.0.0-alpha.18
+
+Etkileşimli montaj çalışma alanı: izdüşümlü referans bileşenler, düzenlenebilir konum, kamera, hat vurgulama ve uç denetçisi; şemayla saklanan yerleşim. Simülatörde salt okunur derleme kopyası ve sanal MCU pin renkleri. Otomatik elektrik bağlantısı, PCB rotalama veya analog simülasyon yoktur.
+
+## 5.0.0-alpha.17
+
+Projeye özel Proteus bağlantısı, otomatik çalıştırma olmadan referansları açma, tıklanabilir pencere taraması, Windows uzun yol normalleştirme, kapalı köprüde işçi denetimi ve çevrimdışı ölçüm stüdyosu: sayısal CSV/TSV, tepe koruyan grafik, istatistik ve zaman imleçleri. Proteus dışa aktarım biçimleri yerel test gerektirir.
+
+## 5.0.0-alpha.16
+
+Deneysel Windows Proteus otomasyonu: PDS.exe ile proje açma, pencere tarama, doğrulanmış ön pencereye simülasyon komutu, bileşen alanlarını UI Automation ile tarama/yazma/geri okuma, açık kaydetme öncesi yedek. Yerel proje dosyası binary olarak değiştirilmez. Proteus sonuçları ve uyumluluk yerel test gerektirir.
+
+## 5.0.0-alpha.15
+
+Ortak Proteus Köprüsü: sınırlı SDF/PADS içe aktarma, açık HEX aktarımı, kayıtlı şema hat etiketi karşılaştırması, ERC ve CSV, 3D eşleme aktarımı. Başlangıç/proje kısayolları, donanım özeti ve pull-up önerileri. Proteus yerel devre düzenleme veya elektriksel ortak simülasyon yoktur.
+
+## 5.0.0-alpha.14
+
+Simülasyon Stüdyosu: sınırlı komut çevrimi GPIO kaydı, çok kanallı dijital sinyal görünümü, CSV, hız ayarı ve CPU/Flash denetimi. İzdüşümlü DIP görünümünde yakınlaştırma, döndürme ve pin yönü renkleri. Çevrimdışı kod eklentileri genişletildi. Analog veya tam çevre birimi simülasyonu değildir.
+
+## 5.0.0-alpha.13
+
+Mevcut 22 çift dilli ders ve iki uzun çift dilli kılavuz `docs/encyclopedia` altında toplandı. Ayrı Rust örnekleri, bölüm/sayfa indeksi, tüm kitaplarda arama, gömülü yedek, taşınabilir Markdown arşivi ve yeniden yükleme eklendi. Eski kılavuzlar arşiv olarak işaretlendi. İnternet gerekmez.
+
+## 5.0.0-alpha.1
+
+Windows launcher ile kurulan sürümlerde önceki paket diskteyse bu sayfadan ayrı bir pencerede açılabilir. Güncel launcher ayrıca çevrimdışı `--previous` seçeneğini destekler. PIC16F887 ve PIC16F877A için fiziksel kart kabulü bekleniyor.
+
+## 4.0.0-beta.1
+
+Yerel u8 dizilerine ve yapı alanlarına yazılabilir. Derleme sonrası RAM kullanımı görüntülenebilir. Başlangıç merkezi kesilen oturumdaki kaydedilmemiş taslakları geri açabilir. Linux x86_64 için paketleme eklendi.
+
+Sabit u8 tablolarında 1–64 değer ve sınır denetimli indeksleme desteklenir.
+
+Yardımcı fonksiyonlar en fazla üç değişmez u8 parametresi alabilir. Argümanlar soldan sağa değerlendirilir.
+
+PIC16F887 için Deney 6 motor şablonu eklendi. Timer2 komut çevrimleriyle ilerliyor. CCP2 görev oranı periyot sınırında yükleniyor ve RC1 pinine yansıyor. Pinler panelinde darbe genişliği, görev oranı ve dalga görünümü var. Girişlerde basılı tutma veya tıklayarak seviye değiştirme seçilebilir.
+
+Başlangıç merkezinden çevrimdışı sürüm geçmişi açılabilir. Pencere başlığı ve dağıtım paketinin adı IDE sürümünü izler. Motor ve programlayıcı için fiziksel kabul testleri bekleniyor.
+
+## 3.0.0-rc.1
+
+Arduino Uno ve klasik Nano projeleri, ayarlar ve güncelleme merkezi eklendi. Bu sürümün geliştirme paketlerinde Windows launcher, seri monitör, 3D PIC ve şema bağlantıları, dosya tabanlı ansiklopedi ve sekmeli simülatör kullanıma girdi.
+
+## 2.0.0-rc.1
+
+PIC komut simülatörü, PICkit programlama köprüsü ve çok sayfalı program desteği eklendi.
+
+## 1.0.0-rc.1
+
+Dokuz PIC16 hedef profili, çok dosyalı projeler, komut listesi ve hedefe göre tanı eklendi.
+
+## 0.2.0
+
+Türkçe ve İngilizce eğitim merkezi, komut paleti ve odak modu eklendi.
+
+## 0.1.0
+
+İlk masaüstü editörü ve Windows paketi.

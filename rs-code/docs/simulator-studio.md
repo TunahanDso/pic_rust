@@ -1,0 +1,3 @@
+# Simulator Studio and Proteus Bridge
+
+Digital capture stores at most 8192 changes at instruction boundaries when enabled. The clock is the supported 4 MHz XT profile; no analog, full I2C/UART/SPI peripheral model, or sub-instruction accuracy is implied. Use Signals tab, select a port and bits, scroll/zoom and export CSV. The projected 3D DIP package is not a real PCB CAD scene. Proteus exports SDF/PADS ASCII explicitly; Bridge compares labels and sends mapping to the simulator. Native .pdsprj/.dsn references are not parsed or modified. Copy the HEX path to Program File in Proteus and set the matching oscillator. No automatic simulator control. Offline extensions are snippet packages, not executable plugins; use only on suitable target. Physical tests are separate.

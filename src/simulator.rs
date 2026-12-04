@@ -1,38 +1,69 @@
 //! Instruction-level classic PIC16 model. Not a cycle-accurate peripheral simulator.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet,VecDeque};
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct SignalSample{pub cycle:u64,pub levels:[u8;4],pub directions:[u8;4]}
+const SIGNAL_LIMIT:usize=8192;
 use crate::{Device,Build,device_info};
 #[derive(Clone,Debug)]
 pub struct Machine {
  pub device:Device,pub program:Vec<u16>,pub pc:u16,pub w:u8,pub cycles:u64,pub stack:Vec<u16>,
  pub breakpoints:BTreeSet<u16>,pub halted:Option<String>,pub trace:Vec<(u64,u16,u16)>,
- ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
+ prescale_phase:u8, timer_post:u8, duty_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
+ pub signals:VecDeque<SignalSample>,capture_signals:bool,pub signal_dropped:u64,
 }
 impl Machine {
  pub fn from_build(build:&Build)->Result<Self,String>{Self::new(&build.target,build.image.clone())}
  pub fn new(target:&str,program:Vec<u16>)->Result<Self,String>{
   let device=*device_info(target).ok_or("Unsupported simulator target")?;
   if program.is_empty()||program.len()>device.flash_words||program.iter().any(|w|*w>0x3fff){return Err("Invalid program image".into());}
-  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],ram:[0;512],inputs:[0;4],gpio_events:vec![]};m.reset();Ok(m)
+  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],prescale_phase:0,timer_post:0,duty_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
  }
- pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.ram=[0;512];self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();}
+ pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.ram=[0;512];self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.ram[0x92]=255;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
  fn canonical(a:usize)->usize{let f=a&127;if [2,3,4,10,11].contains(&f)||f>=0x70{f}else{a&511}}
  pub fn memory(&self,address:u16)->u8{
   let a=Self::canonical(address as usize);
   if a==2{return self.pc as u8;}
-  if (5..=8).contains(&a){let i=a-5;let tris=self.ram[a+128];return (self.ram[a]&!tris)|(self.inputs[i]&tris);}
+  if (5..=8).contains(&a){let i=a-5;let tris=self.ram[a+128];let mut value=(self.ram[a]&!tris)|(self.inputs[i]&tris);if a==7{if let Some((_,_,high))=self.ccp2_pwm(){value=(value&!2)|((high as u8)<<1);}}return value;}
   self.ram[a]
  }
  pub fn latch(&self,address:u16)->u8{self.ram[Self::canonical(address as usize)]}
  pub fn input(&mut self,port:u16,value:u8)->Result<(),String>{
-  if !(5..=8).contains(&port)||(port==8&&!self.device.port_d){return Err("Unsupported virtual input port".into());}self.inputs[(port-5)as usize]=value;Ok(())
+  if !(5..=8).contains(&port)||(port==8&&!self.device.port_d){return Err("Unsupported virtual input port".into());}self.inputs[(port-5)as usize]=value;self.sample_signals();Ok(())
  }
+ pub fn capture_signals(&mut self,enabled:bool){if enabled!=self.capture_signals{self.capture_signals=enabled;if enabled{self.clear_signals();}}}
+ pub fn clear_signals(&mut self){self.signals.clear();self.signal_dropped=0;self.sample_signals();}
+ fn sample_signals(&mut self){if !self.capture_signals{return;}let mut levels=[0;4];let mut directions=[0;4];for i in 0..if self.device.port_d{4}else{3}{levels[i]=self.memory(5+i as u16);directions[i]=self.memory(0x85+i as u16);}let sample=SignalSample{cycle:self.cycles,levels,directions};if self.signals.back().is_some_and(|p|p.levels==levels&&p.directions==directions){return;}if self.signals.len()>=SIGNAL_LIMIT{self.signals.pop_front();self.signal_dropped+=1;}self.signals.push_back(sample);}
  pub fn status(&self)->u8{self.ram[3]}
  fn file_addr(&self,f:u16)->u16{(((self.ram[3]>>5)&3)as u16)*128+(f&127)}
  fn read_file(&self,f:u16)->u8{self.memory(self.file_addr(f))}
  fn write_file(&mut self,f:u16,v:u8){
   let a=Self::canonical(self.file_addr(f)as usize);
   if a==2{self.pc=((self.ram[10]as u16&31)<<8)|v as u16;self.cycles+=1;}
-  else {self.ram[a]=v;}
+  else {self.ram[a]=v;if a==0x11||a==0x12{self.prescale_phase=0;self.timer_post=0;}}
+ }
+ fn timer_divisor(&self)->u8{match self.ram[0x12]&3{0=>1,1=>4,_=>16}}
+ /// RC1 PWM timing in instruction cycles (one microsecond at the supported 4 MHz).
+ pub fn ccp2_pwm(&self)->Option<(u32,f32,bool)>{
+    if self.device.id!="pic16f887" || self.ram[0x12]&4==0 || self.ram[0x1d]&15!=12 || self.ram[0x87]&2!=0{return None}
+    let scale=self.timer_divisor() as u32;
+    let period=(self.ram[0x92] as u32+1)*scale;
+    let high_quarters=(self.duty_latch as u32*scale).min(period*4);
+    let phase=self.ram[0x11] as u32*scale+self.prescale_phase as u32;
+    Some((period,high_quarters as f32/4.,phase*4<high_quarters))
+ }
+ fn tick_timer2(&mut self,cycles:u64){
+    if self.ram[0x12]&4==0{return}
+    for _ in 0..cycles{
+        self.prescale_phase+=1;
+        if self.prescale_phase<self.timer_divisor(){continue}
+        self.prescale_phase=0;
+        if self.ram[0x11]==self.ram[0x92]{
+            self.ram[0x11]=0;
+            self.duty_latch=(self.ram[0x1b] as u16)*4+((self.ram[0x1d]>>4)&3) as u16;
+            self.timer_post+=1;
+            if self.timer_post>=1+((self.ram[0x12]>>3)&15){self.ram[0x0c]|=2;self.timer_post=0;}
+        }else{self.ram[0x11]=self.ram[0x11].wrapping_add(1);}
+    }
  }
  fn flag(&mut self,bit:u8,on:bool){if on{self.ram[3]|=1<<bit}else{self.ram[3]&=!(1<<bit)}}
  fn zero(&mut self,v:u8){self.flag(2,v==0);}
@@ -43,7 +74,7 @@ impl Machine {
  fn ret(&mut self)->Result<(),String>{self.pc=self.stack.pop().ok_or("Return stack underflow")?;self.cycles+=1;Ok(())}
  fn execute(&mut self)->Result<(),String>{
   let address=self.pc;let word=*self.program.get(address as usize).ok_or_else(||format!("PC outside loaded image: {address:04X}"))?;
-  let before=self.memory(self.device.gpio_port());self.pc+=1;self.cycles+=1;
+  let start_cycles=self.cycles;let before=self.memory(self.device.gpio_port());self.pc+=1;self.cycles+=1;
   self.trace.push((self.cycles,address,word));if self.trace.len()>256{self.trace.drain(..128);}
   let f=word&127;let k=word as u8;
   match word{
@@ -75,8 +106,9 @@ impl Machine {
    },
    _=>return Err(format!("Unsupported instruction {word:04X} at {address:04X}")),
   }
+  self.tick_timer2(self.cycles-start_cycles);
   let after=self.memory(self.device.gpio_port());if before!=after{self.gpio_events.push((self.cycles,after));if self.gpio_events.len()>512{self.gpio_events.drain(..256);}}
-  Ok(())
+  self.sample_signals();Ok(())
  }
  pub fn step(&mut self)->Result<(),String>{if let Some(e)=&self.halted{return Err(e.clone());}let r=self.execute();if let Err(e)=&r{self.halted=Some(e.clone());}r}
  pub fn run(&mut self,budget:usize)->Result<usize,String>{
@@ -88,4 +120,29 @@ impl Machine {
  #[test]fn arithmetic_and_gpio(){let b=build("fn main(){let a:u8=12;let b:u8=56;let c:u8=a.wrapping_add(b);if c==68{gpio_high();}else{gpio_low();}loop{}}",TARGET,CLOCK_HZ).unwrap();let mut m=Machine::from_build(&b).unwrap();m.run(500).unwrap();assert_eq!(m.memory(8)&1,1);assert_eq!(m.memory(0x22),68);}
  #[test]fn blink_and_breakpoint(){for d in crate::DEVICES{let b=build("fn main(){loop{gpio_high();delay_ms(1);gpio_low();delay_ms(1);}}",d.id,CLOCK_HZ).unwrap();let mut m=Machine::from_build(&b).unwrap();m.breakpoints.insert(5);assert_eq!(m.run(100).unwrap(),1);assert_eq!(m.pc,5);m.breakpoints.clear();m.run(3000).unwrap();assert!(m.gpio_events.iter().any(|(_,v)|*v&1==1));assert!(m.gpio_events.iter().any(|(_,v)|*v&1==0));}}
  #[test]fn input_and_stack(){let b=build("fn read()->u8{read_reg(PORTD)&16} fn main(){let a:u8=read();if a==16{gpio_high();}loop{}}",TARGET,CLOCK_HZ).unwrap();let mut m=Machine::from_build(&b).unwrap();m.input(8,16).unwrap();m.run(300).unwrap();assert_eq!(m.memory(8)&1,1);assert!(m.stack.is_empty());}
+}
+
+#[cfg(test)]
+mod motor_acceptance {
+ use super::*;
+ #[test] fn experiment6_button_changes_rc1_pulse(){
+   let b=crate::build(include_str!("../examples/experiment6/main.rs"),"pic16f887",4_000_000).unwrap();
+   let mut m=Machine::from_build(&b).unwrap();
+   m.run(50_000).unwrap();
+   for (mask,width,direction) in [(1,400.,8),(1,800.,8),(2,400.,8),(4,400.,4)]{
+      m.input(5,mask).unwrap();m.run(50_000).unwrap();m.input(5,0).unwrap();
+      for _ in 0..3{m.run(100_000).unwrap();}
+      let (period,high,_)=m.ccp2_pwm().unwrap();
+      assert_eq!((period,high,m.memory(7)&12),(4000,width,direction));
+   }
+   let mut edges=Vec::new();let mut last=m.memory(7)&2;
+   for _ in 0..20_000{if edges.len()==4{break}m.step().unwrap();let bit=m.memory(7)&2;if bit!=last{edges.push((m.cycles,bit));last=bit;}}
+   assert_eq!(edges.len(),4);
+   assert!((3999..=4001).contains(&(edges[2].0-edges[0].0)));
+   let i=if edges[0].1!=0{0}else{1};assert!((399..=401).contains(&(edges[i+1].0-edges[i].0)));
+ }
+}
+
+#[cfg(test)]mod signal_tests{use super::*;
+ #[test]fn records_virtual_input_and_output(){let b=crate::build("fn main(){write_reg(TRISD,254);loop{gpio_high();delay_ms(1);gpio_low();delay_ms(1);}}",crate::TARGET,crate::CLOCK_HZ).unwrap();let mut m=Machine::from_build(&b).unwrap();m.capture_signals(true);m.input(5,1).unwrap();m.run(5000).unwrap();assert!(m.signals.iter().any(|x|x.levels[0]&1!=0));assert!(m.signals.iter().any(|x|x.levels[3]&1!=0));assert!(m.signals.iter().any(|x|x.directions[3]&1==0));assert!(m.signals.iter().zip(m.signals.iter().skip(1)).all(|(a,b)|a.cycle<=b.cycle));m.reset();assert_eq!(m.signals.len(),1);assert_eq!(m.signals[0].cycle,0);}
 }

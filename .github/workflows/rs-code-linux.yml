@@ -1,0 +1,24 @@
+name: RS Code Linux
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev simavr
+      - run: cargo test && cargo test --manifest-path rs-code/Cargo.toml -- --include-ignored
+      - run: cargo build --release --manifest-path rs-code/Cargo.toml
+      - name: Package application
+        run: |
+          version=$(cargo metadata --format-version 1 --no-deps --manifest-path rs-code/Cargo.toml | jq -r '.packages[0].version')
+          mkdir dist
+          cp rs-code/target/release/rs-code rs-code/README.md dist/
+          mkdir -p dist/docs
+          cp -r rs-code/docs/. dist/docs/
+          cp -r docs/encyclopedia dist/docs/
+          tar -C dist -czf "RSCode-v${version}-linux-x86_64.tar.gz" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RSCode-linux-x86_64
+          path: RSCode-*-linux-x86_64.tar.gz

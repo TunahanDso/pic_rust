@@ -8,15 +8,18 @@ fn located(message:String,span:proc_macro2::Span)->String{
     let p=span.start();format!("[line {}, col {}] {}",p.line,p.column+1,message)
 }
 
+mod aggregate;
+use aggregate::Layout;
+
 type R<T> = Result<T,String>;
-#[derive(Clone,Copy)]
-struct Var { addr:u8, mutable:bool }
 #[derive(Clone)]
-struct Function { ast:ItemFn, param:Option<String>, returns:bool }
+struct Var { addr:u8, mutable:bool, layout:Layout }
+#[derive(Clone)]
+struct Function { ast:ItemFn, params:Vec<String>, returns:bool }
 #[derive(Default)]
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8,
-    depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
+    depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<String>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
@@ -52,7 +55,7 @@ impl Compiler{
     }
     fn back(&mut self,to:usize)->R<()>{let p=self.jump();self.patch(p,to)}
     fn var(&self,n:&str)->R<Var>{
-        self.scopes.iter().rev().find_map(|s|s.get(n).copied()).ok_or_else(||format!("unknown variable {n}"))
+        self.scopes.iter().rev().find_map(|s|s.get(n).cloned()).ok_or_else(||format!("unknown variable {n}"))
     }
     fn alloc(&mut self)->R<u8>{
         if self.next>=0x70{return err("bank-zero variable RAM exhausted");}
@@ -62,14 +65,24 @@ impl Compiler{
         if !c.attrs.is_empty() || self.depth!=0{return err("user call inside live binary expression unsupported; use a local first");}
         let name=ident(&c.func)?;
         let f=self.functions.get(&name).cloned().ok_or_else(||format!("unknown function {name}"))?;
-        if f.returns!=wants_value || c.args.len()!=usize::from(f.param.is_some()){return err("function argument or return mismatch");}
-        if let Some(a)=c.args.first(){self.expr(a)?;}
+        if f.returns!=wants_value || c.args.len()!=f.params.len(){return err("function argument or return mismatch");}
+        if c.args.len()<=1 {
+            if let Some(a)=c.args.first(){self.expr(a)?;}
+        }else{
+            // Caller-owned temporaries survive nested calls while later arguments evaluate.
+            let base=self.next;
+            for arg in &c.args {self.expr(arg)?;let slot=self.alloc()?;self.emit(I::Movwf(slot));}
+            for index in 0..c.args.len() as u8 {
+                self.emit(I::Byte(O::Movf,base+index,Dest::W));self.emit(I::Movwf(0x73+index));
+            }
+            self.next=base;
+        }
         let p=self.pos();self.emit(I::Nop);self.calls.push((p,name.clone()));
         self.edges.entry(self.current.clone()).or_default().push(name);Ok(())
     }
     fn enter(&mut self){self.scopes.push(BTreeMap::new());}
     fn leave(&mut self){
-        let count=self.scopes.pop().unwrap().len() as u8;
+        let count=self.scopes.pop().unwrap().values().map(|v|v.layout.width()).sum::<u8>();
         self.next-=count;
     }
     fn bank(&mut self,a:u16)->R<()>{self.code.extend(d::bank_select(a)?);Ok(())}
@@ -88,10 +101,35 @@ impl Compiler{
         self.expr(b)?;self.depth-=1;Ok(slot)
     }
     fn expr(&mut self,e:&Expr)->R<()>{self.expr_inner(e).map_err(|error|located(error,e.span()))}
+    fn lookup_table(&mut self,index:&syn::ExprIndex)->R<()> {
+        let name=ident(&index.expr)?;
+        if let Ok(v)=self.var(&name){return self.array_access(v,&index.index,None)}
+        let table=self.tables.get(&name).cloned().ok_or("expected a constant byte table")?;
+        if let Ok(i)=number(&index.index){
+            return self.byte(*table.get(i as usize).ok_or("constant table index out of bounds")? as u16);
+        }
+        self.expr(&index.index)?;
+        let slot=self.alloc()?;
+        self.emit(I::Movwf(slot));
+        let mut exits=Vec::new();
+        for (i,byte) in table.into_iter().enumerate(){
+            self.emit(I::Byte(O::Movf,slot,Dest::W));self.emit(I::Literal(L::Xorlw,i as u8));
+            self.emit(I::Bit(B::Btfss,d::STATUS,2));
+            let miss=self.jump(); self.byte(byte as u16)?;exits.push(self.jump());
+            self.patch(miss,self.pos())?;
+        }
+        // A dynamic bounds violation stops here, without reading unrelated RAM.
+        self.back(self.pos())?;
+        for exit in exits{self.patch(exit,self.pos())?;}
+        self.next=slot;
+        Ok(())
+    }
     fn expr_inner(&mut self,e:&Expr)->R<()>{
         match e {
+            Expr::Field(e)=>{let (v,i)=self.field(e)?;self.emit(I::Byte(O::Movf,v.addr+i,Dest::W));Ok(())}
+            Expr::Index(index)=>self.lookup_table(index),
             Expr::Lit(_)=>self.byte(number(e)?),
-            Expr::Path(_)=>{let name=ident(e)?;if let Ok(v)=self.var(&name){self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}else if let Some(&n)=self.constants.get(&name){self.byte(n as u16)}else{Err(format!("unknown variable {name}"))}}
+            Expr::Path(_)=>{let name=ident(e)?;if let Ok(v)=self.var(&name){if !matches!(v.layout,Layout::Byte){return err("select an element or field");}self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}else if let Some(&n)=self.constants.get(&name){self.byte(n as u16)}else{Err(format!("unknown variable {name}"))}}
             Expr::Paren(p)=>self.expr(&p.expr),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{self.expr(&u.expr)?;self.emit(I::Literal(L::Xorlw,255));Ok(())}
             Expr::Binary(b)=>{
@@ -152,18 +190,16 @@ impl Compiler{
             Stmt::Local(l)=>{
                 if !l.attrs.is_empty(){return err("local attributes unsupported");}
                 let (p,ty)=match &l.pat{Pat::Type(t)=>(&*t.pat,&*t.ty),_=>return err("declare variables with explicit u8 type")};
-                let Type::Path(t)=ty else{return err("only u8 variables supported");};
-                if t.qself.is_some() || !t.path.is_ident("u8"){return err("only u8 variables supported");}
+                let layout=self.local_layout(ty)?;
                 let Pat::Ident(p)=p else{return err("expected simple local binding");};
                 if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
                 let n=p.ident.to_string();
                 if self.scopes.last().unwrap().contains_key(&n){return err("same-scope shadowing unsupported");}
                 let init=l.init.as_ref().ok_or("initializer required")?;
                 if init.diverge.is_some(){return err("let-else unsupported");}
-                self.expr(&init.expr)?;
-                let addr=self.alloc()?;
-                self.scopes.last_mut().unwrap().insert(n,Var{addr,mutable:p.mutability.is_some()});
-                self.emit(I::Movwf(addr));Ok(())
+                let addr=if matches!(layout,Layout::Byte){self.expr(&init.expr)?;let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(ty,&layout,&init.expr)?};
+                self.scopes.last_mut().unwrap().insert(n,Var{addr,mutable:p.mutability.is_some(),layout});
+                Ok(())
             }
             Stmt::Expr(e,_)=>self.statement_expr(e),
             _=>err("unsupported statement"),
@@ -172,7 +208,13 @@ impl Compiler{
     fn statement_expr(&mut self,e:&Expr)->R<()>{
         match e {
             Expr::Assign(a)=>{
-                let v=self.var(&ident(&a.left)?)?;
+                if let Expr::Index(i)=&*a.left{
+                    let v=self.var(&ident(&i.expr)?)?;if !v.mutable{return err("array is immutable")}
+                    self.expr(&a.right)?;let temp=self.alloc()?;self.emit(I::Movwf(temp));
+                    self.array_access(v,&i.index,Some(temp))?;self.next=temp;return Ok(())
+                }
+                if let Expr::Field(e)=&*a.left{let (v,i)=self.field(e)?;if !v.mutable{return err("record is immutable")}self.expr(&a.right)?;self.emit(I::Movwf(v.addr+i));return Ok(())}
+                let v=self.var(&ident(&a.left)?)?;if !matches!(v.layout,Layout::Byte){return err("assign an element or field")};
                 if !v.mutable{return err("assignment to immutable variable");}
                 self.expr(&a.right)?;self.emit(I::Movwf(v.addr));Ok(())
             }
@@ -215,15 +257,16 @@ impl Compiler{
 }
 fn signature(f:&ItemFn)->R<Function>{
     let s=&f.sig;
-    if !f.attrs.is_empty() || !matches!(f.vis,syn::Visibility::Inherited) || s.constness.is_some() || s.asyncness.is_some() || s.unsafety.is_some() || s.abi.is_some() || s.variadic.is_some() || !s.generics.params.is_empty() || s.generics.where_clause.is_some() || s.inputs.len()>1{return err("unsupported function signature");}
-    let param=if let Some(a)=s.inputs.first(){
+    if !f.attrs.is_empty() || !matches!(f.vis,syn::Visibility::Inherited) || s.constness.is_some() || s.asyncness.is_some() || s.unsafety.is_some() || s.abi.is_some() || s.variadic.is_some() || !s.generics.params.is_empty() || s.generics.where_clause.is_some() || s.inputs.len()>3{return err("unsupported function signature");}
+    let mut params=Vec::new();
+    for a in &s.inputs{
         let FnArg::Typed(t)=a else{return err("expected u8 parameter");};
         let Pat::Ident(p)=&*t.pat else{return err("expected named parameter");};
         if !is_u8(&t.ty) || p.by_ref.is_some() || p.mutability.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("expected immutable u8 parameter");}
-        Some(p.ident.to_string())
-    }else{None};
+        let name=p.ident.to_string();if params.contains(&name){return err("duplicate parameter");}params.push(name);
+    }
     let returns=match &s.output{ReturnType::Default=>false,ReturnType::Type(_,t) if is_u8(t)=>true,_=>return err("expected unit or u8 return")};
-    Ok(Function{ast:f.clone(),param,returns})
+    Ok(Function{ast:f.clone(),params,returns})
 }
 fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<String>)->R<()>{
     if stack.iter().any(|n|n==name){return err("recursive calls unsupported");}
@@ -234,13 +277,33 @@ fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<Stri
     stack.pop();Ok(())
 }
 pub fn compile(source:&str)->R<Vec<u16>>{compile_for(source,d::Device::default())}
-pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{
+pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{compile_image(source,device).map(|(words,_)|words)}
+pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
     if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
     let mut c=Compiler{device,code:d::startup_for(device),next:0x20,high:0x20,current:"main".into(),..Default::default()};
     for item in &ast.items{
+        if let Item::Struct(st)=item{
+            if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
+            let syn::Fields::Named(fields)=&st.fields else{return err("expected named byte fields")};
+            if fields.named.is_empty()||fields.named.len()>64{return err("expected 1..64 fields")}
+            let mut names=Vec::new();
+            for field in &fields.named{let n=field.ident.as_ref().unwrap().to_string();if !is_u8(&field.ty)||!field.attrs.is_empty()||names.contains(&n){return err("expected distinct u8 fields")}names.push(n);}
+            if c.records.insert(st.ident.to_string(),names).is_some(){return err("duplicate record type")}continue;
+        }
         if let Item::Const(k)=item{
-            if !k.attrs.is_empty()||!matches!(k.vis,syn::Visibility::Inherited)||!is_u8(&k.ty)||!k.generics.params.is_empty(){return err("only private literal u8 constants supported");}
+            if !k.attrs.is_empty()||!matches!(k.vis,syn::Visibility::Inherited)||!k.generics.params.is_empty(){return err("only private literal u8 constants supported");}
+            let name=k.ident.to_string();
+            if c.constants.contains_key(&name)||c.tables.contains_key(&name){return err("duplicate constant");}
+            if let Type::Array(ty)=&*k.ty{
+                let len=number(&ty.len)? as usize;
+                let Expr::Array(values)=&*k.expr else{return err("expected literal byte table");};
+                if !is_u8(&ty.elem)||!(1..=64).contains(&len)||len!=values.elems.len(){return err("expected 1..64 u8 table elements matching the declaration");}
+                let mut bytes=Vec::with_capacity(len);
+                for e in &values.elems {bytes.push(u8::try_from(number(e)?).map_err(|_|"table element exceeds u8")?);}
+                c.tables.insert(name,bytes);continue;
+            }
+            if !is_u8(&k.ty){return err("expected u8 or a constant byte table");}
             let n=number(&k.expr)?;if n>255{return err("u8 constant out of range");}
             if c.constants.insert(k.ident.to_string(),n as u8).is_some(){return err("duplicate constant");}continue;
         }
@@ -250,14 +313,16 @@ pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{
         if c.functions.insert(name,signature(f)?).is_some(){return err("duplicate function");}
     }
     let main=c.functions.remove("main").ok_or("missing fn main()")?;
-    if main.param.is_some() || main.returns{return err("main must have no arguments or return");}
+    if !main.params.is_empty() || main.returns{return err("main must have no arguments or return");}
     c.block(&main.ast.block)?;
     let halt=c.pos();c.back(halt)?;
     let funcs:Vec<_>=c.functions.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
     for (name,f) in funcs{
         c.current=name.clone();c.addresses.insert(name,c.pos());c.next=c.high;c.enter();
-        if let Some(p)=f.param{
-            let addr=c.alloc()?;c.scopes.last_mut().unwrap().insert(p,Var{addr,mutable:false});c.emit(I::Movwf(addr));
+        let multi=f.params.len()>1;
+        for (index,p) in f.params.into_iter().enumerate(){
+            if multi{c.emit(I::Byte(O::Movf,0x73+index as u8,Dest::W));}
+            let addr=c.alloc()?;c.scopes.last_mut().unwrap().insert(p,Var{addr,mutable:false,layout:Layout::Byte});c.emit(I::Movwf(addr));
         }
         let stmts=&f.ast.block.stmts;
         if f.returns {
@@ -286,7 +351,8 @@ pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{
             I::Nop,I::Nop,I::Nop,I::Nop,I::Return]);
     }
     let code=relocate_pages(c.code,device.flash_words)?;
-    code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect()
+    let words=code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect::<R<Vec<_>>>()?;
+    Ok((words,c.high-0x20))
 }
 // Keep the original compact page-zero layout when possible. For large images,
 // every branch has its PCLATH bits set before it executes. A skip+branch pair

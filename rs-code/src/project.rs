@@ -99,21 +99,38 @@ impl Project {
         io(fs::write(&self.path, json + "\n"))
     }
     pub fn create(parent: &Path, name: &str, source: &str) -> R<Self> { Self::create_target(parent,name,source,rustpic::TARGET) }
+    /// Files created immediately; the HEX is intentionally not fabricated before F5.
+    pub fn scaffold_layout(target:&str,name:&str)->Vec<String>{
+        let mut files=vec![format!("{name}.trs"),"src/main.rs".into(),"build/".into(),"docs/README.md".into(),"hardware/README.md".into(),"proteus/README.md".into(),"README.md".into(),".gitignore".into()];
+        if crate::avr::is_avr(target){files.extend(["Cargo.toml".into(),".cargo/config.toml".into()]);}
+        files
+    }
     pub fn create_target(parent: &Path, name: &str, source: &str,target:&str) -> R<Self> {
         let mut manifest = Manifest::new(name);manifest.target=target.into();manifest.clock_hz=crate::avr::clock(target);
         manifest.validate()?;
         let root = io(parent.canonicalize())?.join(name);
         // Never overwrite an existing project directory.
-        io(fs::create_dir(&root))?;
-        let result = (|| {
-            io(fs::create_dir(root.join("src")))?;
+        if let Err(e)=fs::create_dir(&root){
+            return Err(if e.kind()==std::io::ErrorKind::AlreadyExists{format!("Project folder already exists: {}",root.display())}else{format!("Cannot create project folder: {e}")});
+        }
+        let result:R<Self> = (|| {
+            for dir in ["src","build","docs","hardware","proteus"]{io(fs::create_dir(root.join(dir)))?;}
             io(fs::write(root.join("src/main.rs"),source))?;
-            if crate::avr::is_avr(target){crate::avr::scaffold(&root,name)?;}
+            let is_avr=crate::avr::is_avr(target);
+            if is_avr{crate::avr::scaffold(&root,name)?;}
+            else{io(fs::write(root.join(".gitignore"),"/build/\n/target/\n"))?;}
+            let toolchain=if is_avr{"Rust Cargo / AVR (nightly + AVR tools)"}else{"Native RustPIC (limited Rust dialect; no Cargo.toml required)"};
+            io(fs::write(root.join("README.md"),format!("# {name}\n\nTunix RS Code project / Tunix RS Code projesi\n\n- Target / Hedef: {target}\n- Clock / Saat: {} Hz\n- Toolchain / Araç zinciri: {toolchain}\n- Manifest: {name}.trs\n- Entry / Giriş: src/main.rs\n- Build / Derleme: F5 in RS Code\n- Output / Çıktı: {} (created after successful build / başarılı derleme sonrası oluşur)\n\nOpen the .trs file in RS Code. Save your source, build with F5, inspect the output and verify the physical target before programming.\n\n.trs dosyasını RS Code ile aç. Kaynağı kaydet, F5 ile derle ve fiziksel hedefi doğrulamadan programlama yapma.\n\n## Folders / Klasörler\n- src/: source / kaynak\n- build/: generated HEX / üretilen HEX\n- docs/: notes / notlar\n- hardware/: schematic and references / şema ve referanslar\n",manifest.clock_hz,manifest.output)))?;
+            io(fs::write(root.join("docs/README.md"),"# Project notes / Proje notları\n\nRecord requirements, wiring decisions, test results and known limitations here.\n\nGereksinimleri, bağlantıları, test sonuçlarını ve kısıtları burada kaydet.\n"))?;
+            io(fs::write(root.join("hardware/README.md"),"# Hardware / Donanım\n\nStore circuit references here. No physical schematic has been assumed. For supported PIC projects, save a real design using RS Code Hardware Designer to create schematic.json when ready.\n\nDevre referanslarını burada sakla. Fiziksel şema varsayılmadı. Desteklenen PIC projelerinde şema hazır olduğunda RS Code Donanım Tasarımcısı ile kaydet.\n"))?;
+            io(fs::write(root.join("proteus/README.md"),"# Proteus\n\nStore exported netlists and project references here. RS Code Proteus Bridge can save local link metadata as link.json. No native schematic is generated automatically.\n\nDışa aktarılan netlist ve proje referanslarını burada sakla. Proteus Köprüsü yerel bağlantı bilgilerini link.json olarak kaydedebilir. Otomatik yerel şema oluşturulmaz.\n"))?;
             let p = Self {path: root.join(format!("{name}.trs")),manifest};
             p.save()?;
-            Ok(p)
+            // Validate through the same loader used when reopening projects.
+            Self::open(&p.path)
         })();
-        result
+        // Preserve any partial files on I/O failure, never delete user data.
+        result.map_err(|e|format!("Project creation incomplete at {}: {e}. Inspect the folder before retrying.",root.display()))
     }
     pub fn sources(&self) -> Vec<PathBuf> {
         fn visit(dir: &Path, out: &mut Vec<PathBuf>, depth: u8) {
@@ -155,6 +172,22 @@ mod tests {
         assert_eq!(fs::read_to_string(p.entry().unwrap()).unwrap(),"fn main() {}");
         assert!(p.output().unwrap().ends_with("build/demo.hex"));
         assert_eq!(p.sources().len(),1);
+        for item in Project::scaffold_layout(&p.manifest.target,"demo"){assert!(p.root().join(item).exists());}
+        assert!(!p.root().join("Cargo.toml").exists());
+        assert!(!p.root().join("build/demo.hex").exists());
+        assert!(!p.root().join("hardware/schematic.json").exists());
+    }
+    #[test] fn avr_scaffold_and_existing_directory(){
+        let t=tempfile::tempdir().unwrap();
+        let p=Project::create_target(t.path(),"uno",crate::avr::BLINK,crate::avr::UNO).unwrap();
+        for item in Project::scaffold_layout(&p.manifest.target,"uno"){assert!(p.root().join(item).exists());}
+        assert_eq!(p.manifest.clock_hz,16_000_000);
+        assert!(!p.root().join("build/uno.hex").exists());
+        let old=t.path().join("occupied");fs::create_dir(&old).unwrap();fs::write(old.join("keep.txt"),"keep").unwrap();
+        assert!(Project::create(t.path(),"occupied","fn main(){}").is_err());
+        assert_eq!(fs::read_to_string(old.join("keep.txt")).unwrap(),"keep");
+        assert!(!old.join("src").exists());
+        assert!(Project::create(t.path(),"../escape","fn main(){}").is_err());
     }
     #[test] fn project_to_hex(){
         let temp=tempfile::tempdir().unwrap();
