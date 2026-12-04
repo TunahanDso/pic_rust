@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.23
+
+Modeled PIC16F887 projects have a 3D ICSP guide with five operator confirmations before programming. Changes to the schematic or session context reset confirmations. Assembly adds a net checklist, pin hover details, click-to-highlight nets, wheel zoom and right-drag orbit. Live pin colors use simulator data; physical wiring detection and full peripheral models remain pending.
+
 ## 5.0.0-alpha.22
 
 The update center follows the same successful Windows development builds as the launcher, filtering expired packages and unrelated branches with semantic version comparison. Changing channels clears previous results. Launcher update instructions and a direct package link are available.

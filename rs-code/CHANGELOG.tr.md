@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.23
+
+Tanımlı PIC16F887 devrelerinde programlayıcı içinde 3D ICSP bağlantı rehberi ve beş kullanıcı onayı eklendi. Şema ve oturum bağlamı değişince onaylar sıfırlanır. Montaj görünümünde adım adım hat listesi, pin üzerine gelince uç/hat açıklaması, tıklayarak hat vurgusu, tekerlekle yakınlaştırma ve sağ sürüklemeyle kamera dönüşü bulunur. Canlı pin renkleri simülatör kaynaklıdır; fiziksel bağlantı algılama ve tüm çevre birimlerinin davranış modeli bekleniyor.
+
 ## 5.0.0-alpha.22
 
 Güncelleme merkezi launcher ile aynı başarılı Windows geliştirme paketlerini izler. Süresi dolmuş paketler ve farklı dallar elenir; sürümler semantik olarak karşılaştırılır. Kanal değiştirildiğinde eski sonuç temizlenir. Launcher ile güncelleme adımları ve doğrudan paket bağlantısı gösterilir.
