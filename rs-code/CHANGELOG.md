@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.27
+
+Fix legacy Windows IPECMD launch paths: validate then remove extended path prefixes for the native command and working directory; diagnose 0xC0000005 explicitly. If native help fails, use only the matching installation's IPECMD JAR and bundled Java runtime when present; pin the successful backend for the entire session, never retry target writes on another backend. Mock regression coverage for the reported crash and missing runtime; real IPE 3.10 not yet hardware-verified.
+
 ## 5.0.0-alpha.26
 
 PICkit 3 IPECMD compatibility: legacy MPLAB X IPE 3.10–6.19 capability-based workflow, older installation paths and version formats, slash-help fallback, documented W power semantics, read-only identity fallback (OK/GF), and explicit pre/post identity checks when legacy OV is absent. Unsupported power semantics remain blocked. Standalone PICkit 3 Programmer is not IPECMD. Legacy capabilities are mock-tested, not hardware-qualified.

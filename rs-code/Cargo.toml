@@ -1,6 +1,6 @@
 [package]
 name = "rs-code"
-version = "5.0.0-alpha.26"
+version = "5.0.0-alpha.27"
 edition = "2021"
 description = "Tunix RS Code embedded RustPIC desktop IDE"
 [dependencies]

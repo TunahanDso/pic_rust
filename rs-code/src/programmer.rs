@@ -68,9 +68,51 @@ fn identity_option(help:&str,legacy:bool)->R<&'static str>{
  if has_option(help,"I"){Ok("-I")}else if legacy&&has_option(help,"OK"){Ok("-OK")}
  else if legacy&&has_option(help,"G"){Ok("-GF")}else{Err("CLI lacks a supported read-only identity/connect operation (I, OK or legacy GF). Inspect installed help.".into())}
 }
+// Old Windows launchers can fail to parse extended-length paths, including
+// their own executable path and working directory. Validate first, then pass
+// the ordinary absolute drive/UNC spelling to the vendor process.
+fn conventional_path(path:&Path)->PathBuf{
+ let Some(s)=path.to_str()else{return path.to_path_buf();};
+ if let Some(rest)=s.strip_prefix(r"\\?\UNC\"){return PathBuf::from(format!(r"\\{rest}"));}
+ if let Some(rest)=s.strip_prefix(r"\\?\"){
+  let b=rest.as_bytes();
+  if b.len()>=3&&b[0].is_ascii_alphabetic()&&b[1]==b':'&&b[2]==b'\\'{return PathBuf::from(rest);}
+ }
+ path.to_path_buf()
+}
 fn checked_exe(path:&Path)->R<PathBuf>{
  let p=path.canonicalize().map_err(|e|format!("IPECMD not found: {e}"))?;
- if !p.is_file()||!p.file_name().is_some_and(|n|n.to_string_lossy().eq_ignore_ascii_case("ipecmd.exe")){return Err("Select the installed Microchip ipecmd.exe (not the GUI, JAR or arbitrary executable).".into());}Ok(p)
+ if !p.is_file()||!p.file_name().is_some_and(|n|n.to_string_lossy().eq_ignore_ascii_case("ipecmd.exe")){return Err("Select the installed Microchip ipecmd.exe (not the GUI or arbitrary executable).".into());}Ok(conventional_path(&p))
+}
+// Locate only the matching IPE installation's bundled runtime. Do not
+// silently use another MPLAB version or an arbitrary Java on PATH.
+fn bundled_java(launcher:&Path)->Option<PathBuf>{
+ let root=launcher.ancestors().find(|p|p.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.starts_with('v')&&version_pair(n[1..].trim()).is_some()))?;
+ let mut homes=vec![root.join("sys/java"),root.join("jre"),root.join("java"),root.join("sys/java/jre")];
+ if let Ok(entries)=fs::read_dir(root.join("sys/java")){
+  let mut dirs:Vec<_>=entries.flatten().map(|e|e.path()).filter(|p|p.is_dir()&&p.file_name().is_some_and(|n|{let n=n.to_string_lossy().to_ascii_lowercase();n.starts_with("jre")||n.starts_with("jdk")})).collect();
+  dirs.sort();dirs.reverse();homes.extend(dirs);
+ }
+ homes.into_iter().flat_map(|h|[h.join("bin/java.exe"),h.join("jre/bin/java.exe")]).find(|p|p.is_file()).map(|p|conventional_path(&p))
+}
+fn matching_jar(exe:&Path)->Option<PathBuf>{
+ let parent=exe.parent()?;
+ // IPECMD JAR is distributed beside its native wrapper.
+ let jar=fs::read_dir(parent).ok()?.flatten().map(|e|e.path()).find(|p|p.is_file()&&p.file_name().is_some_and(|n|n.to_string_lossy().eq_ignore_ascii_case("ipecmd.jar")))?;
+ bundled_java(&jar)?;Some(conventional_path(&jar))
+}
+fn launch_spec(launcher:&Path,args:&[String])->R<(PathBuf,Vec<String>)>{
+ if launcher.extension().is_some_and(|n|n.to_string_lossy().eq_ignore_ascii_case("jar")){
+  let java=bundled_java(launcher).ok_or("Bundled MPLAB Java runtime not found; repair the selected IPE installation.")?;
+  let mut actual=vec!["-jar".into(),conventional_path(launcher).to_string_lossy().into_owned()];actual.extend_from_slice(args);Ok((java,actual))
+ }else{Ok((conventional_path(launcher),args.to_vec()))}
+}
+fn access_violation(code:Option<i32>)->bool{code==Some(0xC0000005u32 as i32)}
+fn usable_help(o:&Output)->bool{!access_violation(o.code)&&recognizable_help(&o.text)}
+fn help_failure(o:&Output)->String{
+ if access_violation(o.code){"IPECMD crashed (Windows 0xC0000005 / access violation) before USB discovery. Test the installed launcher outside RS Code; if the matching Java fallback is unavailable or also fails, repair IPE or use compatible 6.20.".into()}
+ else if o.text.trim().is_empty(){format!("IPECMD returned no help output (exit {:?}); inspect installation and bundled Java.",o.code)}
+ else{"Cannot recognize installed IPECMD option table; inspect raw help and verify the selected MPLAB X installation.".into()}
 }
 // DS41287D table 4-1 and DS39589B device ID table. Five revision bits.
 fn expected_id(target:&str)->R<u16>{
@@ -261,8 +303,9 @@ fn read_limited(mut f:fs::File)->R<String>{let mut b=Vec::new();Read::by_ref(&mu
 fn invoke(exe:&Path,args:&[String],limit:Duration,tx:&Sender<Event>)->R<Output>{
  let dir=tempfile::tempdir().map_err(|e|e.to_string())?;let stdout=dir.path().join("out.txt");let stderr=dir.path().join("err.txt");
  let out=fs::File::create(&stdout).map_err(|e|e.to_string())?;let err=fs::File::create(&stderr).map_err(|e|e.to_string())?;
- let mut cmd=Command::new(exe);cmd.args(args).stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err));
- if let Some(parent)=exe.parent(){cmd.current_dir(parent);}
+ let (program,actual)=launch_spec(exe,args)?;
+ let mut cmd=Command::new(program);cmd.args(actual).stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err));
+ if let Some(parent)=exe.parent(){cmd.current_dir(conventional_path(parent));}
  #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
  let mut child=cmd.spawn().map_err(|e|format!("IPECMD launch failed: {e}"))?;let start=Instant::now();let mut last_live=String::new();let mut last_poll=Instant::now();
  loop{match child.try_wait(){
@@ -276,9 +319,10 @@ fn phase(tx:&Sender<Event>,p:Phase,passed:bool){let _=tx.send(Event::Phase(p,pas
 fn evidence(tx:&Sender<Event>,e:Evidence){let _=tx.send(Event::Evidence(e));}
 fn append(log:&mut String,tx:&Sender<Event>,msg:&str){log.push_str(msg);log.push('\n');let _=tx.send(Event::Progress(msg.to_owned()));}
 fn run_step(exe:&Path,args:Vec<String>,seconds:u64,label:&str,log:&mut String,tx:&Sender<Event>)->R<Output>{
- append(log,tx,&format!("=== {label} ===\n{exe:?} {args:?}"));
+ let (program,actual)=launch_spec(exe,&args)?;
+ append(log,tx,&format!("=== {label} ===\n{program:?} {actual:?}"));
  let _=tx.send(Event::Live(String::new()));let out=invoke(exe,&args,Duration::from_secs(seconds),tx)?;let _=tx.send(Event::Live(String::new()));
- append(log,tx,&format!("Exit {:?}\n{}",out.code,out.text));Ok(out)
+ append(log,tx,&format!("Exit {:?}{}\n{}",out.code,if access_violation(out.code){" (Windows 0xC0000005 ACCESS_VIOLATION)"}else{""},out.text));Ok(out)
 }
 fn require_clean(o:&Output)->R<()>{
  if let Some(reason)=power_error(&o.text){return Err(reason);}
@@ -330,7 +374,7 @@ fn discovery_serial(o:&Output,tool:&str)->R<String>{
 }
 fn run_request(req:Request,log:&mut String,tx:&Sender<Event>)->R<String>{run_request_with(req,log,tx,run_step)}
 fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl FnMut(&Path,Vec<String>,u64,&str,&mut String,&Sender<Event>)->R<Output>)->R<String>{
- let exe=checked_exe(&req.exe)?;
+ let mut exe=checked_exe(&req.exe)?;
  if !["PK3","PK4","PK5"].contains(&req.tool.as_str()){return Err("Unsupported programmer selection".into());}
  expected_id(&req.target)?;
  let mut snapshot=None;
@@ -352,9 +396,18 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  }else{None};
  phase(tx,Phase::Cli,false);
  let mut help=step(&exe,vec!["-?".into()],45,"Installed CLI help",log,tx)?;
- // Some legacy wrappers accept slash help only. No target contacted here.
- if !recognizable_help(&help.text){help=step(&exe,vec!["/?".into()],45,"Legacy CLI help",log,tx)?;}
- if !recognizable_help(&help.text){return Err("Cannot recognize installed IPECMD option table; select MPLAB X IPE ipecmd.exe (not PICkit 3 standalone v3.10). Inspect raw help.".into());}
+ // A slash retry is useful for old syntax, not a native access violation.
+ if !usable_help(&help)&&!access_violation(help.code){help=step(&exe,vec!["/?".into()],45,"Legacy CLI help",log,tx)?;}
+ if !usable_help(&help){
+  append(log,tx,&help_failure(&help));
+  if let Some(jar)=matching_jar(&exe){
+   append(log,tx,"Native help unavailable; trying same-installation IPECMD JAR with bundled Java. No target contacted.");
+   let jhelp=step(&jar,vec!["-?".into()],60,"Bundled Java IPECMD help",log,tx)?;
+   if !usable_help(&jhelp){return Err(format!("Native and Java CLI help failed. {}",help_failure(&jhelp)));}
+   exe=jar;help=jhelp;
+  }else{return Err(format!("{} Matching IPECMD JAR/bundled Java pair not found.",help_failure(&help)));}
+ }
+ append(log,tx,&format!("Selected IPECMD backend: {}",if exe.extension().is_some_and(|x|x.to_string_lossy().eq_ignore_ascii_case("jar")){"bundled Java"}else{"native executable"}));
  let banner=banner_version(&help.text);let folder=path_version(&exe).or_else(||path_version(&req.exe));
  if banner.is_some()&&folder.is_some()&&banner!=folder{return Err("IPECMD version banner and installation folder disagree; choose a consistent official installation.".into());}
  let version=banner.or(folder);
@@ -486,6 +539,36 @@ mod tests{
  #[test]fn real_compiler_hex_all_profiles(){for d in rustpic::DEVICES{let b=rustpic::build("fn main(){loop{gpio_high();delay_ms(10);gpio_low();delay_ms(10);}}",d.id,4_000_000).unwrap();assert!(validate_hex(&b.hex,d.id).is_ok());assert!(expected_id(d.id).is_ok());}}
  #[test]fn hex_rejects_corruption(){let b=rustpic::build("fn main(){loop{}}","pic16f887",4_000_000).unwrap();assert!(validate_hex(&b.hex.replace(":00000001FF",":0000000100"),"pic16f887").is_err());assert!(validate_hex(&b.hex.replace(":00000001FF",""),"pic16f887").is_err());assert!(validate_hex(&b.hex,"pic16f877a").is_err());}
  #[test]fn detection_and_id(){assert_eq!(selected_serial("1 PICkit3 S.No : BUR1234567","PK3").unwrap(),"BUR1234567");assert!(selected_serial("1 PICkit3 S.No : A123\n2 PICkit3 S.No : B123","PK3").is_err());assert!(selected_serial("No tools found","PK3").is_err());assert_eq!(actual_id("Target Device ID: 0x2083").unwrap()&0x3fe0,expected_id("pic16f887").unwrap());assert!(actual_id("Invalid Device ID 0x0000").is_err());assert!(actual_id("Expected Device ID: 0x2080").is_err());assert!(actual_id("Device ID: 0x2081\nDevice ID: 0x2061").is_err());}
+ #[test]fn windows_launcher_path_and_crash(){
+  assert_eq!(conventional_path(Path::new(r"\\?\C:\Program Files (x86)\Microchip\MPLABX\v3.10\mplab_ipe\ipecmd.exe")),PathBuf::from(r"C:\Program Files (x86)\Microchip\MPLABX\v3.10\mplab_ipe\ipecmd.exe"));
+  assert_eq!(conventional_path(Path::new(r"\\?\UNC\server\share\ipe.exe")),PathBuf::from(r"\\server\share\ipe.exe"));
+  assert!(access_violation(Some(-1073741819)));
+  assert!(!access_violation(Some(1)));
+  let crash=Output{success:false,code:Some(-1073741819),text:String::new()};
+  assert!(!usable_help(&crash));assert!(help_failure(&crash).contains("0xC0000005"));
+ }
+ #[test]fn bundled_java_fallback_before_usb(){
+  let d=tempfile::tempdir().unwrap();let root=d.path().join("v3.10");let folder=root.join("mplab_ipe");let exe=folder.join("ipecmd.exe");let jar=folder.join("ipecmd.jar");let java=root.join("sys/java/jre1.8.0_45/bin/java.exe");
+  fs::create_dir_all(&folder).unwrap();fs::create_dir_all(java.parent().unwrap()).unwrap();
+  for path in [&exe,&jar,&java]{fs::write(path,b"mock").unwrap();}
+  let req=Request{exe:exe.clone(),tool:"PK3".into(),target:"pic16f887".into(),mode:Mode::Discover,hex:None,voltage:String::new(),tool_power:false,setpoint:"4.75".into(),low_load:false,wiring:false,confirmed:false,release:false,experimental_id:false};
+  let (tx,_rx)=mpsc::channel();let mut log=String::new();let mut calls=Vec::new();
+  let result=run_request_with(req.clone(),&mut log,&tx,|path,args,_,_,_,_|{
+   calls.push((path.to_path_buf(),args.clone()));
+   Ok(match calls.len(){
+    1=>Output{success:false,code:Some(-1073741819),text:String::new()},
+    2=>Output{success:true,code:Some(0),text:"IPECMD COMMAND LINE HELP\nVersion v3.10\nT P = Tool Selection\nP<part> Part Selection".into()},
+    3=>Output{success:true,code:Some(0),text:"1 PICkit3 S.No : BUR1234567".into()},
+    _=>panic!("unexpected call")
+   })
+  });
+  assert!(result.is_ok(),"{result:?}");assert_eq!(calls.len(),3);
+  assert!(calls[0].0.ends_with("ipecmd.exe"));assert!(calls[1].0.ends_with("ipecmd.jar"));assert_eq!(calls[1].1,vec!["-?".to_string()]);assert_eq!(calls[2].0,calls[1].0);assert_eq!(calls[2].1,vec!["-T".to_string()]);
+  let (j,args)=launch_spec(&calls[1].0,&["-T".into()]).unwrap();assert!(j.ends_with("java.exe"));assert_eq!(args[0],"-jar");assert!(args[1].ends_with("ipecmd.jar"));assert_eq!(args[2],"-T");
+  fs::remove_file(&java).unwrap();
+  let mut count=0;let result=run_request_with(req,&mut log,&tx,|_,_,_,_,_,_|{count+=1;Ok(Output{success:false,code:Some(-1073741819),text:String::new()})});
+  assert_eq!(count,1);assert!(result.unwrap_err().contains("0xC0000005"));
+ }
  #[test]fn legacy_version_and_help_parsing(){
   assert_eq!(path_version(Path::new("Microchip/MPLABX/v 3.10/mplab_ipe/ipecmd.exe")),Some((3,10)));
   assert_eq!(path_version(Path::new("Microchip/MPLABX/V3.10.1/mplab_ipe/ipecmd.exe")),Some((3,10)));

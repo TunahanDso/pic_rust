@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.27
+
+Eski Windows IPECMD başlatma yolları düzeltildi: doğrulama sonrası EXE ve çalışma dizininden genişletilmiş yol öneki kaldırılır; 0xC0000005 açıkça teşhis edilir. Yerel yardım başarısızsa yalnızca aynı kurulumun IPECMD JAR ve paketlenmiş Java çalışma ortamı mevcutsa kullanılır; oturum boyunca seçilen altyapı sabitlenir, hedef yazma işlemi başka altyapıda tekrarlanmaz. Bildirilen çökme ve eksik Java için sahte CLI testleri eklendi; gerçek IPE 3.10 donanım testi yapılmadı.
+
 ## 5.0.0-alpha.26
 
 PICkit 3 IPECMD uyumluluğu: MPLAB X IPE 3.10–6.19 için yetenek tabanlı eski sürüm akışı, eski kurulum yolları ve sürüm biçimleri, eğik çizgili yardım alternatifi, belgelenmiş W besleme anlamı, salt okunur kimlik alternatifi (OK/GF) ve eski OV yoksa açık ön/son kimlik kontrolü. Belirsiz besleme anlamı engellenir. Bağımsız PICkit 3 Programmer, IPECMD değildir. Eski sürüm yetenekleri sahte CLI testleriyle kapsanır; fiziksel doğrulama yapılmadı.
