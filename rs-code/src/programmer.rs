@@ -21,23 +21,52 @@ pub fn discover_paths()->Vec<PathBuf>{
  let mut roots=Vec::new();
  for env in ["ProgramFiles","ProgramFiles(x86)","ProgramW6432"]{if let Some(root)=std::env::var_os(env){roots.push(PathBuf::from(root).join("Microchip/MPLABX"));}}
  let mut found=Vec::new();
- for root in roots{if let Ok(entries)=fs::read_dir(root){for entry in entries.flatten(){for rel in ["mplab_platform/mplab_ipe/ipecmd.exe","mplab_platform/bin/ipecmd.exe","mplab_ipe/ipecmd.exe"]{let p=entry.path().join(rel);if p.is_file()&&!found.contains(&p){found.push(p);}}}}}
- found.sort_by_key(|p|(!p.to_string_lossy().to_ascii_lowercase().contains("v6.20"),p.clone()));found
+ for root in roots{if let Ok(entries)=fs::read_dir(root){for entry in entries.flatten(){for rel in ["mplab_platform/mplab_ipe/ipecmd.exe","mplab_platform/mplab_ipe/bin/ipecmd.exe","mplab_platform/bin/ipecmd.exe","mplab_ipe/ipecmd.exe","mplab_ipe/bin/ipecmd.exe","mplabx_ipe/ipecmd.exe","mplab_ide/bin/ipecmd.exe"]{let p=entry.path().join(rel);if p.is_file()&&!found.contains(&p){found.push(p);}}}}}
+ found.sort_by_key(|p|{let v=path_version(p);(v.is_none_or(|x|x>(6,20)),std::cmp::Reverse(v),p.clone())});found
 }
 fn path_version(p:&Path)->Option<(u32,u32)>{
- for c in p.components(){let text=c.as_os_str().to_string_lossy();if let Some(v)=text.strip_prefix('v'){if let Some(pair)=version_pair(v){return Some(pair);}}}None
+ // Legacy installations can use "v 3.10", mixed case, or a patch suffix.
+ for c in p.components(){let text=c.as_os_str().to_string_lossy();let text=text.trim();
+  if let Some(v)=text.strip_prefix('v').or_else(||text.strip_prefix('V')){if let Some(pair)=version_pair(v.trim()){return Some(pair);}}
+ }None
 }
 fn version_pair(v:&str)->Option<(u32,u32)>{
- let mut parts=v.split('.');let a=parts.next()?.parse().ok()?;let b=parts.next()?.parse().ok()?;if parts.next().is_some(){return None;}Some((a,b))
+ let mut parts=v.split('.');let a=parts.next()?.parse().ok()?;let b=parts.next()?.parse().ok()?;
+ // Optional numeric build/patch fields do not change the IPE compatibility family.
+ if parts.any(|p|p.is_empty()||!p.bytes().all(|b|b.is_ascii_digit())){return None;}Some((a,b))
 }
 fn banner_version(output:&str)->Option<(u32,u32)>{
- for line in output.lines(){let l=line.trim().to_ascii_lowercase();if l.contains("version")||l.starts_with("mplab ipecmd")||l.starts_with("ipecmd"){
+ // Never mistake MPLABComm, programmer firmware, DFP or Java versions for IPE.
+ for line in output.lines(){let l=line.trim().to_ascii_lowercase();
+  if !(l.starts_with("version")||l.starts_with("ipe version")||l.starts_with("mplab ipe")||l.starts_with("mplab(r) ide")||l.starts_with("mplab x")||l.starts_with("ipecmd")){continue;}
   for token in l.split_whitespace(){if let Some(v)=version_pair(token.trim_matches(|c:char|!c.is_ascii_digit()&&c!='.').trim_end_matches('.')){return Some(v);}}
- }}None
+ }None
 }
 fn has_option(help:&str,option:&str)->bool{
- // Recognize help table entries, not arbitrary prose. Some releases prefix a dash.
- help.lines().any(|line|{let t=line.trim_start().trim_start_matches('-').trim_start_matches('/');t.split_whitespace().next().is_some_and(|word|word.eq_ignore_ascii_case(option)||word.to_ascii_uppercase().starts_with(&format!("{option}<")))})
+ // Both old and new tables use bare letters, -letters or /letters, with
+ // optional value notation. Match the option token, not a substring of prose.
+ help.lines().any(|line|{
+  let t=line.trim_start().trim_start_matches('-').trim_start_matches('/');
+  let Some(word)=t.split_whitespace().next()else{return false;};
+  let word=word.trim_end_matches(':').to_ascii_uppercase();
+  word==option||["<","[","="].iter().any(|suffix|word.starts_with(&format!("{option}{suffix}")))
+ })
+}
+fn recognizable_help(help:&str)->bool{
+ let l=help.to_ascii_lowercase();
+ (l.contains("ipecmd")||l.contains("ipe command line"))&&has_option(help,"T")&&has_option(help,"P")
+}
+fn supports_probe_power(help:&str,version:Option<(u32,u32)>)->bool{
+ // Only known MPLAB X families with the PICkit-style power-from-tool option;
+ // older help sometimes describes W as external power (PM3), which is not equivalent.
+ version.is_some_and(|v|((3,10)..=(6,20)).contains(&v))&&help.lines().any(|line|{
+  let s=line.trim_start().trim_start_matches('-').trim_start_matches('/').to_ascii_lowercase();
+  has_option(line,"W")&&(s.contains("power target from tool")||s.contains("power target circuit from tool")||s.contains("power target from programmer"))
+ })
+}
+fn identity_option(help:&str,legacy:bool)->R<&'static str>{
+ if has_option(help,"I"){Ok("-I")}else if legacy&&has_option(help,"OK"){Ok("-OK")}
+ else if legacy&&has_option(help,"G"){Ok("-GF")}else{Err("CLI lacks a supported read-only identity/connect operation (I, OK or legacy GF). Inspect installed help.".into())}
 }
 fn checked_exe(path:&Path)->R<PathBuf>{
  let p=path.canonicalize().map_err(|e|format!("IPECMD not found: {e}"))?;
@@ -322,25 +351,29 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
   phase(tx,Phase::Power,true);arg
  }else{None};
  phase(tx,Phase::Cli,false);
- let help=step(&exe,vec!["-?".into()],20,"Installed CLI help",log,tx)?;
- // Help often exits nonzero; require identifiable option table, not exit alone.
- if !help.text.to_ascii_lowercase().contains("ipecmd")||!has_option(&help.text,"T"){return Err("Cannot recognize installed IPECMD help; inspect installation.".into());}
- let banner=banner_version(&help.text);let folder=path_version(&exe);
+ let mut help=step(&exe,vec!["-?".into()],45,"Installed CLI help",log,tx)?;
+ // Some legacy wrappers accept slash help only. No target contacted here.
+ if !recognizable_help(&help.text){help=step(&exe,vec!["/?".into()],45,"Legacy CLI help",log,tx)?;}
+ if !recognizable_help(&help.text){return Err("Cannot recognize installed IPECMD option table; select MPLAB X IPE ipecmd.exe (not PICkit 3 standalone v3.10). Inspect raw help.".into());}
+ let banner=banner_version(&help.text);let folder=path_version(&exe).or_else(||path_version(&req.exe));
  if banner.is_some()&&folder.is_some()&&banner!=folder{return Err("IPECMD version banner and installation folder disagree; choose a consistent official installation.".into());}
  let version=banner.or(folder);
  if req.tool=="PK3"{
-  match version{Some((a,b)) if (a,b)<=(6,20)=>{},Some((a,b))=>return Err(format!("PICkit 3 unsupported by IPE {a}.{b}; install 6.20 or a compatible older version.")),None=>return Err("Cannot establish PICkit 3 compatible IPE version; select official v6.20 installation.".into())}
+  match version{Some((a,b)) if ((3,10)..=(6,20)).contains(&(a,b))=>{},Some((a,b))=>return Err(format!("PICkit 3 unsupported by IPE {a}.{b}; install 6.20 or a compatible older version.")),None=>return Err("Cannot establish PICkit 3 compatible IPE version; select an official MPLAB X IPE 3.10–6.20 installation.".into())}
  }
- append(log,tx,&format!("IPE version evidence: {:?} (CLI banner, or installation folder inference)",version));
+ let legacy=req.tool=="PK3"&&version.is_some_and(|v|v<(6,20));
+ let native_ov=has_option(&help.text,"OV");
+ let identity_flag=if req.mode==Mode::Discover{"-I"}else{identity_option(&help.text,legacy)?};
+ append(log,tx,&format!("IPE version evidence: {:?} (CLI banner, or installation folder inference); profile: {}; identity: {}; OV: {}",version,if legacy{"legacy PK3"}else{"standard"},identity_flag,native_ov));
  if req.mode!=Mode::Discover{
-  if power_arg.is_some()&&(!has_option(&help.text,"W")||version!=Some((6,20))){return Err("Probe-power mode requires IPECMD 6.20 advertising W; otherwise use external power.".into());}
-  for opt in ["I","P","T"]{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}; refusing target operation."));}}
+  if power_arg.is_some()&&!supports_probe_power(&help.text,version){return Err("Installed IPECMD does not document PICkit power-from-tool W semantics; use external regulated power or a compatible IPE installation.".into());}
+  for opt in ["P","T"]{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}; refusing target operation."));}}
   let needed=match req.mode{Mode::Program=>Some("M"),Mode::Verify=>Some("Y"),Mode::Erase=>Some("E"),Mode::Read=>Some("G"),Mode::BlankCheck=>Some("C"),_=>None};
   if let Some(opt)=needed{if !has_option(&help.text,opt){return Err(format!("CLI help does not advertise {opt}."));}}
   if matches!(req.mode,Mode::Program|Mode::Verify)&&!has_option(&help.text,"F"){return Err("CLI lacks HEX file option; operation blocked.".into());}
-  if req.mode==Mode::Program&&!has_option(&help.text,"OV"){return Err("CLI lacks OV device ID verification before program; programming blocked.".into());}
+  if req.mode==Mode::Program&&!native_ov&&!legacy{return Err("CLI lacks OV device ID verification before program; programming blocked.".into());}
   if req.mode==Mode::Program&&!has_option(&help.text,"Y"){return Err("CLI lacks verify option; programming blocked.".into());}
-  if req.release&&!has_option(&help.text,"OL"){return Err("CLI lacks OL release option; uncheck release after verification.".into());}
+  if req.release&&!has_option(&help.text,"OL"){append(log,tx,"Installed CLI lacks OL; reset release omitted. Disconnect the programmer and cycle target power manually after verified programming.");}
  }
  phase(tx,Phase::Cli,true);phase(tx,Phase::Usb,false);
  let discovery=step(&exe,vec!["-T".into()],30,"USB programmer discovery",log,tx)?;
@@ -353,10 +386,13 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  if !default_identity{common.push(format!("-TS{serial}"));}
  if let Some(flag)=power_arg{common.push(flag);}
  phase(tx,Phase::Identity,false);
- let mut args=common.clone();args.push("-I".into());
- let id=step(&exe,args,90,"Read physical Device ID (no memory write requested)",log,tx)?;
+ let mut args=common.clone();
+ // Old IPECMD may only expose a connect or read command; these do not write.
+ let id_dir=if identity_flag=="-GF"{Some(tempfile::tempdir().map_err(|e|e.to_string())?)}else{None};
+ if let Some(dir)=&id_dir{args.push(format!("-GF{}",dir.path().join("identity-read.hex").display()));}else{args.push(identity_flag.into());}
+ let id=step(&exe,args,120,"Read physical Device ID (no memory write requested)",log,tx)?;
  let mut experimental=false;
- if req.mode==Mode::Program&&req.experimental_id&&req.confirmed&&(id.success||id.code==Some(1))&&unreadable_id_only(&id.text,true).is_some(){
+ if req.mode==Mode::Program&&req.experimental_id&&req.confirmed&&identity_flag=="-I"&&(id.success||id.code==Some(1))&&unreadable_id_only(&id.text,true).is_some(){
   experimental=true;
   append(log,tx,"EXPERIMENTAL: physical ID unreadable; operator authorized one write attempt without -OV. Identity is NOT verified. No reset release.");
  }else{
@@ -400,7 +436,7 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
  let mut args=common.clone();args.push(format!("-F{}",path.display()));
  if req.mode==Mode::Program{
   phase(tx,Phase::Program,false);
-  if !experimental{args.push("-OV".into());}args.push("-M".into());
+  if !experimental&&native_ov{args.push("-OV".into());}else if !experimental{append(log,tx,"Legacy CLI lacks OV; explicit physical identity preflight passed. Independent verification and fresh post-verify identity are required.");}args.push("-M".into());
   let o=step(&exe,args,180,if experimental{"Experimental write attempt (identity unverified; may erase flash and EEPROM)"}else{"Program (may erase flash and EEPROM)"},log,tx)?;
   if experimental{experimental_clean(&o,&req.target)?;}else{require_clean(&o)?;}
   if !markers(&o.text,Mode::Program){return Err("Programming result ambiguous; separate verification not started. Inspect output.".into());}
@@ -408,10 +444,20 @@ fn run_request_with(req:Request,log:&mut String,tx:&Sender<Event>,mut step:impl 
   phase(tx,Phase::Program,true);
  }
  phase(tx,Phase::Verify,false);
- let mut args=common;args.push(format!("-F{}",path.display()));args.push("-Y".into());if req.release&&!experimental{args.push("-OL".into());evidence(tx,Evidence::ResetRequested);}
+ let mut args=common;args.push(format!("-F{}",path.display()));args.push("-Y".into());if req.release&&!experimental&&native_ov&&has_option(&help.text,"OL"){args.push("-OL".into());evidence(tx,Evidence::ResetRequested);}
  let o=step(&exe,args,120,"Independent memory verification",log,tx)?;if experimental{experimental_clean(&o,&req.target)?;}else{require_clean(&o)?;}
  if !markers(&o.text,Mode::Verify){return Err("No explicit verification success marker; target state unknown. Do not claim verified.".into());}
  if o.text.lines().any(|l|l.trim().eq_ignore_ascii_case("configuration memory")){evidence(tx,Evidence::ConfigVerified);}
+ // In legacy mode without native OV, recheck physical identity before
+ // declaring the independent memory verification successful.
+ if req.mode==Mode::Program&&!experimental&&!native_ov{
+  let mut args=vec![format!("-P{}",req.target.trim_start_matches("pic").to_ascii_uppercase()),format!("-TP{}",req.tool)];
+  if !default_identity{args.push(format!("-TS{serial}"));}
+  if req.tool_power{args.push(format!("-W{:.2}",req.setpoint.trim().replace(',',".").parse::<f32>().map_err(|_|"Invalid setpoint")?));}
+  if let Some(dir)=&id_dir{args.push(format!("-GF{}",dir.path().join("post-verify-read.hex").display()));}else{args.push(identity_flag.into());}
+  let after=step(&exe,args,120,"Legacy post-verify physical identity (read only)",log,tx)?;require_clean(&after)?;
+  let identity=identity_evidence(&after.text,&req.target)?;append(log,tx,&identity);
+ }
  phase(tx,Phase::Verify,true);
  if experimental{return Err("Experimental write and verify reported by IPECMD; physical identity unverified. Firmware validity and runtime are NOT established.".into());}
  Ok(if req.mode==Mode::Program{"Program and independent verification reported successful; runtime test still required.".into()}else{"Verification reported successful; runtime not tested.".into()})
@@ -440,6 +486,14 @@ mod tests{
  #[test]fn real_compiler_hex_all_profiles(){for d in rustpic::DEVICES{let b=rustpic::build("fn main(){loop{gpio_high();delay_ms(10);gpio_low();delay_ms(10);}}",d.id,4_000_000).unwrap();assert!(validate_hex(&b.hex,d.id).is_ok());assert!(expected_id(d.id).is_ok());}}
  #[test]fn hex_rejects_corruption(){let b=rustpic::build("fn main(){loop{}}","pic16f887",4_000_000).unwrap();assert!(validate_hex(&b.hex.replace(":00000001FF",":0000000100"),"pic16f887").is_err());assert!(validate_hex(&b.hex.replace(":00000001FF",""),"pic16f887").is_err());assert!(validate_hex(&b.hex,"pic16f877a").is_err());}
  #[test]fn detection_and_id(){assert_eq!(selected_serial("1 PICkit3 S.No : BUR1234567","PK3").unwrap(),"BUR1234567");assert!(selected_serial("1 PICkit3 S.No : A123\n2 PICkit3 S.No : B123","PK3").is_err());assert!(selected_serial("No tools found","PK3").is_err());assert_eq!(actual_id("Target Device ID: 0x2083").unwrap()&0x3fe0,expected_id("pic16f887").unwrap());assert!(actual_id("Invalid Device ID 0x0000").is_err());assert!(actual_id("Expected Device ID: 0x2080").is_err());assert!(actual_id("Device ID: 0x2081\nDevice ID: 0x2061").is_err());}
+ #[test]fn legacy_version_and_help_parsing(){
+  assert_eq!(path_version(Path::new("Microchip/MPLABX/v 3.10/mplab_ipe/ipecmd.exe")),Some((3,10)));
+  assert_eq!(path_version(Path::new("Microchip/MPLABX/V3.10.1/mplab_ipe/ipecmd.exe")),Some((3,10)));
+  assert_eq!(banner_version("MPLABComm USB Version: 3.47\nFirmware Suite Version: 01.56.09\nVersion v3.10"),Some((3,10)));
+  assert_eq!(banner_version("MPLABComm USB Version: 3.47"),None);
+  assert!(has_option("/W<voltage> Power target from tool","W"));
+  assert!(!has_option("OV Verify Device ID","O"));
+ }
  #[test]fn fails_closed(){assert!(fail_reason("Program Succeeded.\nVerify failed").is_some());assert!(fail_reason("Connection Failed.").is_some());assert!(!markers("Operation Succeeded.",Mode::Verify));assert!(markers("Verify Succeeded.",Mode::Verify));assert_eq!(banner_version("IPECMD COMMAND LINE HELP\nVersion v6.20"),Some((6,20)));assert!(has_option(" M<memory region> Program Device","M"));assert!(has_option(" T P = Tool Selection","T"));assert!(!has_option("Not supported","Y"));}
 
  #[test]fn mock_program_sequence_and_guards(){
@@ -474,6 +528,20 @@ mod tests{
   experimental.release=true;
   let warning_success=format!("{invalid}\nProgram Succeeded.");
   let (r,calls)=case(experimental,vec![help,discovery,invalid,&warning_success,"Verify Succeeded."]);assert!(r.is_err());assert_eq!(calls.len(),5);assert!(!calls[4].contains(&"-OL".into()));
+  // Legacy 3.10 mock capability table: no OV, with explicit W semantics.
+  let legacy_help=help.replace("6.20","3.10").replace("OV Verify Device ID before program\n","");
+  let (r,calls)=case(req.clone(),vec![&legacy_help,discovery,"Device ID: 0x2083","Program Succeeded.","Verify Succeeded.","Device ID: 0x2083"]);assert!(r.is_ok(),"{r:?}");assert_eq!(calls.len(),6);assert!(!calls[3].contains(&"-OV".into()));assert!(calls[5].contains(&"-I".into()));
+  let (r,calls)=case(req.clone(),vec![&legacy_help,discovery,"Device ID: 0x2061"]);assert!(r.is_err());assert_eq!(calls.len(),3);
+  let (r,calls)=case(req.clone(),vec![&legacy_help,discovery,"Device ID: 0x2083","Program Succeeded.","Verify Succeeded.","Device ID: 0x2061"]);assert!(r.is_err());assert_eq!(calls.len(),6);
+  let mut legacy_probe=req.clone();legacy_probe.tool_power=true;legacy_probe.low_load=true;legacy_probe.voltage.clear();legacy_probe.mode=Mode::Diagnose;
+  let (r,calls)=case(legacy_probe.clone(),vec![&legacy_help,discovery,"Device ID: 0x2083"]);assert!(r.is_ok(),"{r:?}");assert!(calls[2].contains(&"-W4.75".into()));
+  let old_connect=legacy_help.replace("I Display Device ID","OK Just Connect");
+  let (r,calls)=case(legacy_probe.clone(),vec![&old_connect,discovery,"Device ID: 0x2083"]);assert!(r.is_ok(),"{r:?}");assert!(calls[2].contains(&"-OK".into()));
+  let ambiguous=legacy_help.replace("W Power target from tool","W Externally power target Power from PM3");
+  let (r,calls)=case(legacy_probe,vec![&ambiguous]);assert!(r.is_err());assert_eq!(calls.len(),1);
+  let old_read=legacy_help.replace("I Display Device ID","G<Type><range/path> Read functions");
+  let mut diag=req.clone();diag.mode=Mode::Diagnose;
+  let (r,calls)=case(diag,vec![&old_read,discovery,"Device ID: 0x2083"]);assert!(r.is_ok(),"{r:?}");assert!(calls[2].iter().any(|a|a.starts_with("-GF")));
   let mut wrong=req.clone();wrong.voltage="3.3".into();let (r,calls)=case(wrong,vec![]);assert!(r.is_err());assert!(calls.is_empty());
   let mut denied=req.clone();denied.confirmed=false;let (r,calls)=case(denied,vec![]);assert!(r.is_err());assert!(calls.is_empty());
   let (r,calls)=case(req.clone(),vec![&help.replace("6.20","6.30")]);assert!(r.is_err());assert_eq!(calls.len(),1);
@@ -554,7 +622,7 @@ mod tests{
    let mut r=req.clone();r.mode=mode;let(tx,rx)=mpsc::channel();let mut log=String::new();let mut calls=Vec::new();
    let result=run_request_with(r,&mut log,&tx,|_,args,_,_,_,_|{
     let n=calls.len();calls.push(args.clone());
-    let text=match n{0=>"IPECMD COMMAND LINE HELP\nVersion v6.20\nT P = tool\nI Display ID\nP<part> Part\nW Power\nG<Type><range/path> Read\nC Blank Check",1=>"1 PICkit3 S.No : BUR1234567",2=>"Target device PIC16F887 found.\nDevice Revision ID = 2\nOperation Succeeded",_=>{if create{if let Some(path)=args.iter().find_map(|x|x.strip_prefix("-GF")){fs::write(path,":020000003412B8\n:00000001FF\n").unwrap();}}output}};
+    let text=match n{0=>"IPECMD COMMAND LINE HELP\nVersion v6.20\nT P = tool\nI Display ID\nP<part> Part\nW Power target from tool\nG<Type><range/path> Read\nC Blank Check",1=>"1 PICkit3 S.No : BUR1234567",2=>"Target device PIC16F887 found.\nDevice Revision ID = 2\nOperation Succeeded",_=>{if create{if let Some(path)=args.iter().find_map(|x|x.strip_prefix("-GF")){fs::write(path,":020000003412B8\n:00000001FF\n").unwrap();}}output}};
     Ok(Output{success:true,code:Some(0),text:text.into()})
    });
    assert!(calls.iter().flatten().all(|x|x!="-M"&&x!="-E"));

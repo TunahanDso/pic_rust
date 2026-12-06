@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-alpha.26
+
+PICkit 3 IPECMD compatibility: legacy MPLAB X IPE 3.10–6.19 capability-based workflow, older installation paths and version formats, slash-help fallback, documented W power semantics, read-only identity fallback (OK/GF), and explicit pre/post identity checks when legacy OV is absent. Unsupported power semantics remain blocked. Standalone PICkit 3 Programmer is not IPECMD. Legacy capabilities are mock-tested, not hardware-qualified.
+
 ## 5.0.0-alpha.25
 
 Opt-in, single-session experimental programming on explicit invalid all-zero/all-one device ID reports. Normal identity and -OV controls remain default. Other electrical, wrong-model, and tool errors block. An independent verify is attempted only on explicit programming success; unverified identity never produces a successful session or reset release. No automatic retries.
