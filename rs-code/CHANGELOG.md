@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-alpha.31 [candidate]
+
+- Expanded PIC Bench Studio to all nine native classic PIC16 profiles, with device selector and explicit current-build target selection.
+- Added per-profile isolated in-memory drafts, local record counts, flash/RAM/GPIO/configuration preview and matching-target-only capture.
+- Evidence schema v2 includes selected target and compiler profile metadata; no automatic physical qualification or device access.
+- Added profile matrix and target mismatch / draft isolation regression tests; updated README, support matrix, doctor and bench guide.
+- Alpha.28 and alpha.29 exact commits passed all four CI workflows; alpha.30 desktop CI was still running at implementation time. Physical evidence and GUI acceptance remain pending.
+
 ## 5.0.0-alpha.30 [candidate]
 
 - Added PIC Bench Studio for PIC16F887: capture the in-memory HEX SHA-256 and build metadata, six experiment categories, shared setup, three operator-recorded trials and independent verification/evidence checklist.

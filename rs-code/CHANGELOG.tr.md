@@ -1,5 +1,13 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.31 [candidate]
+
+- PIC Bench Studio dokuz native klasik PIC16 profiline genişletildi; cihaz seçici ve son derlemenin hedefini seçme eklendi.
+- Profil başına bağımsız bellek içi taslak, yerel kayıt sayacı, flash/RAM/GPIO/konfigürasyon görünümü ve yalnızca eşleşen hedeften derleme kaydı eklendi.
+- Kanıt şeması v2 seçilen hedefi ve derleyici profil bilgilerini içerir; otomatik fiziksel yeterlilik veya cihaz erişimi yoktur.
+- Profil matrisi, hedef uyuşmazlığı ve taslak izolasyonu regresyon testleri eklendi; README, destek matrisi, teşhis merkezi ve deney kılavuzu güncellendi.
+- Alpha.28 ve alpha.29 commit'leri dört CI akışından geçti; bu geliştirme sırasında alpha.30 masaüstü CI henüz sürüyordu. Fiziksel kanıt ve arayüz kabulü bekliyor.
+
 ## 5.0.0-alpha.30 [candidate]
 
 - PIC16F887 için PIC Bench Studio eklendi: bellekteki HEX'in SHA-256 özeti ve derleme bilgileri, altı deney kategorisi, ortak düzenek, üç operatör tekrarı ve bağımsız doğrulama/kanıt kontrol listesi.

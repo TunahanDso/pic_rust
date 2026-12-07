@@ -199,7 +199,7 @@ impl View {
         ui.heading(t("Support status","Destek durumu"));
         for (en,tr_text) in [
             ("PIC16F887: native build and limited digital simulation; physical qualification pending.","PIC16F887: native derleme ve sınırlı dijital simülasyon; fiziksel yeterlilik bekliyor."),
-            ("Other eight classic PIC profiles: experimental; no physical qualification claim.","Diğer sekiz klasik PIC profili: deneysel; fiziksel yeterlilik iddiası yok."),
+            ("Other eight classic PIC profiles: experimental; separate Bench Studio evidence drafts; no physical qualification claim.","Diğer sekiz klasik PIC profili: deneysel; ayrı Bench Studio kanıt taslakları; fiziksel yeterlilik iddiası yok."),
             ("Uno R3 / Nano Classic: experimental AVR adapter; physical upload pending.","Uno R3 / Nano Classic: deneysel AVR adaptörü; fiziksel yükleme doğrulaması bekliyor."),
             ("Proteus / PICkit: experimental external-tool integration; local validation needed.","Proteus / PICkit: deneysel dış araç entegrasyonu; yerel doğrulama gerekli."),
             ("Analog electrical solver, ARM, ESP32, RP2040 and game engine bridges: not supported yet.","Analog elektrik çözücüsü, ARM, ESP32, RP2040 ve oyun motoru köprüleri henüz desteklenmiyor."),

@@ -3,16 +3,24 @@ use eframe::egui;
 use serde::Serialize;
 use sha2::{Digest,Sha256};
 use std::io::Write;
-const TARGET: &str = "pic16f887";
+const DEFAULT_TARGET: &str = "pic16f887";
 const MAX_TEXT: usize = 512;
 
 #[derive(Clone,Debug,PartialEq,Eq,Serialize)]
-struct Snapshot { target: String, hex_sha256: String, hex_bytes: usize, words: usize, clock_hz: u32 }
+struct Snapshot {
+    target: String, hex_sha256: String, hex_bytes: usize, words: usize, clock_hz: u32,
+    flash_words: usize, ram_bytes: usize, gpio_pin: &'static str, legacy: bool,
+    configuration_words: Vec<(u16,u16)>,
+}
 impl Snapshot {
-    fn capture(build: &rustpic::Build) -> Option<Self> {
-        if build.target != TARGET { return None; }
-        Some(Self {target: TARGET.into(),hex_sha256:format!("{:x}",Sha256::digest(build.hex.as_bytes())),
-            hex_bytes:build.hex.len(),words:build.words,clock_hz:rustpic::CLOCK_HZ})
+    fn capture(build: &rustpic::Build, target: &str) -> Option<Self> {
+        let d=rustpic::device_info(target)?;
+        if build.target != d.id || build.flash_words != d.flash_words ||
+            build.words != build.image.len() || build.words > d.flash_words { return None; }
+        Some(Self {target:d.id.into(),hex_sha256:format!("{:x}",Sha256::digest(build.hex.as_bytes())),
+            hex_bytes:build.hex.len(),words:build.words,clock_hz:rustpic::CLOCK_HZ,
+            flash_words:d.flash_words,ram_bytes:d.ram_bytes,gpio_pin:d.gpio_pin(),legacy:d.legacy,
+            configuration_words:d.config()})
     }
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Default)]
@@ -109,12 +117,12 @@ impl Draft {
 }
 #[derive(Serialize)]
 struct Record<'a> {
-    schema_version:u8, ide_version:&'static str, rustpic_version:&'static str,
+    schema_version:u8, selected_target:&'a str, ide_version:&'static str, rustpic_version:&'static str,
     evidence_source:&'static str, status:&'static str, hardware_qualified:bool,
     draft:&'a Draft,
 }
-fn encode(draft:&Draft)->Result<String,serde_json::Error> {
-    serde_json::to_string_pretty(&Record{schema_version:1,ide_version:crate::project::IDE_VERSION,
+fn encode(draft:&Draft,target:&str)->Result<String,serde_json::Error> {
+    serde_json::to_string_pretty(&Record{schema_version:2,selected_target:target,ide_version:crate::project::IDE_VERSION,
         rustpic_version:rustpic::VERSION,evidence_source:"operator_entered_unverified",
         status:draft.status(),hardware_qualified:false,draft})
 }
@@ -123,19 +131,62 @@ fn field(ui:&mut egui::Ui,label:&str,value:&mut String) {
     ui.add(egui::TextEdit::singleline(value).char_limit(MAX_TEXT).desired_width(f32::INFINITY));
 }
 #[derive(Default)]
-pub struct View { draft:Draft, confirm_clear:bool, message:String }
+struct Session { draft:Draft, confirm_clear:bool, message:String }
+pub struct View {
+    selected:String,
+    sessions:std::collections::BTreeMap<String,Session>,
+}
+impl Default for View {
+    fn default()->Self { Self { selected:DEFAULT_TARGET.into(),sessions:Default::default() } }
+}
 impl View {
+    fn session(&mut self)->&mut Session {self.sessions.entry(self.selected.clone()).or_default()}
     pub fn ui(&mut self,ui:&mut egui::Ui,tr:bool,build:Option<&rustpic::Build>) {
         let t=|en,tr_text|crate::loc(tr,en,tr_text);
+        ui.heading(t("PIC device bench profiles","PIC cihaz deney profilleri"));
+        ui.horizontal_wrapped(|ui|{
+            egui::ComboBox::from_id_salt("bench_target").selected_text(self.selected.to_ascii_uppercase()).show_ui(ui,|ui|{
+                for d in rustpic::DEVICES.iter() {ui.selectable_value(&mut self.selected,d.id.to_owned(),d.id.to_ascii_uppercase());}
+            });
+            if let Some(b)=build.filter(|b|rustpic::device_info(&b.target).is_some()) {
+                if ui.button(t("Select current build target","Son derlemenin hedefini seç")).clicked(){self.selected=b.target.clone();}
+            }
+        });
+        let Some(d)=rustpic::device_info(&self.selected) else {return};
+        ui.monospace(format!("{} · {} flash words · {} RAM bytes · GPIO {}",d.id.to_ascii_uppercase(),d.flash_words,d.ram_bytes,d.gpio_pin()));
+        ui.label(if d.port_d {t("PORTD available in compiler profile","Derleyici profilinde PORTD mevcut")} else {t("PORTD not available; GPIO helper uses RB0","PORTD yok; GPIO yardımcısı RB0 kullanır")});
+        ui.label(if d.legacy {t("Classic F87xA configuration layout","Klasik F87xA konfigürasyon düzeni")} else {t("F88x configuration layout","F88x konfigürasyon düzeni")});
+        ui.horizontal_wrapped(|ui|{for (address,value) in d.config(){ui.monospace(format!("CONFIG 0x{address:04X} = 0x{value:04X}"));}});
+        ui.weak(t("Compiler profile only, not an electrical pinout or physical qualification. Consult the exact device/package datasheet.",
+            "Yalnızca derleyici profili; elektriksel pin dizilimi veya fiziksel yeterlilik değildir. Kesin cihaz/paket veri sayfasını kontrol et."));
+        egui::CollapsingHeader::new(t("Profile overview","Profil özeti")).id_salt("bench_profile_overview").show(ui,|ui|{
+            egui::Grid::new("bench_profile_matrix").striped(true).num_columns(4).show(ui,|ui|{
+                for label in [t("Target","Hedef"),"Flash","GPIO",t("Local records","Yerel kayıtlar")]{ui.strong(label);}ui.end_row();
+                for d in rustpic::DEVICES.iter() {
+                    ui.monospace(d.id);ui.label(d.flash_words.to_string());ui.label(d.gpio_pin());
+                    let count=self.sessions.get(d.id).map(|s|s.draft.trials.iter().filter(|r|r.recorded()).count()).unwrap_or(0);
+                    ui.label(format!("{count}/3"));ui.end_row();
+                }
+            });
+            ui.weak(t("Record counts are not verified device support.","Kayıt sayıları doğrulanmış cihaz desteği değildir."));
+        });
+        ui.separator();
+        let selected=self.selected.clone();
+        self.session().ui(ui,tr,build,&selected);
+    }
+}
+impl Session {
+    fn ui(&mut self,ui:&mut egui::Ui,tr:bool,build:Option<&rustpic::Build>,target:&str) {
+        let t=|en,tr_text|crate::loc(tr,en,tr_text);
         ui.heading(t("PIC Bench Studio","PIC fiziksel deney stüdyosu"));
-        ui.label(t("PIC16F887 · record observations from an isolated, low-energy bench. This panel never programs, powers or opens a device. All evidence is operator-entered and requires independent review.",
-            "PIC16F887 · izole, düşük enerjili deney düzeneğindeki gözlemleri kaydet. Bu panel cihaz programlamaz, beslemez veya açmaz. Kanıtların tamamı operatör beyanıdır ve bağımsız inceleme gerektirir."));
+        ui.label(t("Record observations from an isolated, low-energy bench. This panel never programs, powers or opens a device. All evidence is operator-entered and requires independent review.",
+            "İzole, düşük enerjili deney düzeneğindeki gözlemleri kaydet. Bu panel cihaz programlamaz, beslemez veya açmaz. Kanıtların tamamı operatör beyanıdır ve bağımsız inceleme gerektirir."));
         ui.small(t("Draft stays in memory until you export or copy it. Free-text fields may contain personal data; use non-identifying evidence references and review before sharing.",
             "Taslak dışa aktarılana veya kopyalanana kadar bellekte kalır. Serbest metin kişisel veri içerebilir; kimlik içermeyen kanıt referansları kullan ve paylaşmadan önce incele."));
-        let available=build.filter(|b|b.target==TARGET);
+        let available=build.filter(|b|b.target==target);
         ui.horizontal_wrapped(|ui|{
-            if ui.add_enabled(available.is_some() && !self.draft.any_trial(),egui::Button::new(t("Capture latest F887 build","Son F887 derlemesini al"))).clicked() {
-                self.draft.snapshot=available.and_then(Snapshot::capture);
+            if ui.add_enabled(available.is_some() && !self.draft.any_trial(),egui::Button::new(t("Capture latest matching build","Son eşleşen derlemeyi al"))).clicked() {
+                self.draft.snapshot=available.and_then(|b|Snapshot::capture(b,target));
                 self.message.clear();
             }
             ui.checkbox(&mut self.confirm_clear,t("Confirm reset","Sıfırlamayı onayla"));
@@ -146,16 +197,17 @@ impl View {
         if let Some(s)=&self.draft.snapshot {
             ui.monospace(format!("{} · {} Hz · {} words · {} bytes",s.target,s.clock_hz,s.words,s.hex_bytes));
             ui.monospace(&s.hex_sha256);
+            ui.monospace(format!("{} / {} flash words · {} RAM bytes · GPIO {}",s.words,s.flash_words,s.ram_bytes,s.gpio_pin));
             ui.small(t("SHA-256 covers the captured in-memory HEX bytes; it is not a readback hash. Compare with the exact file used at the bench.",
                 "SHA-256 bellekte alınan HEX baytlarını kapsar; cihazdan okuma özeti değildir. Deneyde kullanılan dosyayla karşılaştır."));
-            let matches=available.and_then(Snapshot::capture).as_ref()==Some(s);
+            let matches=available.and_then(|b|Snapshot::capture(b,target)).as_ref()==Some(s);
             if !matches {ui.colored_label(ui.visuals().warn_fg_color,t("Latest build is absent or different. This is a historical snapshot, not fresh programming approval.",
                 "Son derleme yok veya farklı. Bu tarihsel bir anlık kayıttır; güncel programlama onayı değildir."));}
-        } else {ui.weak(t("Build PIC16F887 firmware first and capture the snapshot.","Önce PIC16F887 firmware'i derle ve anlık kaydı al."));}
+        } else {ui.weak(t("Build firmware for the selected target first and capture the snapshot.","Önce seçilen hedef için firmware derle ve anlık kaydı al."));}
         ui.separator();
         let locked=self.draft.any_trial();
         ui.add_enabled_ui(!locked,|ui|{
-            egui::ComboBox::from_id_salt("bench_experiment").selected_text(self.draft.experiment.label(tr)).show_ui(ui,|ui|{
+            egui::ComboBox::from_id_salt(("bench_experiment",target)).selected_text(self.draft.experiment.label(tr)).show_ui(ui,|ui|{
                 for e in Experiment::ALL {ui.selectable_value(&mut self.draft.experiment,e,e.label(tr));}
             });
             field(ui,t("Test date / time (operator entry)","Test tarihi / saati (operatör girişi)"),&mut self.draft.date);
@@ -173,8 +225,8 @@ impl View {
         ui.add_enabled_ui(ready,|ui|{
             for (i,trial) in self.draft.trials.iter_mut().enumerate() {
                 egui::CollapsingHeader::new(format!("{} {} · {}",t("Trial","Tekrar"),i+1,trial.outcome.label(tr)))
-                    .id_salt(("bench_trial",i)).default_open(i==0).show(ui,|ui|{
-                    egui::ComboBox::from_id_salt(("bench_outcome",i)).selected_text(trial.outcome.label(tr)).show_ui(ui,|ui|{
+                    .id_salt(("bench_trial",target,i)).default_open(i==0).show(ui,|ui|{
+                    egui::ComboBox::from_id_salt(("bench_outcome",target,i)).selected_text(trial.outcome.label(tr)).show_ui(ui,|ui|{
                         for state in [Outcome::NotRecorded,Outcome::ObservedPass,Outcome::Fail,Outcome::Blocked] {
                             ui.selectable_value(&mut trial.outcome,state,state.label(tr));
                         }
@@ -206,12 +258,12 @@ impl View {
         ui.strong(t("Hardware qualification: NOT ESTABLISHED","Fiziksel yeterlilik: KANITLANMADI"));
         ui.horizontal_wrapped(|ui|{
             if ui.button(t("Copy evidence JSON","Kanıt JSON'unu kopyala")).clicked(){
-                match encode(&self.draft){Ok(s)=>ui.ctx().copy_text(s),Err(e)=>self.message=e.to_string()}
+                match encode(&self.draft,target){Ok(s)=>ui.ctx().copy_text(s),Err(e)=>self.message=e.to_string()}
             }
             if ui.button(t("Export new evidence file","Yeni kanıt dosyası oluştur")).clicked(){
-                if let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).set_file_name("TRS-PIC-Bench.json").save_file(){
+                if let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).set_file_name(format!("TRS-{}-Bench.json",target)).save_file(){
                     let result=(||->Result<(),String>{
-                        let json=encode(&self.draft).map_err(|e|e.to_string())?;
+                        let json=encode(&self.draft,target).map_err(|e|e.to_string())?;
                         let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e|e.to_string())?;
                         file.write_all(json.as_bytes()).map_err(|e|e.to_string())
                     })();
@@ -227,13 +279,14 @@ impl View {
 mod tests {
     use super::*;
     fn snapshot()->Snapshot {
-        let b=rustpic::build("fn main(){gpio_high();loop{}}",TARGET,rustpic::CLOCK_HZ).unwrap();
-        let a=Snapshot::capture(&b).unwrap();
+        let b=rustpic::build("fn main(){gpio_high();loop{}}",DEFAULT_TARGET,rustpic::CLOCK_HZ).unwrap();
+        let a=Snapshot::capture(&b,DEFAULT_TARGET).unwrap();
         assert_eq!(a.hex_sha256.len(),64);
         assert_eq!(a.hex_sha256,format!("{:x}",Sha256::digest(b.hex.as_bytes())));
-        assert_eq!(a,Snapshot::capture(&b).unwrap());
+        assert_eq!(a,Snapshot::capture(&b,DEFAULT_TARGET).unwrap());
         let other=rustpic::build("fn main(){gpio_high();loop{}}","pic16f877a",rustpic::CLOCK_HZ).unwrap();
-        assert!(Snapshot::capture(&other).is_none());a
+        assert!(Snapshot::capture(&other,DEFAULT_TARGET).is_none());
+        assert!(Snapshot::capture(&other,"pic16f877a").is_some());a
     }
     fn pass()->Trial { Trial{outcome:Outcome::ObservedPass,wiring_reviewed:true,matching_hex_reviewed:true,
         identity_before_after:true,program_success:true,independent_verify:true,observed:"500 ms".into(),evidence_ref:"trace-01".into()} }
@@ -243,7 +296,7 @@ mod tests {
     #[test] fn capture_only_named_target(){let _=snapshot();}
     #[test] fn three_passes_still_not_qualification(){
         let d=draft();assert_eq!(d.status(),"three_operator_reported_passes_review_required");
-        let json:serde_json::Value=serde_json::from_str(&encode(&d).unwrap()).unwrap();
+        let json:serde_json::Value=serde_json::from_str(&encode(&d,DEFAULT_TARGET).unwrap()).unwrap();
         assert_eq!(json["hardware_qualified"],false);assert_eq!(json["evidence_source"],"operator_entered_unverified");
     }
     #[test] fn missing_verify_or_evidence_blocks_pass(){
@@ -255,6 +308,24 @@ mod tests {
         let mut d=draft();d.trials[1].outcome=Outcome::Blocked;assert_eq!(d.status(),"operator_reported_blocked");
         d.trials[2].outcome=Outcome::Fail;assert_eq!(d.status(),"operator_reported_failure");
         assert_eq!(Draft::default().status(),"incomplete");
+    }
+    #[test] fn all_nine_profiles_capture_exact_metadata() {
+        for d in rustpic::DEVICES.iter() {
+            let b=rustpic::build("fn main(){gpio_high();loop{}}",d.id,rustpic::CLOCK_HZ).unwrap();
+            let s=Snapshot::capture(&b,d.id).unwrap();
+            assert_eq!(s.target,d.id);assert_eq!(s.flash_words,d.flash_words);assert_eq!(s.ram_bytes,d.ram_bytes);
+            assert_eq!(s.configuration_words,d.config());assert_eq!(s.gpio_pin,d.gpio_pin());
+            assert!(Snapshot::capture(&b,"pic18f4550").is_none());
+            for other in rustpic::DEVICES.iter().filter(|x|x.id!=d.id){assert!(Snapshot::capture(&b,other.id).is_none());}
+        }
+    }
+    #[test] fn profile_sessions_are_isolated() {
+        let mut view=View::default();
+        view.session().draft.expected="F887 fixture".into();
+        view.selected="pic16f877a".into();assert!(view.session().draft.expected.is_empty());
+        view.session().draft.expected="F877A fixture".into();
+        view.selected=DEFAULT_TARGET.into();assert_eq!(view.session().draft.expected,"F887 fixture");
+        view.selected="pic16f877a".into();assert_eq!(view.session().draft.expected,"F877A fixture");
     }
     #[test] fn partial_trial_locks_setup(){
         let mut d=Draft::default();assert!(!d.any_trial());d.trials[0].observed="partial".into();assert!(d.any_trial());
