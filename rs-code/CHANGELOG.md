@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0-beta.1.1 [candidate]
+
+- Workbench design pass: neutral graphite Tunix palette, restrained corners, compact type/spacing and flat icon controls; existing themes and accessibility settings preserved.
+- Consolidated device/serial actions into toolbar menu, project settings/refresh into overflow, engineering tools into a collapsible group; source and outline navigation now use quieter rows.
+- Reduced tab-close clutter, hidden success diagnostic banner, compact path/status with full hover text, more editor space, shorter console and output overflow; explorer/output toggles in View.
+- Refined startup navigation and title; added Unicode path display test. No feature removal or hardware interlock changes. Candidate CI and actual visual acceptance pending; not a complete redesign of every dialog.
+
 ## 5.0.0-beta.1 [candidate]
 
 - Added Windows/Linux portable preview package builder with deterministic archive metadata, per-file SHA-256 manifest, source commit, version, platform and outer archive checksum; CI reopens and verifies every entry.

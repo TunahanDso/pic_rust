@@ -1,5 +1,12 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.1.1 [candidate]
+
+- Çalışma alanı tasarım düzenlemesi: nötr grafit Tunix paleti, sade köşeler, kompakt tipografi/boşluk ve çerçevesiz ikonlar; diğer temalar ve erişilebilirlik ayarları korundu.
+- Cihaz/seri monitör üst menüde, proje ayarı/yenileme taşma menüsünde, mühendislik araçları katlanabilir grupta toplandı; kaynak ve kod taslağı daha sakin satırlara dönüştü.
+- Sekme kapatma kalabalığı azaltıldı, başarılı kontrol bandı gizlendi, yol/durum metinleri tam açıklamalı kısaltıldı, editör alanı genişletildi, konsol kısaltıldı ve çıktı işlemleri menüye alındı; Görünüm panel seçenekleri eklendi.
+- Başlangıç navigasyonu ve başlığı düzenlendi; Unicode yol görüntüleme testi eklendi. Özellik veya donanım güvenlik kilidi kaldırılmadı. Aday CI ve gerçek görsel kabul bekliyor; tüm diyaloglar yeniden tasarlanmadı.
+
 ## 5.0.0-beta.1 [candidate]
 
 - Windows/Linux taşınabilir önizleme paketi: sabit arşiv metaverisi, dosya bazlı SHA-256 manifesti, kaynak commit'i, sürüm, platform ve arşiv özeti; CI arşivi yeniden açıp tüm girdileri doğrular.

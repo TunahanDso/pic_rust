@@ -26,9 +26,9 @@ impl Ide {
             .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(18))
             .show(ctx, |ui| {
                 ui.add_space(18.);
-                ui.label(RichText::new("Tunix").strong().size(32.).color(ACCENT));
-                ui.label(RichText::new("RS Code").size(20.));
-                ui.add_space(32.);
+                ui.label(RichText::new("TUNIX").strong().size(24.).color(ACCENT));
+                ui.label(RichText::new("RS Code").size(15.).weak());
+                ui.add_space(22.);
                 ui.selectable_value(&mut self.start.page, Page::Projects, t("Projects", "Projeler"));
                 ui.selectable_value(&mut self.start.page, Page::Welcome, t("Getting started","İlk kullanım"));
                 ui.selectable_value(
@@ -37,7 +37,8 @@ impl Ide {
                     t("YTÜ CORE account", "YTÜ CORE hesabı"),
                 );
                 ui.selectable_value(&mut self.start.page,Page::Notes,t("Release archive","Sürüm arşivi"));
-                ui.separator();
+                crate::workbench_style::section(ui,t("WORKBENCH","ÇALIŞMA ALANI"));
+                egui::ScrollArea::vertical().id_salt("start_tools").max_height(230.).show(ui,|ui|{
                 for (label, a) in [
                     (t("Learning center", "Eğitim merkezi"), Action::Guide),
                     (t("Guided Lab Pack", "Rehberli deney paketi"), Action::GuidedLab),
@@ -50,10 +51,11 @@ impl Ide {
                     (t("PIC Bench Studio", "PIC deney stüdyosu"), Action::Bench),
                     (t("Updates", "Güncellemeler"), Action::Updates),
                 ] {
-                    if ui.link(label).clicked() {
+                    if crate::workbench_style::row(ui,label).clicked() {
                         action = Some(a);
                     }
                 }
+                });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.small(format!("RS Code  {IDE_VERSION}"));
                     ui.weak(t("Local workspace", "Yerel çalışma alanı"));
@@ -136,7 +138,8 @@ impl Ide {
                 if ui.button(t("Continue as guest","Misafir olarak devam et")).clicked(){self.start.page=Page::Projects;}
                 return
             }
-            ui.label(RichText::new(t("Start a project","Proje başlangıcı")).size(32.).strong());
+            ui.label(RichText::new(t("Projects","Projeler")).size(28.).strong());
+            ui.weak(t("Create a workspace or continue your work.","Yeni çalışma alanı oluştur veya kaldığın yerden devam et."));
             ui.add_space(18.);
             ui.horizontal_wrapped(|ui|{
                 if ui.add(egui::Button::new(RichText::new(t("+  New project","+  Yeni proje")).strong().color(Color32::WHITE)).fill(Color32::from_rgb(28,96,112)).min_size([142.,38.].into())).clicked(){action=Some(Action::NewProject);}

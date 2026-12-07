@@ -5,7 +5,7 @@ pub enum Icon { Build, Run, Upload, Monitor, Search, Step, Pause, Reset, Load, S
 
 /// Draw in logical points so that the same glyph stays crisp at each desktop DPI.
 pub fn button(ui: &mut Ui, icon: Icon, label: &str, enabled: bool) -> bool {
-    let response = ui.add_enabled(enabled, egui::Button::new("").min_size(vec2(34.,30.)));
+    let response = ui.add_enabled(enabled, egui::Button::new("").frame(false).min_size(vec2(30.,28.)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled,label));
     let origin=response.rect.center()-vec2(9.,9.);
     let pt=|x:f32,y:f32|pos2(origin.x+x,origin.y+y);
