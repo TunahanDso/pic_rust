@@ -45,7 +45,7 @@ fn number(e:&Expr)->R<u16>{
 }
 fn is_u8(t:&Type)->bool{matches!(t,Type::Path(p) if p.qself.is_none() && p.path.is_ident("u8"))}
 impl Compiler{
-    fn register(&self,e:&Expr)->R<u16>{let n=ident(e)?;self.device.register(&n).ok_or_else(||format!("Register {n} unavailable on {}",self.device.id))}
+    fn register(&self,e:&Expr)->R<u16>{let n=ident(e)?;self.device.register(&n).ok_or_else(||located(format!("Register {n} unavailable on {}",self.device.id),e.span()))}
     fn emit(&mut self,i:I){self.code.push(i)}
     fn pos(&self)->usize{self.code.len()}
     fn jump(&mut self)->usize{let p=self.pos();self.emit(I::Nop);p}

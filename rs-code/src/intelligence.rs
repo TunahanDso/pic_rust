@@ -67,6 +67,18 @@ pub fn check(source:&str,target:&str)->Check{
 // Fixes are conservative full-token edits and must pass the compiler before offered.
 pub fn quick_fix(source:&str,target:&str)->Option<(String,String)>{
  let diagnostic=check(source,target);if diagnostic.ok{return None;}
+ if let Some(name)=register_error(&diagnostic.message){
+  // Only exact case correction, on the actual diagnostic token; never guess a different peripheral.
+  let device=rustpic::device_info(target)?;
+  let canonical=rustpic::REGISTER_NAMES.iter().copied().find(|n|n.eq_ignore_ascii_case(name)&&device.register(n).is_some())?;
+  let (line,col)=diagnostic_location(&diagnostic.message)?;
+  let start=byte_at(source,cursor_at(source,line,col));
+  let end=start.checked_add(name.len())?;
+  if source.get(start..end)!=Some(name)||canonical==name{return None;}
+  let mut candidate=source.to_owned();candidate.replace_range(start..end,canonical);
+  if check(&candidate,target).ok{return Some((format!("Register spelling / Register yazımı: {name} → {canonical}"),candidate));}
+  return None;
+ }
  if diagnostic.message.contains("missing fn main") && source.trim().is_empty(){let x="fn main() {\n    loop {}\n}\n".to_owned();return Some(("Create main / main oluştur".into(),x));}
  if diagnostic.message.contains("assignment to immutable variable"){
   let bytes=source.as_bytes();
@@ -88,4 +100,41 @@ mod tests{
  #[test]fn extension_schema(){let mut e=builtin().remove(0);assert!(e.validate().is_ok());e.schema_version=2;assert!(e.validate().is_err());}
 }
 
-pub fn diagnostic_line(message:&str)->Option<usize>{message.strip_prefix("[line ")?.split(',').next()?.parse::<usize>().ok().filter(|n|*n>0)}
+pub fn diagnostic_location(message:&str)->Option<(usize,usize)>{
+ let (prefix,_)=message.strip_prefix("[line ")?.split_once(']')?;
+ let (line,col)=prefix.split_once(", col ")?;
+ let line=line.parse::<usize>().ok()?;let col=col.parse::<usize>().ok()?;
+ (line>0&&col>0).then_some((line,col))
+}
+pub fn diagnostic_line(message:&str)->Option<usize>{diagnostic_location(message).map(|x|x.0)}
+pub fn cursor_at(source:&str,line:usize,col:usize)->usize{
+ let mut offset=0;
+ for (i,row) in source.split('\n').enumerate(){
+  if i+1==line.max(1){return offset+col.saturating_sub(1).min(row.trim_end_matches('\r').chars().count());}
+  offset+=row.chars().count()+1;
+ }
+ source.chars().count()
+}
+fn register_error(message:&str)->Option<&str>{
+ let (_,body)=message.split_once("] ")?;
+ let (name,_)=body.strip_prefix("Register ")?.split_once(" unavailable on ")?;
+ Some(name)
+}
+pub fn fix_guidance(source:&str,target:&str,tr:bool)->String{
+ let d=check(source,target);
+ if d.ok{return crate::loc(tr,"No compiler error remains.","Derleyici hatası kalmadı.").into();}
+ if let Some(name)=register_error(&d.message){
+  if rustpic::REGISTER_NAMES.contains(&name){
+   return format!("{}: {}. {}",name,target,crate::loc(tr,"Register is not supported on this target. Check its datasheet; do not substitute or delete it automatically.","Register bu hedefte desteklenmiyor. Veri sayfasını kontrol et; otomatik olarak değiştirme veya silme."));
+  }
+  return format!("{}: {}",name,crate::loc(tr,"Unknown or unsupported register. Check the device datasheet and target; report missing support to RustPIC.","Bilinmeyen veya desteklenmeyen register. Hedefi ve veri sayfasını kontrol et; eksik desteği RustPIC'e bildir."));
+ }
+ crate::loc(tr,"No compiler-accepted safe edit found. Review the diagnostic and RustPIC language limits; the source has not changed.","Derleyicinin kabul ettiği güvenli bir değişiklik bulunamadı. Hata mesajını ve RustPIC dil sınırlarını incele; kaynak değiştirilmedi.").into()
+}
+#[cfg(test)]
+mod navigation_tests{
+ use super::*;
+ #[test]fn unicode_and_crlf_navigation(){let s="// Türkçe\r\n  abc\n";assert_eq!(cursor_at(s,2,3),13);assert_eq!(cursor_at(s,999,1),s.chars().count());assert_eq!(diagnostic_location("[line 124, col 5] error"),Some((124,5)));}
+ #[test]fn register_case_fix_and_guidance(){let s="fn main(){write_reg(cm1con0,0);loop{}}";let (_,f)=quick_fix(s,"pic16f887").unwrap();assert!(f.contains("CM1CON0"));assert!(check(&f,"pic16f887").ok);
+ let s="fn main(){write_reg(CM1CON0,0);}";assert!(quick_fix(s,"pic16f877a").is_none());assert!(fix_guidance(s,"pic16f877a",true).contains("CM1CON0"));}
+}

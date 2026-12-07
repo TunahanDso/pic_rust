@@ -1,5 +1,13 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.33.1 [candidate]
+
+- Saha hatası düzeltmesi: Microchip DS40001291H şekil 2-4–2-6 üzerinden CM1CON0/CM2CON0/CM2CON1, UART, pull-up ve PWM dahil 15 F88x register adı eklendi; eski hedefler ayrı tutuldu.
+- Register hataları argümanın konumunu gösterir. Satıra git satır/sütun, Unicode uyumlu imleç ve açık kaydırma kullanır; eski imleç sonucu yeni konumu ezmez.
+- Hızlı düzeltme tam derleme doğrulamasıyla register büyük/küçük harf düzeltmesi yapabilir; güvenli aday yoksa sessiz kalmak yerine açıklama gösterir. Otomatik çevre birimi değiştirme yoktur.
+- Dokuz profil için register/bank regresyonu ve editör navigasyon/düzeltme testleri eklendi. RustPIC 0.2.0-beta.2. Önceki alpha.33 commit'i dört CI akışından geçti.
+- Register eşleme, çevre birimi simülasyonu veya tam Rust desteği değildir. Bildirilen laboratuvarın tam kaynağı ve fiziksel testleri mevcut değil; aday doğrulaması bekliyor.
+
 ## 5.0.0-alpha.33 [candidate]
 
 - Kaynak, proje manifesti ve native PIC HEX için sınırlı normal dosya okuma, aynı dizinde geçici dosyaya yazma/senkronizasyon eklendi. Yeni dosyalarda çakışmasız kayıt kullanılır.

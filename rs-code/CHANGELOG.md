@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-alpha.33.1 [candidate]
+
+- Field report hotfix: added 15 named F88x SFRs from Microchip DS40001291H figures 2-4–2-6, including CM1CON0/CM2CON0/CM2CON1, UART, pull-up and PWM registers; legacy profiles remain gated.
+- Register errors now locate the register argument. Go to line uses line/column, Unicode-aware cursor and explicit scroll-to-caret without overwriting the new caret with stale TextEdit output.
+- Quick fix supports exact register case correction with full compile verification; no safe candidate now produces visible guidance rather than silence. No automatic peripheral substitution.
+- Added nine-profile register/bank regression and editor navigation/fix tests. RustPIC version 0.2.0-beta.2. Alpha.33 previous exact commit passed four CI workflows.
+- Compiler mapping is not peripheral simulation or full Rust support. Full reported lab source and physical tests were not available; candidate validation pending.
+
 ## 5.0.0-alpha.33 [candidate]
 
 - Added bounded regular-file reads and same-directory staged/synced writes for source, project manifest and native PIC HEX. New files use no-clobber persistence.

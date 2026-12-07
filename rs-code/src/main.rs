@@ -103,7 +103,7 @@ struct Ide {
     suite:Suite,
     hardware:hardware::View,
     shell:Shell,
-    outline:Vec<(String,usize)>, jump_line:Option<usize>, pending_fix:Option<(u64,String,String,String)>,extensions_open:bool, devices_open:bool, device_query:String, check:Option<Check>, check_key:Option<(u64,String,String)>, last_edit:Instant, caret:usize, complete:bool,
+    outline:Vec<(String,usize)>, jump_line:Option<usize>, jump_col:usize, fix_notice:String, pending_fix:Option<(u64,String,String,String)>,extensions_open:bool, devices_open:bool, device_query:String, check:Option<Check>, check_key:Option<(u64,String,String)>, last_edit:Instant, caret:usize, complete:bool,
     book:Option<Book>, lesson:usize, lesson_query:String, home:bool, palette:bool, command_query:String,
 }
 impl Ide {
@@ -118,7 +118,7 @@ impl Ide {
         let mut app=Self{recovery,recovery_choices,pages,page_errors,lab:Default::default(),start:Default::default(),settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
             logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
             last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,new_target:rustpic::TARGET.into(),new_project_parent:None,new_project_error:None,
-            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),hardware:hardware::View::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
+            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),hardware:hardware::View::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,jump_col:1,fix_notice:String::new(),pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
         app.apply_theme(&cc.egui_ctx);
         if let Some(e)=recovery_error{app.log(format!("{}: {e}",loc(turkish,"Crash recovery unavailable","Çökme kurtarması kullanılamıyor")),true);}
         if let Some(arg)=std::env::args_os().nth(1){
@@ -180,7 +180,7 @@ impl Ide {
         let msg=msg.into();self.last_status=msg.clone();self.logs.push((msg,error));
         if self.logs.len()>300{self.logs.drain(..100);}
     }
-    fn invalidate(&mut self){self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.last_edit=Instant::now();}
+    fn invalidate(&mut self){self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.fix_notice.clear();self.jump_line=None;self.last_edit=Instant::now();}
     fn add_doc(&mut self,path:Option<PathBuf>,text:String,saved:String)->usize{
         let id=self.next_id;self.next_id+=1;
         self.shell.panel=Panel::Workspace;self.home=false;self.book=None;self.caret=0;self.complete=false;self.docs.push(Doc{id,path,text,saved,recovered:false});self.active=self.docs.len()-1;self.active
@@ -504,7 +504,7 @@ impl Ide {
             }
             ui.separator();ui.label(RichText::new(t("OUTLINE","KOD TASLAĞI")).strong());
             if self.outline.is_empty(){ui.small(t("No parsed functions","Ayrıştırılmış fonksiyon yok"));}
-            for (name,line) in &self.outline{if ui.small_button(format!("fn {name}  ·  {line}")).clicked(){self.jump_line=Some(*line);self.home=false;self.book=None;self.show_listing=false;self.show_hex=false;}}
+            for (name,line) in &self.outline{if ui.small_button(format!("fn {name}  ·  {line}")).clicked(){self.jump_line=Some(*line);self.jump_col=1;self.home=false;self.book=None;self.show_listing=false;self.show_hex=false;}}
 
         });
         if let Some(p)=open{if let Err(e)=self.open_doc(&p){self.log(e,true);}}
@@ -553,7 +553,7 @@ impl Ide {
             egui::ScrollArea::horizontal().id_salt("tabs").show(ui,|ui|{
                 ui.horizontal(|ui|{
                     for (i,d) in self.docs.iter().enumerate(){
-                        if ui.selectable_label(self.active==i,format!("{}{}",d.name(),if d.dirty(){" *"}else{""})).clicked(){self.active=i;self.caret=0;self.complete=false;self.check=None;self.check_key=None;}
+                        if ui.selectable_label(self.active==i,format!("{}{}",d.name(),if d.dirty(){" *"}else{""})).clicked(){self.active=i;self.caret=0;self.complete=false;self.check=None;self.check_key=None;self.fix_notice.clear();self.jump_line=None;}
                         if ui.small_button("×").on_hover_text(t("Close tab","Sekmeyi kapat")).clicked(){close=Some(i);}
                         ui.separator();
                     }
@@ -593,10 +593,11 @@ impl Ide {
                 ui.horizontal_wrapped(|ui|{
                     let label=if c.ok{format!("{} · {}",t("Check passed","Kontrol başarılı"),localization::message(&c.message,tr))}else{format!("{} · {}",t("Problem","Sorun"),localization::message(&c.message,tr))};
                     ui.label(RichText::new(label).color(if c.ok{Color32::from_rgb(55,175,116)}else{Color32::LIGHT_RED}).small());
-                    if !c.ok {if let Some(line)=intelligence::diagnostic_line(&c.message){if ui.button(t("Go to line","Satıra git")).clicked(){self.jump_line=Some(line);}}}
-                    if !c.ok && ui.button(t("Find quick fix","Hızlı düzeltme bul")).clicked(){fix=intelligence::quick_fix(&self.docs[self.active].text,&self.selected_target);}
+                    if !c.ok {if let Some((line,col))=intelligence::diagnostic_location(&c.message){if ui.button(t("Go to line","Satıra git")).clicked(){self.jump_line=Some(line);self.jump_col=col;}}}
+                    if !c.ok && ui.button(t("Find quick fix","Hızlı düzeltme bul")).clicked(){let source=&self.docs[self.active].text;fix=intelligence::quick_fix(source,&self.selected_target);self.fix_notice=if fix.is_none(){intelligence::fix_guidance(source,&self.selected_target,tr)}else{String::new()};}
                 });
             }
+            if !self.fix_notice.is_empty(){ui.label(&self.fix_notice);}
             if let Some((title,code))=fix{
                 self.pending_fix=Some((self.docs[self.active].id,self.docs[self.active].text.clone(),title,code));
             }
@@ -618,11 +619,13 @@ impl Ide {
                     let edit=egui::TextEdit::multiline(&mut d.text).id(egui::Id::new(("source",d.id))).code_editor().desired_width(width).desired_rows((height/(size+3.0)).ceil() as usize).layouter(&mut layouter);
                     let mut out=edit.show(ui);
                     if let Some(line)=self.jump_line.take(){
-                        self.caret=d.text.split_inclusive('\n').take(line.saturating_sub(1)).map(|l|l.chars().count()).sum::<usize>().min(d.text.chars().count());
-                        out.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.caret))));out.state.clone().store(ctx,out.response.id);out.response.request_focus();
-                    }
+                        self.caret=intelligence::cursor_at(&d.text,line,self.jump_col);
+                        let cursor=egui::text::CCursor::new(self.caret);
+                        out.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(cursor)));out.state.clone().store(ctx,out.response.id);out.response.request_focus();
+                        let rect=out.galley.pos_from_ccursor(cursor).translate(out.galley_pos.to_vec2()).expand(8.);
+                        ui.scroll_to_rect(rect,Some(egui::Align::Center));ctx.request_repaint();
+                    }else if let Some(range)=out.cursor_range{if out.response.has_focus(){self.caret=range.primary.ccursor.index;}}
                     if out.response.changed(){edited=true;}
-                    if let Some(range)=out.cursor_range{if out.response.has_focus(){self.caret=range.primary.ccursor.index;}}
                     if out.response.has_focus() && ctx.input_mut(|i|i.consume_key(Modifiers::CTRL,Key::Space)){self.complete=true;}
                     if ctx.input(|i|i.key_pressed(Key::Escape)){self.complete=false;}
                     if out.response.changed() && self.settings.completion{self.complete=false;}
