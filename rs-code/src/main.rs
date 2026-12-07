@@ -58,9 +58,9 @@ impl Theme {fn light(self)->bool{matches!(self,Self::Light|Self::Paper)}fn name(
 const THEMES:[Theme;8]=[Theme::Tunix,Theme::Dark,Theme::Light,Theme::Graphite,Theme::Ocean,Theme::Forest,Theme::Paper,Theme::HighContrast];
 #[derive(Serialize,Deserialize)]
 #[serde(default)]
-struct Settings { theme:Theme,font_size:f32,recent:Vec<PathBuf>,highlight:bool,turkish:bool,focus:bool,live_check:bool,completion:bool,extensions:Vec<Extension>,disabled_extensions:Vec<String>,show_explorer:bool,show_console:bool,preview_updates:bool,program_history:Vec<memory_tools::History> }
+struct Settings { theme:Theme,font_size:f32,recent:Vec<PathBuf>,highlight:bool,turkish:bool,focus:bool,live_check:bool,completion:bool,extensions:Vec<Extension>,disabled_extensions:Vec<String>,show_explorer:bool,show_console:bool,preview_updates:bool,program_history:Vec<memory_tools::History>,ui_font_size:f32 }
 impl Default for Settings {
-    fn default()->Self{Self{theme:Theme::Tunix,font_size:15.0,recent:Vec::new(),highlight:true,turkish:true,focus:false,live_check:true,completion:true,extensions:Vec::new(),disabled_extensions:Vec::new(),show_explorer:true,show_console:true,preview_updates:true,program_history:Vec::new()}}
+    fn default()->Self{Self{theme:Theme::Tunix,font_size:15.0,recent:Vec::new(),highlight:true,turkish:true,focus:false,live_check:true,completion:true,extensions:Vec::new(),disabled_extensions:Vec::new(),show_explorer:true,show_console:true,preview_updates:true,program_history:Vec::new(),ui_font_size:15.0}}
 }
 struct Doc { id:u64,path:Option<PathBuf>,text:String,saved:String,recovered:bool }
 impl Doc {
@@ -69,7 +69,7 @@ impl Doc {
 }
 struct Artifact { build:rustpic::Build, name:String, elapsed_ms:u128, output:Option<PathBuf>, hardware:Option<hardware::Board>, project_path:Option<PathBuf> }
 #[derive(Clone,Copy)]
-enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About,Guide,Course,Home,Focus,ToggleLanguage,OpenOutput,Extensions,Devices,Check,Format,Debug,Programmer,Market,Assistant,Preferences,Updates,Toolchains,Doctor,Archive,Bench,GuidedLab,AvrUpload,Hardware,Proteus }
+enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About,Guide,Course,Home,Focus,ToggleLanguage,OpenOutput,Extensions,Devices,Check,Format,Debug,Programmer,Market,Assistant,Preferences,Updates,Toolchains,Doctor,Archive,Bench,GuidedLab,GettingStarted,GoTo,AvrUpload,Hardware,Proteus }
 #[derive(Clone,Copy)]
 enum CloseAction { Tab(usize), Exit }
 struct Suite {
@@ -103,12 +103,15 @@ struct Ide {
     suite:Suite,
     hardware:hardware::View,
     shell:Shell,
-    outline:Vec<(String,usize)>, jump_line:Option<usize>, jump_col:usize, fix_notice:String, pending_fix:Option<(u64,String,String,String)>,extensions_open:bool, devices_open:bool, device_query:String, check:Option<Check>, check_key:Option<(u64,String,String)>, last_edit:Instant, caret:usize, complete:bool,
+    outline:Vec<(String,usize)>, jump_line:Option<usize>, jump_col:usize, go_to:Option<String>, register_query:String, fix_notice:String, pending_fix:Option<(u64,String,String,String)>,extensions_open:bool, devices_open:bool, device_query:String, check:Option<Check>, check_key:Option<(u64,String,String)>, last_edit:Instant, caret:usize, complete:bool,
     book:Option<Book>, lesson:usize, lesson_query:String, home:bool, palette:bool, command_query:String,
 }
 impl Ide {
     fn new(cc:&eframe::CreationContext<'_>)->Self{
-        let mut settings:Settings=cc.storage.and_then(|s|s.get_string("rs-code-settings")).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+        let stored=cc.storage.and_then(|s|s.get_string("rs-code-settings"));
+        let first_run=stored.is_none();
+        let mut settings:Settings=stored.and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+        settings.ui_font_size=settings.ui_font_size.clamp(12.0,22.0);
         settings.font_size=settings.font_size.clamp(10.0,26.0);
         settings.extensions.retain(|e|e.id!="tunix-core"&&e.validate().is_ok());
         let turkish=settings.turkish;
@@ -118,7 +121,8 @@ impl Ide {
         let mut app=Self{recovery,recovery_choices,pages,page_errors,lab:Default::default(),start:Default::default(),settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
             logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
             last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,new_target:rustpic::TARGET.into(),new_project_parent:None,new_project_error:None,
-            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),hardware:hardware::View::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,jump_col:1,fix_notice:String::new(),pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
+            editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),hardware:hardware::View::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,jump_col:1,go_to:None,register_query:String::new(),fix_notice:String::new(),pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
+        if first_run&&app.recovery_choices.is_empty(){app.start.page=start_center::Page::Welcome;}
         app.apply_theme(&cc.egui_ctx);
         if let Some(e)=recovery_error{app.log(format!("{}: {e}",loc(turkish,"Crash recovery unavailable","Çökme kurtarması kullanılamıyor")),true);}
         if let Some(arg)=std::env::args_os().nth(1){
@@ -170,9 +174,12 @@ impl Ide {
         style.spacing.item_spacing=egui::vec2(8.0,6.0);
         style.spacing.button_padding=egui::vec2(10.0,5.0);
         style.spacing.interact_size.y=27.0;
-        style.text_styles.insert(egui::TextStyle::Body,egui::FontId::proportional(15.0));
-        style.text_styles.insert(egui::TextStyle::Button,egui::FontId::proportional(14.0));
-        style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::proportional(22.0));
+        let size=self.settings.ui_font_size;
+        style.spacing.interact_size.y=(size+12.0).max(27.0);
+        style.text_styles.insert(egui::TextStyle::Body,egui::FontId::proportional(size));
+        style.text_styles.insert(egui::TextStyle::Button,egui::FontId::proportional(size-1.0));
+        style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::proportional(size+7.0));
+        style.text_styles.insert(egui::TextStyle::Small,egui::FontId::proportional((size-2.0).max(11.0)));
         style.text_styles.insert(egui::TextStyle::Monospace,egui::FontId::monospace(self.settings.font_size));
         ctx.set_style(style);
     }
@@ -378,6 +385,8 @@ impl Ide {
             Action::Archive=>{self.shell.panel=Panel::Archive;Ok(())}
             Action::Bench=>{self.shell.panel=Panel::Bench;Ok(())}
             Action::GuidedLab=>{self.shell.panel=Panel::GuidedLab;Ok(())}
+            Action::GettingStarted=>{self.shell.panel=Panel::Workspace;self.home=true;self.book=None;self.start.page=start_center::Page::Welcome;Ok(())}
+            Action::GoTo=>{if self.active_doc().is_some(){self.shell.panel=Panel::Workspace;self.home=false;self.book=None;self.show_hex=false;self.show_listing=false;self.go_to=Some(String::new());Ok(())}else{Err(loc(tr,"Open a source first","Önce bir kaynak aç").into())}}
             Action::AvrUpload=>{self.shell.upload_open=true;Ok(())}
             Action::Check=>{self.update_check(true);if let Some(c)=self.check.clone(){self.log(c.message,!c.ok);}Ok(())}
             Action::Format=>{if let Some(d)=self.docs.get_mut(self.active){let f=d.text.lines().map(|l|l.trim_end()).collect::<Vec<_>>().join("\n")+"\n";d.text=f;self.invalidate();}Ok(())}
@@ -409,6 +418,7 @@ impl Ide {
                 ui.menu_button(t("Edit","Düzenle"),|ui|{
                     if ui.button(t("Trim trailing spaces","Satır sonu boşluklarını temizle")).clicked(){action=Some(Action::Format);ui.close_menu();}
                     if ui.button(t("Find / Replace    Ctrl+F","Bul / Değiştir    Ctrl+F")).clicked(){action=Some(Action::Find);ui.close_menu();}
+                    if ui.button(t("Go to line / column    Ctrl+G","Satır / sütuna git    Ctrl+G")).clicked(){action=Some(Action::GoTo);ui.close_menu();}
                     ui.label(t("Undo / redo: Ctrl+Z / Ctrl+Y","Geri al / ileri al: Ctrl+Z / Ctrl+Y"));
                 });
                 ui.menu_button(t("View","Görünüm"),|ui|{
@@ -435,7 +445,7 @@ impl Ide {
                 ui.menu_button(t("Help","Yardım"),|ui|{
                     if ui.button(t("Updates","Güncellemeler")).clicked(){action=Some(Action::Updates);ui.close_menu();}
                     if ui.button(t("Release archive","Sürüm güncelleme arşivi")).clicked(){action=Some(Action::Archive);ui.close_menu();}
-                    for (label,a) in [(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Guided Lab Pack","Rehberli deney paketi"),Action::GuidedLab),(t("About RS Code","RS Code hakkında"),Action::About)]{
+                    for (label,a) in [(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Guided Lab Pack","Rehberli deney paketi"),Action::GuidedLab),(t("Getting started","İlk kullanım rehberi"),Action::GettingStarted),(t("About RS Code","RS Code hakkında"),Action::About)]{
                         if ui.button(label).clicked(){action=Some(a);ui.close_menu();}
                     }
                 });
@@ -829,7 +839,7 @@ impl Ide {
         egui::Window::new(t("Command palette","Komut paleti")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,[0.0,85.0]).default_width(470.0).show(ctx,|ui|{
             let r=ui.add(egui::TextEdit::singleline(&mut self.command_query).hint_text(t("Type a command...","Komut yaz...")).desired_width(f32::INFINITY));
             if self.command_query.is_empty() && !r.has_focus(){r.request_focus();}
-            let commands=[(t("New project","Yeni proje"),Action::NewProject),(t("Open project","Proje aç"),Action::OpenProject),(t("New source","Yeni kaynak"),Action::NewFile),(t("Open source","Kaynak aç"),Action::OpenFile),(t("Save","Kaydet"),Action::Save),(t("Save all","Tümünü kaydet"),Action::SaveAll),(t("Build project F5","Projeyi derle F5"),Action::BuildProject),(t("Build file F7","Dosyayı derle F7"),Action::Build),(t("Export HEX","HEX dışa aktar"),Action::Export),(t("Hardware Designer","Donanım Tasarımcısı"),Action::Hardware),(t("Proteus Bridge","Proteus Köprüsü"),Action::Proteus),(t("Open output folder","Çıktı klasörünü aç"),Action::OpenOutput),(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Focus mode F11","Odak modu F11"),Action::Focus),(t("Change language","Dili değiştir"),Action::ToggleLanguage),(t("Product Doctor","Ürün teşhis merkezi"),Action::Doctor),(t("Release archive","Sürüm güncelleme arşivi"),Action::Archive),(t("PIC Bench Studio","PIC fiziksel deney stüdyosu"),Action::Bench),(t("Guided Lab Pack","Rehberli deney paketi"),Action::GuidedLab),(t("Home","Başlangıç"),Action::Home)];
+            let commands=[(t("New project","Yeni proje"),Action::NewProject),(t("Open project","Proje aç"),Action::OpenProject),(t("New source","Yeni kaynak"),Action::NewFile),(t("Open source","Kaynak aç"),Action::OpenFile),(t("Save","Kaydet"),Action::Save),(t("Save all","Tümünü kaydet"),Action::SaveAll),(t("Build project F5","Projeyi derle F5"),Action::BuildProject),(t("Build file F7","Dosyayı derle F7"),Action::Build),(t("Export HEX","HEX dışa aktar"),Action::Export),(t("Hardware Designer","Donanım Tasarımcısı"),Action::Hardware),(t("Proteus Bridge","Proteus Köprüsü"),Action::Proteus),(t("Open output folder","Çıktı klasörünü aç"),Action::OpenOutput),(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Focus mode F11","Odak modu F11"),Action::Focus),(t("Change language","Dili değiştir"),Action::ToggleLanguage),(t("Product Doctor","Ürün teşhis merkezi"),Action::Doctor),(t("Release archive","Sürüm güncelleme arşivi"),Action::Archive),(t("PIC Bench Studio","PIC fiziksel deney stüdyosu"),Action::Bench),(t("Guided Lab Pack","Rehberli deney paketi"),Action::GuidedLab),(t("Go to line Ctrl+G","Satıra git Ctrl+G"),Action::GoTo),(t("Getting started","İlk kullanım rehberi"),Action::GettingStarted),(t("Home","Başlangıç"),Action::Home)];
             let q=self.command_query.to_lowercase();
             let matches:Vec<_>=commands.into_iter().filter(|(label,_)|label.to_lowercase().contains(&q)).collect();
             if ctx.input(|i|i.key_pressed(Key::Enter)){action=matches.first().map(|x|x.1);}
@@ -843,6 +853,25 @@ impl Ide {
 
     fn tools_windows(&mut self,ctx:&egui::Context){
         let tr=self.settings.turkish;let t=|en,tr_text|loc(tr,en,tr_text);
+        if let Some(mut input)=self.go_to.take(){
+            let mut open=true;let mut apply=false;let mut cancel=false;
+            let line_count=self.active_doc().map(|d|d.text.split('\n').count()).unwrap_or(0);
+            let parsed=intelligence::parse_location(&input).filter(|(line,_)|*line<=line_count);
+            egui::Window::new(t("Go to line / column","Satır / sütuna git")).id(egui::Id::new("goto_location")).open(&mut open).collapsible(false).resizable(false).show(ctx,|ui|{
+                ui.label(format!("{}: 1–{line_count}",t("Line range","Satır aralığı")));
+                let r=ui.add(egui::TextEdit::singleline(&mut input).hint_text("124:5").desired_width(220.));
+                if input.is_empty(){r.request_focus();}
+                let valid=intelligence::parse_location(&input).filter(|(line,_)|*line<=line_count).is_some();
+                if !input.is_empty()&&!valid{ui.label(t("Enter line or line:column within the file.","Dosya aralığında satır veya satır:sütun gir."));}
+                apply=ui.add_enabled(valid,egui::Button::new(t("Go","Git"))).clicked()||valid&&ctx.input(|i|i.key_pressed(Key::Enter));
+                cancel=ui.button(t("Cancel","İptal")).clicked()||ctx.input(|i|i.key_pressed(Key::Escape));
+            });
+            if apply&&!cancel{
+                if let Some((line,col))=intelligence::parse_location(&input).filter(|(line,_)|*line<=line_count).or(parsed){
+                    self.jump_line=Some(line);self.jump_col=col;ctx.request_repaint();
+                }
+            }else if open&&!cancel{self.go_to=Some(input);}
+        }
         if self.devices_open{
             let mut open=true;
             egui::Window::new(t("Device catalog","PIC cihaz kataloğu")).open(&mut open).default_width(560.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
@@ -853,9 +882,26 @@ impl Ide {
                     for head in [t("Device","Cihaz"),"Flash","RAM","GPIO",t("Status","Durum")]{ui.strong(head);}ui.end_row();
                     for d in rustpic::DEVICES.iter().filter(|d|d.id.contains(&q)){
                         ui.label(d.id.to_uppercase());ui.label(d.flash_words.to_string());ui.label(d.ram_bytes.to_string());ui.label(d.gpio_pin());
-                        ui.label(if d.id==rustpic::TARGET{t("Probe verified","Probe doğrulandı")}else{t("Experimental","Deneysel")});ui.end_row();
+                        ui.label(t("Physical qualification pending","Fiziksel yeterlilik bekliyor"));ui.end_row();
                     }
                 });
+                ui.separator();
+                ui.heading(t("Compiler register reference","Derleyici register referansı"));
+                if let Some(d)=rustpic::device_info(&self.selected_target){
+                    ui.label(d.id.to_ascii_uppercase());
+                    ui.add(egui::TextEdit::singleline(&mut self.register_query).hint_text(t("Search SFR name","Register adı ara")));
+                    let query=self.register_query.to_ascii_uppercase();
+                    let names:Vec<_>=rustpic::REGISTER_NAMES.iter().copied().filter(|n|n.contains(&query)).collect();
+                    ui.weak(t("Mapped addresses do not imply peripheral simulation or safe values. Consult the datasheet.","Adres eşlemesi çevre birimi simülasyonu veya güvenli değer anlamına gelmez. Veri sayfasını incele."));
+                    egui::ScrollArea::vertical().id_salt("sfr_reference").max_height(190.).show(ui,|ui|{
+                        egui::Grid::new("sfr_grid").striped(true).show(ui,|ui|{
+                            for n in names{ui.monospace(n);
+                                if let Some(a)=d.register(n){ui.monospace(format!("0x{a:03X}"));ui.label(format!("Bank {}",a>>7));}
+                                else{ui.label(t("Unavailable","Kullanılamaz"));ui.label("—");}ui.end_row();
+                            }
+                        });
+                    });
+                }else{ui.weak(t("Native PIC target required.","Native PIC hedefi gerekli."));}
                 ui.separator();ui.label(t("Other PIC16 cores require separate backends; not buildable.","Diğer PIC16 çekirdekleri ayrı backend gerektirir; derlenemez."));
                 for (family,example) in [("Baseline","PIC16F54 / PIC16F57 / PIC16F59"),("Enhanced baseline","PIC16F527 / PIC16F570"),("Enhanced mid-range","PIC16F1937 / PIC16F1827 / PIC16F18446")]{ui.label(format!("{family}: {example} — {}",t("Unsupported","Desteklenmiyor")));}
                 ui.hyperlink_to(t("Microchip device families","Microchip cihaz aileleri"),"https://developerhelp.microchip.com/xwiki/bin/view/software-tools/compilers/xc8/families/");
@@ -1235,6 +1281,7 @@ impl Ide {
                     });
                     ui.separator();ui.strong(t("Editor","Editör"));
                     theme_changed|=ui.add(egui::Slider::new(&mut self.settings.font_size,10.0..=26.0).text(t("Font size","Yazı boyutu"))).changed();
+                    theme_changed|=ui.add(egui::Slider::new(&mut self.settings.ui_font_size,12.0..=22.0).text(t("Interface text size","Arayüz yazı boyutu"))).changed();
                     ui.checkbox(&mut self.settings.highlight,t("Syntax highlighting","Sözdizimi renkleri"));ui.checkbox(&mut self.settings.completion,t("PIC completion","PIC kod önerileri"));ui.checkbox(&mut self.settings.live_check,t("PIC live diagnostics","PIC canlı teşhis"));
                     ui.separator();ui.strong(t("Workspace","Çalışma alanı"));ui.checkbox(&mut self.settings.show_explorer,t("Explorer panel","Gezgin paneli"));ui.checkbox(&mut self.settings.show_console,t("Build output panel","Derleme konsolu"));
                     ui.horizontal(|ui|{ui.radio_value(&mut self.settings.turkish,true,"Türkçe");ui.radio_value(&mut self.settings.turkish,false,"English");});
@@ -1337,10 +1384,10 @@ impl eframe::App for Ide{
         else if ctx.input(|i|i.viewport().close_requested()) && !self.allow_exit && self.docs.iter().any(Doc::dirty){
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close=Some(CloseAction::Exit);
         }
-        if self.close.is_none()&&!self.new_project&&self.editing_manifest.is_none()&&!self.palette&&!self.shell.trust_open{
+        if self.close.is_none()&&!self.new_project&&self.editing_manifest.is_none()&&!self.palette&&!self.shell.trust_open&&self.go_to.is_none(){
             if ctx.input_mut(|i|i.consume_key(Modifiers::COMMAND,Key::Comma)){self.action(Action::Preferences);}
             if ctx.input_mut(|i|i.consume_key(Modifiers::COMMAND.plus(Modifiers::SHIFT),Key::P)){self.palette=true;self.command_query.clear();}
-            for (mods,key,action) in [(Modifiers::COMMAND,Key::N,Action::NewFile),(Modifiers::COMMAND,Key::O,Action::OpenFile),(Modifiers::COMMAND,Key::S,Action::Save),(Modifiers::COMMAND,Key::F,Action::Find),(Modifiers::NONE,Key::F7,Action::Build),(Modifiers::NONE,Key::F5,Action::BuildProject),(Modifiers::NONE,Key::F11,Action::Focus)]{
+            for (mods,key,action) in [(Modifiers::COMMAND,Key::N,Action::NewFile),(Modifiers::COMMAND,Key::O,Action::OpenFile),(Modifiers::COMMAND,Key::S,Action::Save),(Modifiers::COMMAND,Key::F,Action::Find),(Modifiers::COMMAND,Key::G,Action::GoTo),(Modifiers::NONE,Key::F7,Action::Build),(Modifiers::NONE,Key::F5,Action::BuildProject),(Modifiers::NONE,Key::F11,Action::Focus)]{
                 if ctx.input_mut(|i|i.consume_key(mods,key)){self.action(action);}
             }
         }

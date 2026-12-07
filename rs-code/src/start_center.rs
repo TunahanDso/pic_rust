@@ -2,12 +2,13 @@ use crate::{loc, Action, Ide, ACCENT, IDE_VERSION};
 use eframe::egui::{self, Color32, RichText};
 
 #[derive(Default,PartialEq,Clone,Copy)]
-pub(super) enum Page { #[default] Projects, Account, Notes }
+pub(super) enum Page { #[default] Projects, Welcome, Account, Notes }
 
 #[derive(Default)]
 pub(super) struct Start {
     pub page: Page,
     filter: String,
+    sample_result: Option<Result<usize,String>>,
     #[cfg(windows)]
     previous: Option<Option<std::path::PathBuf>>,
 }
@@ -18,6 +19,7 @@ impl Ide {
         let mut action = None;
         let mut open = None;
         let mut recover=None;
+        let mut theme_changed=false;
         egui::SidePanel::left("start_navigation")
             .exact_width(208.)
             .resizable(false)
@@ -28,6 +30,7 @@ impl Ide {
                 ui.label(RichText::new("RS Code").size(20.));
                 ui.add_space(32.);
                 ui.selectable_value(&mut self.start.page, Page::Projects, t("Projects", "Projeler"));
+                ui.selectable_value(&mut self.start.page, Page::Welcome, t("Getting started","İlk kullanım"));
                 ui.selectable_value(
                     &mut self.start.page,
                     Page::Account,
@@ -59,6 +62,48 @@ impl Ide {
         egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).inner_margin(28)).show(ctx,|ui|{
           egui::ScrollArea::vertical().show(ui,|ui|{
             ui.add_space(12.);
+            if self.start.page==Page::Welcome {
+                ui.label(RichText::new(t("Welcome to Tunix RS Code","Tunix RS Code'a hoş geldin")).size(28.).strong());
+                ui.label(t("Embedded development, experiments and device tools in one local workspace.","Gömülü geliştirme, deneyler ve cihaz araçları tek yerel çalışma alanında."));
+                ui.label(format!("RS Code {IDE_VERSION} · RustPIC {}",rustpic::VERSION));
+                ui.add_space(12.);
+                ui.group(|ui|{
+                    ui.heading(t("1. Make it yours","1. Çalışma alanını kişiselleştir"));
+                    ui.horizontal_wrapped(|ui|{ui.radio_value(&mut self.settings.turkish,true,"Türkçe");ui.radio_value(&mut self.settings.turkish,false,"English");});
+                    ui.horizontal_wrapped(|ui|{
+                        for theme in [crate::Theme::Tunix,crate::Theme::Light,crate::Theme::Dark,crate::Theme::HighContrast]{
+                            theme_changed|=ui.selectable_value(&mut self.settings.theme,theme,theme.name()).changed();
+                        }
+                    });
+                    theme_changed|=ui.add(egui::Slider::new(&mut self.settings.ui_font_size,12.0..=22.0).text(t("Interface text size","Arayüz yazı boyutu"))).changed();
+                });
+                ui.add_space(8.);
+                ui.group(|ui|{
+                    ui.heading(t("2. Try a safe offline build","2. Güvenli çevrimdışı derlemeyi dene"));
+                    ui.label(t("Compile bundled PIC16F887 blink in memory. No project, device, disk write or external compiler.","Gömülü PIC16F887 LED örneğini bellekte derle. Proje, cihaz, diske yazma veya harici derleyici yok."));
+                    if ui.button(t("Compile blink sample","LED örneğini derle")).clicked(){
+                        self.start.sample_result=Some(rustpic::build(crate::BLINK,rustpic::TARGET,rustpic::CLOCK_HZ).map(|b|b.words));
+                    }
+                    match &self.start.sample_result{
+                        Some(Ok(words))=>{ui.label(format!("{}: {words} {}",t("Build succeeded","Derleme başarılı"),t("words","sözcük")));},
+                        Some(Err(e))=>{ui.colored_label(ui.visuals().error_fg_color,e);},
+                        None=>{},
+                    }
+                    ui.weak(t("RustPIC supports a restricted Rust dialect; build success is not hardware validation.","RustPIC sınırlı Rust lehçesi destekler; derleme başarısı donanım doğrulaması değildir."));
+                });
+                ui.add_space(8.);
+                ui.group(|ui|{
+                    ui.heading(t("3. Choose your next step","3. Sonraki adımını seç"));
+                    ui.horizontal_wrapped(|ui|{
+                        for (label,a) in [(t("New project","Yeni proje"),Action::NewProject),(t("Guided labs","Rehberli deneyler"),Action::GuidedLab),(t("Product Doctor","Teşhis merkezi"),Action::Doctor)]{
+                            if ui.button(label).clicked(){action=Some(a);}
+                        }
+                    });
+                    ui.label(t("Ctrl+Shift+P commands · Ctrl+G line/column · F7 file build · F5 project build · Ctrl+S save","Ctrl+Shift+P komutlar · Ctrl+G satır/sütun · F7 dosya derle · F5 proje derle · Ctrl+S kaydet"));
+                });
+                if ui.button(t("Continue to projects / recovery","Projelere / kurtarmaya devam et")).clicked(){self.start.page=Page::Projects;}
+                return;
+            }
             if self.start.page==Page::Notes {
                 ui.heading(t("Release notes","Sürüm notları"));
                 #[cfg(windows)]
@@ -119,6 +164,7 @@ impl Ide {
             if self.logs.last().is_some_and(|x|x.1){ui.colored_label(ui.visuals().error_fg_color,&self.last_status);}
           });
         });
+        if theme_changed{self.apply_theme(ctx);}
         if let Some(path)=recover {
             let result=self.recovery.as_ref().ok_or_else(||std::io::Error::other("Recovery unavailable")).and_then(|r|r.restore(&path,&self.docs));
             match result {

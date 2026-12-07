@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-alpha.34 [candidate]
+
+- Added first-run Getting Started page with language/theme controls, offline in-memory blink build, shortcut guide and project/lab/doctor entry points; recovery takes precedence on launch.
+- Added persistent interface text size 12–22 pt, independent editor size; existing high-contrast theme available in onboarding.
+- Added Ctrl+G / Edit menu / command palette line:column navigation, input validation and explicit scroll-to-caret from alpha.33.1.
+- Added searchable per-target compiler SFR reference with address, bank and unavailable state; corrected misleading physical qualification label in device catalog.
+- Added navigation input regression test and bilingual documentation. Includes alpha.33.1 field-report fixes; exact candidate CI and manual GUI accessibility acceptance pending.
+
 ## 5.0.0-alpha.33.1 [candidate]
 
 - Field report hotfix: added 15 named F88x SFRs from Microchip DS40001291H figures 2-4–2-6, including CM1CON0/CM2CON0/CM2CON1, UART, pull-up and PWM registers; legacy profiles remain gated.

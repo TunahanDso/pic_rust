@@ -1,0 +1,9 @@
+# First Run & Accessibility — alpha.34 candidate
+
+Fresh settings with no recovery sessions start at Getting Started. Existing users can reopen it from Start navigation, Help or command palette. No account, network, installation or physical device access is needed. Select language, one of the starter themes (including High Contrast), and interface text size 12–22 pt. Editor font size remains separate in Settings. The optional blink check builds the bundled native PIC16F887 sample in memory and displays result/word count; no project is created or device programmed. Recovery takes priority on startup when old sessions exist. The full Projects page remains available.
+
+Ctrl+G (or Edit / command palette) accepts a positive line or line:column within the current file. Columns beyond the line are clamped. Escape cancels. Uses the same Unicode character and explicit scroll-to-caret mechanism as the diagnostic button. Device catalog shows register names from the current native compiler profile, bank/address and unsupported state. It does not replace datasheets or validate peripheral behavior.
+
+TR: İlk kullanım rehberinden dil, tema ve arayüz boyutunu seç; örnek LED kodunu bellekte derle. Proje/donanım işlemi yapılmaz. Ctrl+G ile 124 veya 124:5 gibi konuma git. Cihaz kataloğunda register ara; bank ve adres görünür. Fiziksel yeterlilik henüz kanıtlanmadı.
+
+Acceptance: clean install, upgrade with existing settings, recovery-first launch, both languages, 850×560 and larger window, keyboard Tab/Enter/Esc and Ctrl+G on a 441-line file, high-contrast and larger font, correct register search and copy/paste error feedback. Native widgets provide keyboard interaction; no full screen-reader, WCAG or accessibility certification claim. Manual GUI and external learner acceptance pending. No auto-update, device programming or changes to programmer interlocks.

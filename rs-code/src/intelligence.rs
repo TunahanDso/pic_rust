@@ -138,3 +138,16 @@ mod navigation_tests{
  #[test]fn register_case_fix_and_guidance(){let s="fn main(){write_reg(cm1con0,0);loop{}}";let (_,f)=quick_fix(s,"pic16f887").unwrap();assert!(f.contains("CM1CON0"));assert!(check(&f,"pic16f887").ok);
  let s="fn main(){write_reg(CM1CON0,0);}";assert!(quick_fix(s,"pic16f877a").is_none());assert!(fix_guidance(s,"pic16f877a",true).contains("CM1CON0"));}
 }
+
+pub fn parse_location(text:&str)->Option<(usize,usize)>{
+ let (l,c)=text.trim().split_once(':').unwrap_or((text.trim(),"1"));
+ let line=l.trim().parse::<usize>().ok()?;let col=c.trim().parse::<usize>().ok()?;
+ (line>0&&col>0).then_some((line,col))
+}
+#[cfg(test)]
+#[test]
+fn go_to_input_validation(){
+ assert_eq!(parse_location("124:5"),Some((124,5)));
+ assert_eq!(parse_location(" 124 "),Some((124,1)));
+ for s in ["","0","3:0","-1","3:4:5","abc","99999999999999999999999999999999"]{assert_eq!(parse_location(s),None);}
+}

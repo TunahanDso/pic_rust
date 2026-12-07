@@ -1,5 +1,13 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.34 [candidate]
+
+- İlk kullanım sayfası: dil/tema, çevrimdışı bellekte LED derleme, kısayollar ve proje/deney/teşhis bağlantıları; açılışta kurtarma önceliklidir.
+- Editör boyutundan bağımsız kalıcı 12–22 pt arayüz yazı boyutu; ilk kullanımda yüksek kontrast tema seçilebilir.
+- Ctrl+G / Düzenle menüsü / komut paletinden satır:sütun navigasyonu, giriş doğrulaması ve alpha.33.1 kaydırma düzeltmesi.
+- Hedefe özel aranabilir derleyici SFR referansı: adres, bank ve kullanılamaz durumu; cihaz kataloğundaki yanıltıcı fiziksel yeterlilik etiketi düzeltildi.
+- Navigasyon girdi regresyon testi ve çift dilli belge. Alpha.33.1 saha düzeltmeleri dahil; aday CI ve manuel arayüz/erişilebilirlik kabulü bekliyor.
+
 ## 5.0.0-alpha.33.1 [candidate]
 
 - Saha hatası düzeltmesi: Microchip DS40001291H şekil 2-4–2-6 üzerinden CM1CON0/CM2CON0/CM2CON1, UART, pull-up ve PWM dahil 15 F88x register adı eklendi; eski hedefler ayrı tutuldu.
