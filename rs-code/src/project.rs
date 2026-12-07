@@ -85,7 +85,7 @@ impl Project {
     }
     pub fn open(path: &Path) -> R<Self> {
         let path = io(path.canonicalize())?;
-        let manifest: Manifest = serde_json::from_str(&io(fs::read_to_string(&path))?).map_err(|e| e.to_string())?;
+        let manifest: Manifest = serde_json::from_str(&io(crate::safe_io::read_text(&path,crate::safe_io::MANIFEST_LIMIT))?).map_err(|e| e.to_string())?;
         manifest.validate()?;
         let p = Self {path,manifest};
         p.compilation_files()?;
@@ -96,7 +96,7 @@ impl Project {
         self.manifest.validate()?;
         self.compilation_files()?;
         let json = serde_json::to_string_pretty(&self.manifest).map_err(|e| e.to_string())?;
-        io(fs::write(&self.path, json + "\n"))
+        io(crate::safe_io::write(&self.path,(json+"\n").as_bytes(),None,crate::safe_io::MANIFEST_LIMIT))
     }
     pub fn create(parent: &Path, name: &str, source: &str) -> R<Self> { Self::create_target(parent,name,source,rustpic::TARGET) }
     /// Files created immediately; the HEX is intentionally not fabricated before F5.

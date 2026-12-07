@@ -120,16 +120,15 @@ impl Ide {
           });
         });
         if let Some(path)=recover {
-            let result=(||->std::io::Result<()>{
-                let _lock=crate::recovery::Recovery::claim(&path)?;
-                let snapshot=path.join("drafts.json");
-                let drafts:Vec<crate::recovery::Draft>=serde_json::from_reader(std::fs::File::open(&snapshot)?)?;
-                for draft in drafts{self.add_doc(None,draft.text,String::new());self.log(format!("{} · {}",t("Restored","Kurtarıldı"),draft.name),false);}
-                self.invalidate();
-                if let Some(r)=&self.recovery{r.write(&self.docs,false)?;std::fs::remove_file(snapshot)?;}
-                Ok(())
-            })();
-            if let Err(e)=result{self.log(e.to_string(),true);}else{self.recovery_choices.retain(|p|p!=&path);}
+            let result=self.recovery.as_ref().ok_or_else(||std::io::Error::other("Recovery unavailable")).and_then(|r|r.restore(&path,&self.docs));
+            match result {
+                Err(e)=>self.log(e.to_string(),true),
+                Ok((drafts,removed))=>{
+                    for draft in drafts{self.add_doc(None,draft.text,String::new());self.log(format!("{} · {}",t("Restored","Kurtarıldı"),draft.name),false);}
+                    self.invalidate();self.recovery_choices.retain(|p|p!=&path);
+                    if !removed{self.log(t("Recovered and staged; original snapshot could not be removed. It may appear again next launch.","Kurtarıldı ve güvenli kayıt oluşturuldu; eski kayıt silinemedi. Sonraki açılışta yeniden görünebilir."),true);}
+                }
+            }
         }
         if let Some(path) = open {
             if let Err(e) = self.load_project(&path) {

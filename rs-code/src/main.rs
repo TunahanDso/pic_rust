@@ -14,6 +14,7 @@ mod external_trace;
 mod proteus_link;
 mod lab;
 mod recovery;
+mod safe_io;
 mod icons;
 #[cfg(test)] mod inspector_tests;
 use icons::{button as tool, Icon};
@@ -112,13 +113,14 @@ impl Ide {
         settings.extensions.retain(|e|e.id!="tunix-core"&&e.validate().is_ok());
         let turkish=settings.turkish;
         let (pages,page_errors)=learn::load();
-        let recovery=recovery::Recovery::open().ok();
+        let (recovery,recovery_error)=match recovery::Recovery::open(){Ok(r)=>(Some(r),None),Err(e)=>(None,Some(e.to_string()))};
         let recovery_choices=recovery.as_ref().map(|r|r.available()).unwrap_or_default();
         let mut app=Self{recovery,recovery_choices,pages,page_errors,lab:Default::default(),start:Default::default(),settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
             logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
             last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,new_target:rustpic::TARGET.into(),new_project_parent:None,new_project_error:None,
             editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),hardware:hardware::View::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
         app.apply_theme(&cc.egui_ctx);
+        if let Some(e)=recovery_error{app.log(format!("{}: {e}",loc(turkish,"Crash recovery unavailable","Çökme kurtarması kullanılamıyor")),true);}
         if let Some(arg)=std::env::args_os().nth(1){
             let path=PathBuf::from(arg);
             let result=if path.extension().and_then(|e|e.to_str())==Some("trs"){app.load_project(&path)}else{app.open_doc(&path).map(|_|())};
@@ -186,8 +188,7 @@ impl Ide {
     fn active_doc(&self)->Option<&Doc>{self.docs.get(self.active)}
     fn read_source(path:&Path)->R<String>{
         if path.extension().and_then(|x|x.to_str())!=Some("rs"){return Err("Select a .rs source file".into());}
-        if io(fs::metadata(path))?.len()>1_000_000{return Err("Source exceeds 1 MB editor limit".into());}
-        io(fs::read_to_string(path))
+        io(safe_io::read_text(path,safe_io::SOURCE_LIMIT))
     }
     fn open_doc(&mut self,path:&Path)->R<usize>{
         let path=io(path.canonicalize())?;
@@ -225,7 +226,9 @@ impl Ide {
             let actual=io(path.canonicalize())?;
             if self.docs.iter().enumerate().any(|(j,d)|j!=i&&d.path.as_ref()==Some(&actual)){return Err("That file is already open in another tab".into());}
         }
-        io(fs::write(&path,&self.docs[i].text))?;
+        let same_path=self.docs[i].path.as_ref().is_some_and(|old|old==&path||path.canonicalize().ok().as_ref()==Some(old));
+        let expected=if same_path{Some(self.docs[i].saved.as_bytes())}else{None};
+        io(safe_io::write(&path,self.docs[i].text.as_bytes(),expected,safe_io::SOURCE_LIMIT))?;
         let actual=io(path.canonicalize())?;
         self.docs[i].path=Some(actual.clone());self.docs[i].saved=self.docs[i].text.clone();
         self.log(format!("{}: {}",loc(self.settings.turkish,"Saved","Kaydedildi"),actual.display()),false);self.refresh();Ok(true)
@@ -289,7 +292,7 @@ impl Ide {
         let build=rustpic::build(&source,&target,clock)?;
         let elapsed_ms=now.elapsed().as_millis();
         let output=if let Some(p)=project{
-            let output=p.output()?;io(fs::write(&output,&build.hex))?;Some(output)
+            let output=p.output()?;io(safe_io::write(&output,build.hex.as_bytes(),None,1_000_000))?;Some(output)
         }else{None};
         self.log(format!("{}: {} / {} {} | {} ms | {} HEX B",loc(self.settings.turkish,"SUCCESS","BAŞARILI"),build.words,build.page_limit,loc(self.settings.turkish,"words","sözcük"),elapsed_ms,build.hex.len()),false);
         if let Some(p)=&output{self.log(format!("HEX: {}",p.display()),false);}
@@ -308,7 +311,7 @@ impl Ide {
         let Some(mut path)=self.file_dialog().add_filter("Intel HEX",&["hex"]).set_file_name(format!("{}.hex",a.name)).save_file() else{return Ok(());};
         if path.extension().is_none(){path.set_extension("hex");}
         if path.extension().and_then(|e|e.to_str())!=Some("hex"){return Err("Export with .hex extension".into());}
-        io(fs::write(&path,&a.build.hex))?;
+        io(safe_io::write(&path,a.build.hex.as_bytes(),None,1_000_000))?;
         if let Some(a)=&mut self.artifact{a.output=Some(path.clone());}
         self.log(format!("{}: {}",loc(self.settings.turkish,"Exported","Dışa aktarıldı"),path.display()),false);Ok(())
     }
