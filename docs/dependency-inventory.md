@@ -12,3 +12,5 @@ No repository license was identified at alpha.27; public visibility is not a lic
 | encyclopedia, diagrams, examples, assets | docs / examples / rs-code | author/source and third-party content/asset rights; no private course materials without permission |
 
 Release checklist: run cargo metadata --format-version 1 against root and rs-code manifests in actual runner, retain exact resolved package IDs/licenses and lockfile hashes; review unknown/copyleft/custom licenses with qualified counsel; generate notices/SBOM and scan vulnerabilities; record external tool redistribution boundaries; obtain owner approval for product license. This inventory is not a legal opinion, full SBOM, or permission to distribute.
+
+Beta.1 preview CI now bundles a sanitized resolved Cargo package inventory (name/version/license/source kind and license-file presence) plus generated lockfile SHA-256. This does not include every notice, non-Cargo component, dependency graph or a complete SPDX/CycloneDX SBOM. Rights review and lockfile pinning remain release blockers.

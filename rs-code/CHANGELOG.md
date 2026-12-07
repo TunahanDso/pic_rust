@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-beta.1 [candidate]
+
+- Added Windows/Linux portable preview package builder with deterministic archive metadata, per-file SHA-256 manifest, source commit, version, platform and outer archive checksum; CI reopens and verifies every entry.
+- Bundled both changelogs and sanitized resolved Cargo dependency inventory with lockfile hash; not a complete SBOM or license clearance.
+- New launcher installs require a matching EXE manifest and validate cached manifested EXEs before selection; strict digest and duplicate-entry checks. Legacy caches remain compatible and unverified; local manifests are not publisher signatures.
+- Added Python archive tests and Go launcher integrity tests; IDE update checker validates complete SHA-256 format.
+- No signed installer, signed release, committed lockfile, commercial publication or guaranteed reproducible executable yet. Candidate CI/manual acceptance pending.
+
 ## 5.0.0-alpha.34 [candidate]
 
 - Added first-run Getting Started page with language/theme controls, offline in-memory blink build, shortcut guide and project/lab/doctor entry points; recovery takes precedence on launch.

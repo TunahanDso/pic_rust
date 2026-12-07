@@ -12,6 +12,11 @@ jobs:
         run: cargo test --manifest-path rs-code/Cargo.toml
       - name: Build native desktop EXE
         run: cargo build --release --manifest-path rs-code/Cargo.toml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package tests
+        run: python scripts/test_package_preview.py
       - name: Package portable application
         shell: pwsh
         run: |
@@ -22,11 +27,18 @@ jobs:
           Copy-Item docs/encyclopedia dist/docs/encyclopedia -Recurse
           $version = (cargo metadata --no-deps --format-version 1 --manifest-path rs-code/Cargo.toml | ConvertFrom-Json).packages[0].version
           "RS_CODE_VERSION=$version" >> $env:GITHUB_ENV
-          Compress-Archive -Path dist/* -DestinationPath "RSCode-v$version-windows.zip" -Force
+          Copy-Item rs-code/CHANGELOG*.md dist/
+          cargo metadata --format-version 1 --manifest-path rs-code/Cargo.toml | Set-Content -Encoding utf8 metadata.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/package_preview.py --stage dist --metadata metadata.json --lock rs-code/Cargo.lock --version "$version" --commit "$env:GITHUB_SHA" --platform windows-x86_64 --output "RSCode-v$version-windows.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: RSCode-v${{ env.RS_CODE_VERSION }}-windows
-          path: RSCode-v${{ env.RS_CODE_VERSION }}-windows.zip
+          path: |
+            RSCode-v${{ env.RS_CODE_VERSION }}-windows.zip
+            RSCode-v${{ env.RS_CODE_VERSION }}-windows.zip.sha256
+          if-no-files-found: error
       - uses: actions/setup-go@v5
         with:
           go-version: stable

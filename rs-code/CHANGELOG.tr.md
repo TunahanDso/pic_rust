@@ -1,5 +1,13 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.1 [candidate]
+
+- Windows/Linux taşınabilir önizleme paketi: sabit arşiv metaverisi, dosya bazlı SHA-256 manifesti, kaynak commit'i, sürüm, platform ve arşiv özeti; CI arşivi yeniden açıp tüm girdileri doğrular.
+- Çift dilli sürüm arşivi ve dosya yollarından arındırılmış çözülmüş Cargo bağımlılık envanteri, lockfile özetiyle paketlenir; tam SBOM veya lisans onayı değildir.
+- Yeni launcher kurulumları eşleşen EXE manifesti gerektirir; manifestli önbellek EXE'leri seçim öncesi denetlenir. Özet biçimi ve yinelenen arşiv girdileri denetlenir. Eski önbellekler uyumlu fakat doğrulanmamıştır; yerel manifest yayıncı imzası değildir.
+- Python paket ve Go launcher bütünlük testleri eklendi; IDE güncelleme denetleyicisi tam SHA-256 biçimini doğrular.
+- İmzalı installer, imzalı sürüm, repoda sabitlenmiş lockfile, ticari yayın veya tekrarlanabilir EXE garantisi henüz yoktur. Aday CI ve manuel kabul bekliyor.
+
 ## 5.0.0-alpha.34 [candidate]
 
 - İlk kullanım sayfası: dil/tema, çevrimdışı bellekte LED derleme, kısayollar ve proje/deney/teşhis bağlantıları; açılışta kurtarma önceliklidir.

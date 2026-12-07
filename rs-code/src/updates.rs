@@ -54,7 +54,7 @@ fn eligible(run: &Run) -> bool {
 // Match the launcher's first usable Windows artifact from successful push runs.
 fn artifact_info(run: &Run, artifact: &Artifact, current: &str) -> Option<Info> {
     if !eligible(run) || artifact.expired
-        || !artifact.digest.as_deref().is_some_and(|d| d.starts_with("sha256:")) {
+        || !artifact.digest.as_deref().is_some_and(|d| d.strip_prefix("sha256:").is_some_and(|h|h.len()==64&&h.bytes().all(|b|b.is_ascii_hexdigit()))) {
         return None;
     }
     let version = artifact.name.strip_prefix("RSCode-v")?.strip_suffix("-windows")?;
@@ -115,7 +115,7 @@ mod tests {
         let mut run = Run { id: 8, head_branch: "feature/device-lab-encyclopedia".into(),
             event: "push".into(), conclusion: Some("success".into()) };
         let mut artifact = Artifact { id: 9, name: "RSCode-v5.0.0-alpha.22-windows".into(),
-            expired: false, digest: Some("sha256:test".into()) };
+            expired: false, digest: Some(format!("sha256:{}", "a".repeat(64))) };
         let info = artifact_info(&run, &artifact, "5.0.0-alpha.21").unwrap();
         assert!(info.available);
         assert!(info.url.ends_with("/runs/8/artifacts/9"));
