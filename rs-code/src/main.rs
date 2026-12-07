@@ -62,9 +62,9 @@ struct Settings { theme:Theme,font_size:f32,recent:Vec<PathBuf>,highlight:bool,t
 impl Default for Settings {
     fn default()->Self{Self{theme:Theme::Tunix,font_size:15.0,recent:Vec::new(),highlight:true,turkish:true,focus:false,live_check:true,completion:true,extensions:Vec::new(),disabled_extensions:Vec::new(),show_explorer:true,show_console:true,preview_updates:true,program_history:Vec::new()}}
 }
-struct Doc { id:u64,path:Option<PathBuf>,text:String,saved:String }
+struct Doc { id:u64,path:Option<PathBuf>,text:String,saved:String,recovered:bool }
 impl Doc {
-    fn dirty(&self)->bool{self.text!=self.saved || self.path.is_none()&&!self.text.is_empty()}
+    fn dirty(&self)->bool{self.recovered || self.text!=self.saved || self.path.is_none()&&!self.text.is_empty()}
     fn name(&self)->String{self.path.as_ref().and_then(|p|p.file_name()).map(|x|x.to_string_lossy().into_owned()).unwrap_or_else(||format!("untitled-{}.rs",self.id))}
 }
 struct Artifact { build:rustpic::Build, name:String, elapsed_ms:u128, output:Option<PathBuf>, hardware:Option<hardware::Board>, project_path:Option<PathBuf> }
@@ -183,7 +183,7 @@ impl Ide {
     fn invalidate(&mut self){self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.last_edit=Instant::now();}
     fn add_doc(&mut self,path:Option<PathBuf>,text:String,saved:String)->usize{
         let id=self.next_id;self.next_id+=1;
-        self.shell.panel=Panel::Workspace;self.home=false;self.book=None;self.caret=0;self.complete=false;self.docs.push(Doc{id,path,text,saved});self.active=self.docs.len()-1;self.active
+        self.shell.panel=Panel::Workspace;self.home=false;self.book=None;self.caret=0;self.complete=false;self.docs.push(Doc{id,path,text,saved,recovered:false});self.active=self.docs.len()-1;self.active
     }
     fn active_doc(&self)->Option<&Doc>{self.docs.get(self.active)}
     fn read_source(path:&Path)->R<String>{
@@ -230,7 +230,7 @@ impl Ide {
         let expected=if same_path{Some(self.docs[i].saved.as_bytes())}else{None};
         io(safe_io::write(&path,self.docs[i].text.as_bytes(),expected,safe_io::SOURCE_LIMIT))?;
         let actual=io(path.canonicalize())?;
-        self.docs[i].path=Some(actual.clone());self.docs[i].saved=self.docs[i].text.clone();
+        self.docs[i].path=Some(actual.clone());self.docs[i].saved=self.docs[i].text.clone();self.docs[i].recovered=false;
         self.log(format!("{}: {}",loc(self.settings.turkish,"Saved","Kaydedildi"),actual.display()),false);self.refresh();Ok(true)
     }
     fn save_all(&mut self)->R<bool>{

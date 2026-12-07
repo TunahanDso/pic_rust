@@ -131,6 +131,10 @@ mod tests{
     assert_eq!(decode(&new.dir.join("drafts.json")).unwrap()[0].text,"old");}
  #[test]fn corrupt_original_kept(){let t=tempfile::tempdir().unwrap();let old=Recovery::open_in(t.path()).unwrap();let p=old.dir.clone();fs::write(p.join("drafts.json"),b"bad").unwrap();drop(old);
     let new=Recovery::open_in(t.path()).unwrap();assert!(new.restore(&p,&[]).is_err());assert_eq!(fs::read(p.join("drafts.json")).unwrap(),b"bad");}
+ #[test]fn recovered_empty_source_remains_dirty_and_snapshotted(){
+    let d=super::super::Doc{id:1,path:None,text:String::new(),saved:String::new(),recovered:true};
+    assert!(d.dirty());let drafts=collect(&[d]).unwrap();assert_eq!(drafts.len(),1);assert!(drafts[0].text.is_empty());
+ }
  #[test]fn bounds_and_unknown_fields(){assert!(encode(&(0..129).map(|_|draft("x")).collect::<Vec<_>>()).is_err());
     let t=tempfile::tempdir().unwrap();let p=t.path().join("drafts.json");fs::write(&p,br#"[{"name":"x","text":"x","path":"evil"}]"#).unwrap();assert!(decode(&p).is_err());}
 }

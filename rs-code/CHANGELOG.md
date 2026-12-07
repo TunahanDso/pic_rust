@@ -5,7 +5,8 @@
 - Added bounded regular-file reads and same-directory staged/synced writes for source, project manifest and native PIC HEX. New files use no-clobber persistence.
 - Normal source save checks last saved content before and after staging; external changes/deletion block save, leaving editor buffer intact. Save As to a different file remains available.
 - Bounded and validated crash snapshots; restore stages the combined editor/recovery data before removing the original snapshot. Live sessions, invalid session paths and malformed records rejected; startup recovery errors visible.
-- Added 12 regression test definitions (one Unix-specific), bilingual documentation, development version and archive entries. Alpha.32 passed all four CI workflows before this change.
+- Recovered empty files remain marked unsaved until explicit save/discard, including subsequent autosaves.
+- Added 13 regression test definitions (one Unix-specific), bilingual documentation, development version and archive entries. Alpha.32 passed all four CI workflows before this change.
 - Limits: not a hostile-filesystem sandbox, no cross-process transaction guarantee, no full power-loss durability or unsaved lab/schematic recovery. Hardware interlocks unchanged; candidate CI and manual acceptance pending.
 
 ## 5.0.0-alpha.32 [candidate]

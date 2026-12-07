@@ -5,7 +5,8 @@
 - Kaynak, proje manifesti ve native PIC HEX için sınırlı normal dosya okuma, aynı dizinde geçici dosyaya yazma/senkronizasyon eklendi. Yeni dosyalarda çakışmasız kayıt kullanılır.
 - Normal kaynak kaydı, son kaydedilen içeriği geçici kayıt öncesi ve sonrasında denetler; harici değişiklik/silinme kaydı engeller, editör içeriği korunur. Başka dosyaya Farklı Kaydet kullanılabilir.
 - Çökme kayıtları sınırlandırılıp doğrulandı; kurtarma, eski kaydı silmeden önce birleşik editör/kurtarma verisini yeni oturuma yazar. Aktif oturum, geçersiz oturum yolu ve bozuk kayıt reddedilir; açılış kurtarma hataları görünür.
-- 12 regresyon testi tanımı (biri Unix'e özgü), çift dilli belge, geliştirme sürümü ve arşiv kayıtları eklendi. Alpha.32 değişiklik öncesi dört CI sürecinden geçti.
+- Kurtarılan boş dosyalar açık kayıt/vazgeçme işlemine kadar kaydedilmemiş olarak tutulur; sonraki otomatik kayıtlara dahil edilir.
+- 13 regresyon testi tanımı (biri Unix'e özgü), çift dilli belge, geliştirme sürümü ve arşiv kayıtları eklendi. Alpha.32 değişiklik öncesi dört CI sürecinden geçti.
 - Sınırlar: düşmanca dosya sistemi izolasyonu, süreçler arası tam işlem garantisi, elektrik kesintisinde kesin kalıcılık veya kaydedilmemiş deney/şema kurtarma yoktur. Donanım kilitleri değişmedi; aday CI ve manuel kabul bekliyor.
 
 ## 5.0.0-alpha.32 [candidate]

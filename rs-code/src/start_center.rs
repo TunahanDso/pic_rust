@@ -124,7 +124,7 @@ impl Ide {
             match result {
                 Err(e)=>self.log(e.to_string(),true),
                 Ok((drafts,removed))=>{
-                    for draft in drafts{self.add_doc(None,draft.text,String::new());self.log(format!("{} · {}",t("Restored","Kurtarıldı"),draft.name),false);}
+                    for draft in drafts{let i=self.add_doc(None,draft.text,String::new());self.docs[i].recovered=true;self.log(format!("{} · {}",t("Restored","Kurtarıldı"),draft.name),false);}
                     self.invalidate();self.recovery_choices.retain(|p|p!=&path);
                     if !removed{self.log(t("Recovered and staged; original snapshot could not be removed. It may appear again next launch.","Kurtarıldı ve güvenli kayıt oluşturuldu; eski kayıt silinemedi. Sonraki açılışta yeniden görünebilir."),true);}
                 }
