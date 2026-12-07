@@ -1,5 +1,20 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.29 [candidate]
+
+- Başlangıç ekranı, Yardım, Kontrol merkezi ve komut paletinde çevrimdışı aranabilir sürüm arşivi; anlamsal sıralama, mevcut derleme göstergesi, önizleme/aday filtreleri ve kopyalama. Eski notlar korundu; kayıp sürümler uydurulmadı.
+- Çift dilli arşiv tutarlılık ve sıralama testleri eklendi.
+- Dokuz PIC profili için bağımsız HEX yapı ve tekrarlanabilirlik doğrulaması: hedef başına üç kaynak senaryosu, her vaka iki derleme, sabit konfigürasyon/vektör kontrolleri, SHA-256 manifesti ve 11 olumsuz derleme vakası.
+- Python ayrıştırıcı öz testleri ve CI kanıt paketi eklendi; önceki bağımsız yürütme kontrolleri korundu.
+- Kabul bekliyor; bu kayıt yayımlanmış sürüm veya fiziksel donanım yeterliliği değildir.
+
+## 5.0.0-alpha.28 [candidate]
+
+- Rust/AVR ve Windows IPECMD için salt okunur Ürün Teşhis Merkezi, kişisel verileri azaltılmış JSON raporu, çift dilli arayüz ve dört erişim noktası eklendi.
+- Destek matrisi, bağımlılık/haklar ön envanteri, PIC bench kanıt şablonu ve altı test tanımı (platforma bağlı) eklendi.
+- 67 güncellemeli TRS-RM-001 ana yol haritası yayımlandı; README başlangıç sürümü düzeltildi.
+- Kabul bekliyor; fiziksel programlama yeterliliği iddiası yok.
+
 ## 5.0.0-alpha.27
 
 Eski Windows IPECMD başlatma yolları düzeltildi: doğrulama sonrası EXE ve çalışma dizininden genişletilmiş yol öneki kaldırılır; 0xC0000005 açıkça teşhis edilir. Yerel yardım başarısızsa yalnızca aynı kurulumun IPECMD JAR ve paketlenmiş Java çalışma ortamı mevcutsa kullanılır; oturum boyunca seçilen altyapı sabitlenir, hedef yazma işlemi başka altyapıda tekrarlanmaz. Bildirilen çökme ve eksik Java için sahte CLI testleri eklendi; gerçek IPE 3.10 donanım testi yapılmadı.

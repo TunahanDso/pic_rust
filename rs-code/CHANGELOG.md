@@ -1,5 +1,20 @@
 # Changelog
 
+## 5.0.0-alpha.29 [candidate]
+
+- Added offline searchable release archive in the start center, Help, Control Center and command palette; semantic sorting, current build indication, preview/candidate filters and clipboard exports. Existing notes retained; no missing historical versions invented.
+- Added bilingual archive consistency and ordering tests.
+- Added independent nine-profile HEX structural and repeatability evidence: three source scenarios per target, two builds per case, fixed configuration/vector checks, SHA-256 manifest and 11 negative compile cases.
+- Added Python parser self-tests and CI evidence artifact; existing independent execution checks retained.
+- Acceptance pending; this entry is not a release or a hardware qualification.
+
+## 5.0.0-alpha.28 [candidate]
+
+- Added read-only Product Doctor installation scan for Rust/AVR and Windows IPECMD, privacy-minimized JSON report, bilingual UI and four entry points.
+- Added support matrix, dependency/rights preliminary inventory, PIC bench evidence template and six test definitions (platform-dependent).
+- Published TRS-RM-001 master roadmap with 67 proposed updates; corrected README baseline version.
+- Acceptance pending; no physical programming qualification claim.
+
 ## 5.0.0-alpha.27
 
 Fix legacy Windows IPECMD launch paths: validate then remove extended path prefixes for the native command and working directory; diagnose 0xC0000005 explicitly. If native help fails, use only the matching installation's IPECMD JAR and bundled Java runtime when present; pin the successful backend for the entire session, never retry target writes on another backend. Mock regression coverage for the reported crash and missing runtime; real IPE 3.10 not yet hardware-verified.

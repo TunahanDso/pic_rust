@@ -33,7 +33,7 @@ impl Ide {
                     Page::Account,
                     t("YTÜ CORE account", "YTÜ CORE hesabı"),
                 );
-                ui.selectable_value(&mut self.start.page,Page::Notes,t("Release notes","Sürüm notları"));
+                ui.selectable_value(&mut self.start.page,Page::Notes,t("Release archive","Sürüm arşivi"));
                 ui.separator();
                 for (label, a) in [
                     (t("Learning center", "Eğitim merkezi"), Action::Guide),
@@ -67,8 +67,7 @@ impl Ide {
                         }
                     }
                 }
-                let notes=if tr{include_str!("../CHANGELOG.tr.md")}else{include_str!("../CHANGELOG.md")};
-                for line in notes.lines(){if let Some(heading)=line.strip_prefix("## "){ui.add_space(12.);ui.separator();ui.heading(heading);}else if !line.starts_with('#')&&!line.is_empty(){ui.label(line);}}
+                self.shell.archive.ui(ui,tr);
                 return
             }
             if self.start.page==Page::Account {
