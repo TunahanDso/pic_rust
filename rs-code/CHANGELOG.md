@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-beta.2 [candidate]
+
+- Added bilingual Feedback & Support panel accessible from Help, Start, Control Center and command palette; six categories including usability and compiler/register problems.
+- Local bounded report draft, optional device target, explicit preview and clipboard export. Edits invalidate stale previews; no automatic submission, telemetry, code, paths or logs.
+- Optional self-reported first-build, guided-lab, ease-of-use and payment-interest survey. Answers are not observed analytics, purchases or commitments.
+- Added manual GitHub issue link, pilot/troubleshooting protocol and two feedback validation/privacy regression tests. Includes beta.1.1 workbench changes.
+- No actual user pilot, external validation, payment integration or signed installer; exact candidate CI and manual visual acceptance pending.
+
 ## 5.0.0-beta.1.1 [candidate]
 
 - Workbench design pass: neutral graphite Tunix palette, restrained corners, compact type/spacing and flat icon controls; existing themes and accessibility settings preserved.

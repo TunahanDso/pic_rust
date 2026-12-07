@@ -1,5 +1,13 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2 [candidate]
+
+- Yardım, Başlangıç, Kontrol merkezi ve komut paletinden çift dilli Geri Bildirim ve Destek paneli; kullanılabilirlik ve derleyici/register dahil altı kategori.
+- Sınırlı yerel rapor taslağı, isteğe bağlı cihaz hedefi, açık önizleme ve pano kopyalama. Düzenleme eski önizlemeyi geçersiz kılar; otomatik gönderim, telemetri, kaynak, yol veya log yoktur.
+- İsteğe bağlı ilk derleme, rehberli deney, kullanım kolaylığı ve ödeme ilgisi anketi. Cevaplar ölçülmüş analitik, satın alma veya taahhüt değildir.
+- Manuel GitHub sorun kaydı bağlantısı, pilot/sorun giderme protokolü ve iki geri bildirim doğrulama/gizlilik testi. Beta.1.1 çalışma alanı değişiklikleri dahildir.
+- Gerçek kullanıcı pilotu, dış kabul, ödeme entegrasyonu veya imzalı installer henüz yoktur; aday CI ve manuel görsel kabul bekliyor.
+
 ## 5.0.0-beta.1.1 [candidate]
 
 - Çalışma alanı tasarım düzenlemesi: nötr grafit Tunix paleti, sade köşeler, kompakt tipografi/boşluk ve çerçevesiz ikonlar; diğer temalar ve erişilebilirlik ayarları korundu.

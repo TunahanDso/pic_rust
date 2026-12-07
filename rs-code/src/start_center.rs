@@ -50,6 +50,7 @@ impl Ide {
                     (t("Product Doctor", "Ürün teşhis merkezi"), Action::Doctor),
                     (t("PIC Bench Studio", "PIC deney stüdyosu"), Action::Bench),
                     (t("Updates", "Güncellemeler"), Action::Updates),
+                    (t("Feedback & support","Geri bildirim ve destek"),Action::Feedback),
                 ] {
                     if crate::workbench_style::row(ui,label).clicked() {
                         action = Some(a);
