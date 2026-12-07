@@ -42,6 +42,7 @@ impl Ide {
                     (t("Proteus bridge","Proteus köprüsü"),Action::Proteus),
                     (t("Extension library","Eklenti kütüphanesi"),Action::Market),
                     (t("Preferences", "Tercihler"), Action::Preferences),
+                    (t("Product Doctor", "Ürün teşhis merkezi"), Action::Doctor),
                     (t("Updates", "Güncellemeler"), Action::Updates),
                 ] {
                     if ui.link(label).clicked() {

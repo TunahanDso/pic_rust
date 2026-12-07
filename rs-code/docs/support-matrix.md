@@ -1,0 +1,24 @@
+# TRS support and evidence matrix — alpha.28 candidate
+
+Baseline alpha.27: d8bedc14988efc916cc37100e7c6a9b520c6d3d5. This matrix distinguishes **I** implementation, **C** CI exercised, **S** documented manual simulation, **H** named physical hardware qualification, **U** unsupported, **?** no sufficient evidence. CI success is not H. Alpha.28 candidate validation is pending until its exact commit's CI results are observed.
+
+| Capability | Evidence | Scope / caveat |
+|---|---|---|
+| Windows x64 desktop | I,C | [baseline Windows](https://github.com/TunahanDso/pic_rust/actions/runs/47655153629); GUI acceptance not established |
+| Linux x64 desktop | I,C | [baseline Linux](https://github.com/TunahanDso/pic_rust/actions/runs/47655153625); GUI acceptance not established |
+| PIC16F887 native Rust subset | I,C,S | [compiler](../../src/compiler.rs), [verification](../../docs/verification.md); blink/JHD probe reported in Proteus; physical H pending |
+| PIC16F882/883/884/886 | I,? | [profiles](../../docs/device-profiles.md); experimental; individual bench evidence absent |
+| PIC16F873A/874A/876A/877A | I,? | classic profiles; experimental; F877A physical H pending |
+| Other PIC cores / full Rust | U | not a full rustc backend; do not imply compatibility |
+| Uno R3 / Nano Classic | I,C | [AVR workflow](../../.github/workflows/arduino-avr.yml); real Rust no_std adapter, upload H pending |
+| AVR nightly / rust-src / libc | external | doctor checks file presence only, not toolchain readiness |
+| PIC simulator | I,C | restricted digital instruction model; not electrical circuit simulator |
+| Virtual circuit / instruments | I | basic digital topology and ideal digital measures; no current/analog model |
+| Interactive assembly | I | projected reference geometry, not verified PCB dimensions |
+| UART monitor | I | physical device compatibility unqualified |
+| PICkit/IPECMD | I,C | mocked adapter regressions; supported physical configurations TBD |
+| Proteus | I,? | experimental manual/UIA integration, not native co-simulation |
+| Product Doctor | I | metadata-only candidate scan; CI and local GUI evidence pending |
+| ARM/ESP/RP/Unity/Unreal/SPICE | U | roadmap only |
+
+Physical evidence must use the bench template and a real named target. Do not promote to H based on a mock, GUI screenshot or simulator. Do not claim supported commercial workflows until release gates in [TRS-RM-001](../../docs/TRS-MASTER-ROADMAP.md) pass.
