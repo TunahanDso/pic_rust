@@ -60,7 +60,8 @@ impl View {
             (q.is_empty() || e.heading.to_lowercase().contains(&q) || e.body.to_lowercase().contains(&q))) {
             count+=1;
             let current=installed.as_ref()==Some(&e.version);
-            let state=if e.candidate {t("Candidate — acceptance pending","Aday — kabul bekliyor")}
+            let state=if e.candidate && current {t("Current candidate build — acceptance pending","Mevcut aday derleme — kabul bekliyor")}
+                else if e.candidate {t("Candidate — acceptance pending","Aday — kabul bekliyor")}
                 else if current {t("Current build","Mevcut derleme")}
                 else if !e.version.pre.is_empty() {t("Historical preview","Geçmiş önizleme")}
                 else {t("Historical version","Geçmiş sürüm")};
@@ -91,7 +92,7 @@ mod tests {
         assert!(a.windows(2).all(|p|p[0].version>p[1].version));
         assert!(a.iter().chain(b.iter()).all(|x|!x.body.trim().is_empty()));
         let installed=Version::parse(crate::project::IDE_VERSION).unwrap();
-        assert!(a.iter().any(|x|x.version==installed && !x.candidate));
+        assert!(a.iter().any(|x|x.version==installed));
     }
     #[test] fn semantic_order_and_candidate_filter() {
         let a=entries("## 5.0.0-alpha.9\nold\n## 5.0.0-alpha.10 [candidate]\nnew\n## 4.0.0\nstable");

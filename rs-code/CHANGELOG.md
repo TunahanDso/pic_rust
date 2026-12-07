@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.0.0-alpha.30 [candidate]
+
+- Added PIC Bench Studio for PIC16F887: capture the in-memory HEX SHA-256 and build metadata, six experiment categories, shared setup, three operator-recorded trials and independent verification/evidence checklist.
+- Export or copy local JSON evidence, including explicit incomplete/fail/blocked/review-required status; never automatically qualifies hardware. No programming, device discovery, power, or network actions.
+- Setup locked after trial data entry; historical build snapshots clearly distinguished from the current artifact. Explicit reset, no overwrite on file export.
+- Added five bench record regression tests and direct sha2 dependency; added a bilingual guide and four UI entry points.
+- Development package version advanced to alpha.30 for uniquely identifiable preview testing; candidate status is retained until acceptance. No formal GitHub release or physical qualification.
+- Previous exact alpha.28 commit passed all four CI workflows. Alpha.29 passed RustPIC, AVR and Linux at the time of this entry; Windows still pending.
+
 ## 5.0.0-alpha.29 [candidate]
 
 - Added offline searchable release archive in the start center, Help, Control Center and command palette; semantic sorting, current build indication, preview/candidate filters and clipboard exports. Existing notes retained; no missing historical versions invented.

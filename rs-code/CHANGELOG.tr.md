@@ -1,5 +1,14 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.30 [candidate]
+
+- PIC16F887 için PIC Bench Studio eklendi: bellekteki HEX'in SHA-256 özeti ve derleme bilgileri, altı deney kategorisi, ortak düzenek, üç operatör tekrarı ve bağımsız doğrulama/kanıt kontrol listesi.
+- Yerel JSON kanıtını dışa aktar veya kopyala; eksik/başarısız/engellendi/inceleme gerekli durumları açıkça belirtilir. Otomatik fiziksel yeterlilik yoktur. Programlama, cihaz keşfi, besleme veya ağ işlemi yapmaz.
+- Tekrar verisi girilince düzenek kilitlenir; tarihsel derleme anlık kayıtları güncel derlemeden ayrılır. Açık sıfırlama, dışa aktarmada mevcut dosyanın üzerine yazmama.
+- Beş bench kayıt regresyon testi, doğrudan sha2 bağımlılığı, çift dilli kılavuz ve dört arayüz erişim noktası eklendi.
+- Geliştirme paketi sürümü, önizleme testinin benzersiz kimliği için alpha.30'a ilerletildi; kabul tamamlanana kadar aday durumu korunur. Resmî GitHub sürümü veya fiziksel yeterlilik yoktur.
+- Önceki alpha.28 commit'i dört CI akışından geçti. Alpha.29 bu kayıt yazılırken RustPIC, AVR ve Linux'tan geçmişti; Windows bekliyordu.
+
 ## 5.0.0-alpha.29 [candidate]
 
 - Başlangıç ekranı, Yardım, Kontrol merkezi ve komut paletinde çevrimdışı aranabilir sürüm arşivi; anlamsal sıralama, mevcut derleme göstergesi, önizleme/aday filtreleri ve kopyalama. Eski notlar korundu; kayıp sürümler uydurulmadı.

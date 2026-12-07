@@ -1,0 +1,11 @@
+# PIC Bench Studio / PIC fiziksel deney stüdyosu
+
+**Alpha.30 candidate.** Start center, Tools, Control Center or command palette → PIC Bench Studio. Build a PIC16F887 project first, then capture the latest in-memory artifact. The snapshot stores the exact HEX bytes' SHA-256, byte length, word count, target and fixed 4 MHz compiler clock; it is not a physical readback hash or permission to program. Compare the actual exported file hash manually, e.g. PowerShell Get-FileHash -Algorithm SHA256 <file.hex>. Existing programmer interlocks remain unchanged.
+
+Pick GPIO blink, button, keypad, LCD, timer/PWM or UART, then record test date, board, programmer/firmware, IPE version, configuration/measured supply, expected result/tolerances and instruments. Each of three repeats contains operator observations, evidence references, wiring/isolated supply review, exact HEX match, identity before/after, explicit programming success, independent verify and result. These are self-reported, not imported from IPECMD. Stop on a failure or unknown condition; do not retry automatically. Three complete self-reported passes still require external evidence review; hardware_qualified is always false.
+
+Setup is locked once trial data exists; clear a trial to correct it or export then reset the draft to change the setup. An old snapshot remains historical if source/build changes. Copy or export a new JSON file; existing files are not overwritten. No automatic disk save, import, upload or attachment collection; drafts disappear on exit. Free text is user supplied, review before sharing. No physical test was executed by this software update.
+
+TR: Önce F887 derlemesini al, deney ve düzenek bilgilerini doldur, her tekrarın gerçek ölçümünü/kanıt referansını kaydet. Üç başarılı beyan bile donanım yeterliliğini otomatik kanıtlamaz. Panel cihazla iletişim kurmaz. Kaydı JSON olarak dışa aktar veya kopyala. Fiziksel test için mevcut programlayıcı güvenlik kuralları geçerlidir.
+
+Acceptance: open via four entry points; capture current F887 artifact, reject other targets; source edit changes latest-artifact warning; incomplete trial cannot claim complete pass; explicit reset; export without overwriting; confirm actual independent evidence separately. Run Windows/Linux CI and local GUI tests. No release gate promotion from mocks.

@@ -1,6 +1,6 @@
 [package]
 name = "rs-code"
-version = "5.0.0-alpha.27"
+version = "5.0.0-alpha.30"
 edition = "2021"
 description = "Tunix RS Code embedded RustPIC desktop IDE"
 [dependencies]
@@ -14,3 +14,5 @@ include_dir = "0.7"
 serialport = { version = "4", default-features = false }
 ureq = { version = "2.12", features = ["json"] }
 tempfile = "3"
+
+sha2 = "0.10"
