@@ -37,6 +37,7 @@ impl Ide {
                 ui.separator();
                 for (label, a) in [
                     (t("Learning center", "Eğitim merkezi"), Action::Guide),
+                    (t("Guided Lab Pack", "Rehberli deney paketi"), Action::GuidedLab),
                     (t("Simulator studio","Simülasyon stüdyosu"),Action::Debug),
                     (t("Hardware designer","Donanım tasarımcısı"),Action::Hardware),
                     (t("Proteus bridge","Proteus köprüsü"),Action::Proteus),

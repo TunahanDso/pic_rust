@@ -34,6 +34,7 @@ mod updates;
 mod doctor;
 mod release_archive;
 mod bench;
+mod guided_lab;
 use rustpic::simulator::Machine;
 use intelligence::{Extension,Check};
 use learn::Book;
@@ -67,7 +68,7 @@ impl Doc {
 }
 struct Artifact { build:rustpic::Build, name:String, elapsed_ms:u128, output:Option<PathBuf>, hardware:Option<hardware::Board>, project_path:Option<PathBuf> }
 #[derive(Clone,Copy)]
-enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About,Guide,Course,Home,Focus,ToggleLanguage,OpenOutput,Extensions,Devices,Check,Format,Debug,Programmer,Market,Assistant,Preferences,Updates,Toolchains,Doctor,Archive,Bench,AvrUpload,Hardware,Proteus }
+enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About,Guide,Course,Home,Focus,ToggleLanguage,OpenOutput,Extensions,Devices,Check,Format,Debug,Programmer,Market,Assistant,Preferences,Updates,Toolchains,Doctor,Archive,Bench,GuidedLab,AvrUpload,Hardware,Proteus }
 #[derive(Clone,Copy)]
 enum CloseAction { Tab(usize), Exit }
 struct Suite {
@@ -77,15 +78,15 @@ struct Suite {
  market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
 }
 impl Default for Suite{fn default()->Self{Self{instruments:Default::default(),circuit_lab:Default::default(),assembly_preview:Default::default(),proteus:Default::default(),package_view:Default::default(),signal_view:Default::default(),sim_budget:20000,debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),firmware_only:false,programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,experimental_id:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_live:String::new(),program_readback:None,program_memory_page:0,program_config_draft:String::new(),program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
-#[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains,Doctor,Archive,Bench}
+#[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains,Doctor,Archive,Bench,GuidedLab}
 struct Shell {
- panel:Panel,errors_only:bool,doctor:doctor::View,archive:release_archive::View,bench:bench::View,
+ panel:Panel,errors_only:bool,doctor:doctor::View,archive:release_archive::View,bench:bench::View,guided:guided_lab::View,
  update_job:Option<std::sync::mpsc::Receiver<Result<Option<updates::Info>,String>>>,update_info:Option<updates::Info>,update_status:String,
  avr_job:Option<avr::Job>,avr_hex:Option<PathBuf>,avr_content:Option<String>,avr_stale:bool,trust_open:bool,
  upload_open:bool,upload_confirm:bool,serial_port:String,old_bootloader:bool,upload_job:Option<suite::Job>,upload_log:String,
  tool_job:Option<suite::Job>,tool_log:String,
 }
-impl Default for Shell{fn default()->Self{Self{panel:Panel::Workspace,errors_only:false,doctor:Default::default(),archive:Default::default(),bench:Default::default(),update_job:None,update_info:None,update_status:String::new(),avr_job:None,avr_hex:None,avr_content:None,avr_stale:false,trust_open:false,upload_open:false,upload_confirm:false,serial_port:"COM3".into(),old_bootloader:false,upload_job:None,upload_log:String::new(),tool_job:None,tool_log:String::new()}}}
+impl Default for Shell{fn default()->Self{Self{panel:Panel::Workspace,errors_only:false,doctor:Default::default(),archive:Default::default(),bench:Default::default(),guided:Default::default(),update_job:None,update_info:None,update_status:String::new(),avr_job:None,avr_hex:None,avr_content:None,avr_stale:false,trust_open:false,upload_open:false,upload_confirm:false,serial_port:"COM3".into(),old_bootloader:false,upload_job:None,upload_log:String::new(),tool_job:None,tool_log:String::new()}}}
 
 struct Ide {
     recovery:Option<recovery::Recovery>, recovery_choices:Vec<PathBuf>,
@@ -373,6 +374,7 @@ impl Ide {
             Action::Doctor=>{self.shell.panel=Panel::Doctor;Ok(())}
             Action::Archive=>{self.shell.panel=Panel::Archive;Ok(())}
             Action::Bench=>{self.shell.panel=Panel::Bench;Ok(())}
+            Action::GuidedLab=>{self.shell.panel=Panel::GuidedLab;Ok(())}
             Action::AvrUpload=>{self.shell.upload_open=true;Ok(())}
             Action::Check=>{self.update_check(true);if let Some(c)=self.check.clone(){self.log(c.message,!c.ok);}Ok(())}
             Action::Format=>{if let Some(d)=self.docs.get_mut(self.active){let f=d.text.lines().map(|l|l.trim_end()).collect::<Vec<_>>().join("\n")+"\n";d.text=f;self.invalidate();}Ok(())}
@@ -430,7 +432,7 @@ impl Ide {
                 ui.menu_button(t("Help","Yardım"),|ui|{
                     if ui.button(t("Updates","Güncellemeler")).clicked(){action=Some(Action::Updates);ui.close_menu();}
                     if ui.button(t("Release archive","Sürüm güncelleme arşivi")).clicked(){action=Some(Action::Archive);ui.close_menu();}
-                    for (label,a) in [(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("About RS Code","RS Code hakkında"),Action::About)]{
+                    for (label,a) in [(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Guided Lab Pack","Rehberli deney paketi"),Action::GuidedLab),(t("About RS Code","RS Code hakkında"),Action::About)]{
                         if ui.button(label).clicked(){action=Some(a);ui.close_menu();}
                     }
                 });
@@ -821,7 +823,7 @@ impl Ide {
         egui::Window::new(t("Command palette","Komut paleti")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,[0.0,85.0]).default_width(470.0).show(ctx,|ui|{
             let r=ui.add(egui::TextEdit::singleline(&mut self.command_query).hint_text(t("Type a command...","Komut yaz...")).desired_width(f32::INFINITY));
             if self.command_query.is_empty() && !r.has_focus(){r.request_focus();}
-            let commands=[(t("New project","Yeni proje"),Action::NewProject),(t("Open project","Proje aç"),Action::OpenProject),(t("New source","Yeni kaynak"),Action::NewFile),(t("Open source","Kaynak aç"),Action::OpenFile),(t("Save","Kaydet"),Action::Save),(t("Save all","Tümünü kaydet"),Action::SaveAll),(t("Build project F5","Projeyi derle F5"),Action::BuildProject),(t("Build file F7","Dosyayı derle F7"),Action::Build),(t("Export HEX","HEX dışa aktar"),Action::Export),(t("Hardware Designer","Donanım Tasarımcısı"),Action::Hardware),(t("Proteus Bridge","Proteus Köprüsü"),Action::Proteus),(t("Open output folder","Çıktı klasörünü aç"),Action::OpenOutput),(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Focus mode F11","Odak modu F11"),Action::Focus),(t("Change language","Dili değiştir"),Action::ToggleLanguage),(t("Product Doctor","Ürün teşhis merkezi"),Action::Doctor),(t("Release archive","Sürüm güncelleme arşivi"),Action::Archive),(t("PIC Bench Studio","PIC fiziksel deney stüdyosu"),Action::Bench),(t("Home","Başlangıç"),Action::Home)];
+            let commands=[(t("New project","Yeni proje"),Action::NewProject),(t("Open project","Proje aç"),Action::OpenProject),(t("New source","Yeni kaynak"),Action::NewFile),(t("Open source","Kaynak aç"),Action::OpenFile),(t("Save","Kaydet"),Action::Save),(t("Save all","Tümünü kaydet"),Action::SaveAll),(t("Build project F5","Projeyi derle F5"),Action::BuildProject),(t("Build file F7","Dosyayı derle F7"),Action::Build),(t("Export HEX","HEX dışa aktar"),Action::Export),(t("Hardware Designer","Donanım Tasarımcısı"),Action::Hardware),(t("Proteus Bridge","Proteus Köprüsü"),Action::Proteus),(t("Open output folder","Çıktı klasörünü aç"),Action::OpenOutput),(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Focus mode F11","Odak modu F11"),Action::Focus),(t("Change language","Dili değiştir"),Action::ToggleLanguage),(t("Product Doctor","Ürün teşhis merkezi"),Action::Doctor),(t("Release archive","Sürüm güncelleme arşivi"),Action::Archive),(t("PIC Bench Studio","PIC fiziksel deney stüdyosu"),Action::Bench),(t("Guided Lab Pack","Rehberli deney paketi"),Action::GuidedLab),(t("Home","Başlangıç"),Action::Home)];
             let q=self.command_query.to_lowercase();
             let matches:Vec<_>=commands.into_iter().filter(|(label,_)|label.to_lowercase().contains(&q)).collect();
             if ctx.input(|i|i.key_pressed(Key::Enter)){action=matches.first().map(|x|x.1);}
@@ -1208,7 +1210,7 @@ impl Ide {
         let tr=self.settings.turkish;let t=|en,tr_text|loc(tr,en,tr_text);let mut theme_changed=false;
         egui::SidePanel::left("settings_nav").default_width(200.0).resizable(false).show(ctx,|ui|{
             ui.heading(t("Control center","Kontrol merkezi"));ui.add_space(12.0);
-            for (name,p) in [(t("Appearance & editor","Görünüm ve editör"),Panel::Settings),(t("Updates","Güncellemeler"),Panel::Updates),(t("Toolchains","Araç zincirleri"),Panel::Toolchains),(t("Product Doctor","Ürün teşhis merkezi"),Panel::Doctor),(t("Release archive","Sürüm arşivi"),Panel::Archive),(t("PIC Bench Studio","PIC deney stüdyosu"),Panel::Bench)]{ui.selectable_value(&mut self.shell.panel,p,name);}
+            for (name,p) in [(t("Appearance & editor","Görünüm ve editör"),Panel::Settings),(t("Updates","Güncellemeler"),Panel::Updates),(t("Toolchains","Araç zincirleri"),Panel::Toolchains),(t("Product Doctor","Ürün teşhis merkezi"),Panel::Doctor),(t("Release archive","Sürüm arşivi"),Panel::Archive),(t("PIC Bench Studio","PIC deney stüdyosu"),Panel::Bench),(t("Guided Lab Pack","Rehberli deney paketi"),Panel::GuidedLab)]{ui.selectable_value(&mut self.shell.panel,p,name);}
             ui.separator();if ui.button(t("Back to workspace","Çalışma alanına dön")).clicked(){self.shell.panel=Panel::Workspace;}
         });
         egui::CentralPanel::default().show(ctx,|ui|{egui::ScrollArea::vertical().show(ui,|ui|{
@@ -1256,7 +1258,7 @@ impl Ide {
                     ui.separator();ui.heading(t("Arduino learning path","Arduino öğrenme rehberi"));
                     ui.label(t("1. Create an Uno R3 or Nano Classic project. 2. Inspect the Rust no_std blink example (D13/PB5). 3. F5, trust the project, save and build. 4. Export HEX or use Upload with a verified serial port. The Timer0 example assumes a 16 MHz clock. PIC intrinsics are not Rust AVR APIs.","1. Uno R3 veya klasik Nano projesi oluştur. 2. Rust no_std blink örneğini incele (D13/PB5). 3. F5 ile projeye güven, kaydet ve derle. 4. HEX dışa aktar veya doğrulanmış seri portla Yükle. Timer0 örneği 16 MHz varsayar. PIC intrinsics AVR Rust API değildir."));
                     ui.hyperlink_to("avr-hal examples","https://github.com/Rahix/avr-hal");
-                },Panel::Doctor=>self.shell.doctor.ui(ui,tr),Panel::Archive=>self.shell.archive.ui(ui,tr),Panel::Bench=>self.shell.bench.ui(ui,tr,self.artifact.as_ref().map(|a|&a.build)),Panel::Workspace=>{}
+                },Panel::Doctor=>self.shell.doctor.ui(ui,tr),Panel::Archive=>self.shell.archive.ui(ui,tr),Panel::Bench=>self.shell.bench.ui(ui,tr,self.artifact.as_ref().map(|a|&a.build)),Panel::GuidedLab=>self.shell.guided.ui(ui,tr),Panel::Workspace=>{}
             }
         });});
         if theme_changed{self.apply_theme(ctx);}

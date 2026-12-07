@@ -1,5 +1,13 @@
 # Sürüm geçmişi
 
+## 5.0.0-alpha.32 [candidate]
+
+- PIC16F887 PDIP için çevrimdışı çift dilli Rehberli Deney Paketi: GPIO LED, buton, keypad, I2C LCD, sabit PWM ve UART TX.
+- Altı deney kartı; amaç, malzeme, pin tablosu, ortak besleme/saat incelemesi, nominal sonuç, sınırlama ve görevler; mevcut eğitim merkezi korundu.
+- Deney başına bellek içi taslak, bellekte RustPIC derleme, kaynak kopyalama, kullanıcı beyanı kontrol listesi ve JSON rapor eklendi; cihaz erişimi veya fiziksel yeterlilik yoktur.
+- Üç mevcut örnek yeniden kullanıldı, üç düşük enerjili kaynak eklendi; kök ve masaüstü regresyon testleri altı örneği derler.
+- Geliştirme sürümü, README, çift dilli arşiv ve belgeler güncellendi. İlk incelemede alpha.30/31 RustPIC ve AVR CI başarılıydı; masaüstü süreçleri bekliyordu.
+
 ## 5.0.0-alpha.31 [candidate]
 
 - PIC Bench Studio dokuz native klasik PIC16 profiline genişletildi; cihaz seçici ve son derlemenin hedefini seçme eklendi.

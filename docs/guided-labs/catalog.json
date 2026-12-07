@@ -1,0 +1,236 @@
+[
+  {
+    "id": "GL01",
+    "name": [
+      "GPIO blink",
+      "GPIO LED"
+    ],
+    "code": "examples/blink/main.rs",
+    "goal": [
+      "Understand output timing.",
+      "Çıkış zamanlamasını öğren."
+    ],
+    "parts": [
+      "LED, 1 kΩ resistor, scope or logic probe.",
+      "LED, 1 kΩ direnç, osiloskop veya lojik prob."
+    ],
+    "pins": [
+      [
+        "RD0",
+        "19",
+        "LED via 1 kΩ to GND; observe polarity",
+        "1 kΩ üzerinden LED, GND; polariteyi kontrol et"
+      ]
+    ],
+    "expected": [
+      "500 ms high / low nominal, period ~1 s.",
+      "Nominal 500 ms yüksek / düşük, periyot ~1 s."
+    ],
+    "task": [
+      "Observe three cycles; record high and low times.",
+      "Üç çevrim gözle; yüksek ve düşük süreleri kaydet."
+    ],
+    "scope": [
+      "Independent limited F887 instruction model; no physical timing qualification.",
+      "Bağımsız sınırlı F887 komut modeli; fiziksel zamanlama doğrulanmadı."
+    ]
+  },
+  {
+    "id": "GL02",
+    "name": [
+      "Button input",
+      "Buton girişi"
+    ],
+    "code": "examples/guided_button/main.rs",
+    "goal": [
+      "Mirror active-high input on LED.",
+      "Aktif yüksek girişi LED'e yansıt."
+    ],
+    "parts": [
+      "LED, 1 kΩ resistor, switch, 10 kΩ pull-down.",
+      "LED, 1 kΩ direnç, buton, 10 kΩ pull-down."
+    ],
+    "pins": [
+      [
+        "RD0",
+        "19",
+        "LED via 1 kΩ to GND",
+        "1 kΩ üzerinden LED, GND"
+      ],
+      [
+        "RD4",
+        "27",
+        "Switch to VDD; 10 kΩ to GND",
+        "Buton VDD; 10 kΩ GND"
+      ]
+    ],
+    "expected": [
+      "LED off when released, on when pressed; no debounce.",
+      "Bırakınca LED sönük, basınca yanar; debounce yok."
+    ],
+    "task": [
+      "Check input bias with power off; observe three press/release cycles.",
+      "Enerjisizken giriş direncini kontrol et; üç bas/bırak çevrimi gözle."
+    ],
+    "scope": [
+      "Build fixture; electrical bounce and bench behavior unverified.",
+      "Derleme örneği; kontak sekmesi ve fiziksel davranış doğrulanmadı."
+    ]
+  },
+  {
+    "id": "GL03",
+    "name": [
+      "Matrix keypad",
+      "Matris tuş takımı"
+    ],
+    "code": "examples/keypad_scan/main.rs",
+    "goal": [
+      "Observe one-column scanning.",
+      "Tek sütunlu taramayı gözle."
+    ],
+    "parts": [
+      "Passive 4×4 keypad, four 10 kΩ pull-downs, analyzer.",
+      "Pasif 4×4 keypad, dört 10 kΩ pull-down, analizör."
+    ],
+    "pins": [
+      [
+        "RD0–RD3",
+        "19–22",
+        "Columns; verify actual keypad mapping",
+        "Sütunlar; gerçek uç eşlemesini doğrula"
+      ],
+      [
+        "RD4–RD7",
+        "27–30",
+        "Rows, each 10 kΩ to GND",
+        "Satırlar, her biri 10 kΩ GND"
+      ]
+    ],
+    "expected": [
+      "One active high column; other columns inputs; single-key row response, no text decoder.",
+      "Tek etkin yüksek sütun; diğer sütunlar giriş; tek tuş satır tepkisi, metin çözücü yok."
+    ],
+    "task": [
+      "Map contacts with power off; use single-key presses only and record trace.",
+      "Enerjisizken uçları eşle; yalnız tek tuş bas ve iz kaydet."
+    ],
+    "scope": [
+      "Limited scan-model test exists; no full electrical or ghosting model.",
+      "Sınırlı tarama modeli testi var; tam elektriksel/ghosting modeli yok."
+    ]
+  },
+  {
+    "id": "GL04",
+    "name": [
+      "I2C character LCD",
+      "I2C karakter LCD"
+    ],
+    "code": "examples/lcd/main.rs",
+    "goal": [
+      "Understand expander addressing and text output.",
+      "Genişletici adresleme ve metin çıkışını öğren."
+    ],
+    "parts": [
+      "HD44780 + PCF8574A, confirmed 7-bit address 0x38, matching mapping and suitable pull-ups.",
+      "HD44780 + PCF8574A, doğrulanmış 7 bit 0x38 adresi, eşleşen bitler ve uygun pull-up."
+    ],
+    "pins": [
+      [
+        "RC3/SCL",
+        "18",
+        "SCL; compatible pull-up",
+        "SCL; uyumlu pull-up"
+      ],
+      [
+        "RC4/SDA",
+        "23",
+        "SDA; compatible pull-up",
+        "SDA; uyumlu pull-up"
+      ]
+    ],
+    "expected": [
+      "RUSTPIC on first line; write address byte 0x70. Mapping P0=RS, P1=RW, P2=E, P3=backlight, P4..7=data. Timeout/NACK halts.",
+      "İlk satır RUSTPIC; yazma adres baytı 0x70. P0=RS, P1=RW, P2=E, P3=arka ışık, P4..7=veri. Zaman aşımı/NACK kodu durdurur."
+    ],
+    "task": [
+      "Check exact module mapping; inspect ACK, clock and display text.",
+      "Modül eşlemesini doğrula; ACK, saat ve ekran metnini incele."
+    ],
+    "scope": [
+      "Existing limited LCD model; not full electrical I2C/MSSP simulation.",
+      "Mevcut sınırlı LCD modeli; tam elektriksel I2C/MSSP simülasyonu değil."
+    ]
+  },
+  {
+    "id": "GL05",
+    "name": [
+      "Timer2 PWM",
+      "Timer2 PWM"
+    ],
+    "code": "examples/guided_pwm/main.rs",
+    "goal": [
+      "Measure fixed-duty PWM.",
+      "Sabit duty PWM ölç."
+    ],
+    "parts": [
+      "High-impedance scope or compatible logic analyzer; no motor.",
+      "Yüksek empedanslı osiloskop veya uyumlu lojik analizör; motor yok."
+    ],
+    "pins": [
+      [
+        "RC2/CCP1",
+        "17",
+        "Unloaded output, compatible probe and common GND",
+        "Yüksüz çıkış, uyumlu prob ve ortak GND"
+      ]
+    ],
+    "expected": [
+      "4 MHz, PR2=249, prescaler 16: nominal 250 Hz, 4 ms period, 50% duty.",
+      "4 MHz, PR2=249, prescaler 16: nominal 250 Hz, 4 ms periyot, %50 duty."
+    ],
+    "task": [
+      "Confirm probe compatibility; measure frequency and duty.",
+      "Prob uyumunu doğrula; frekans ve duty ölç."
+    ],
+    "scope": [
+      "Build/register fixture only; waveform not simulator-verified.",
+      "Yalnız derleme/register örneği; dalga biçimi simülatörde doğrulanmadı."
+    ]
+  },
+  {
+    "id": "GL06",
+    "name": [
+      "UART transmit",
+      "UART gönderim"
+    ],
+    "code": "examples/guided_uart/main.rs",
+    "goal": [
+      "Observe serial framing and baud.",
+      "Seri çerçeve ve baud hızını gözle."
+    ],
+    "parts": [
+      "Voltage-compatible TTL receiver or logic analyzer; no RS-232.",
+      "Gerilim uyumlu TTL alıcı veya lojik analizör; RS-232 yok."
+    ],
+    "pins": [
+      [
+        "RC6/TX",
+        "25",
+        "Compatible receiver RX or probe, common GND",
+        "Uyumlu alıcı RX veya prob, ortak GND"
+      ]
+    ],
+    "expected": [
+      "Repeated 0x55 (U), 8N1; BRGH=1, SPBRG=25: ~9615 baud.",
+      "Tekrarlanan 0x55 (U), 8N1; BRGH=1, SPBRG=25: ~9615 baud."
+    ],
+    "task": [
+      "Check receiver input tolerance; decode at 9600 8N1 and record bytes/errors.",
+      "Alıcı giriş toleransını kontrol et; 9600 8N1 çözümle ve bayt/hataları kaydet."
+    ],
+    "scope": [
+      "Build fixture only; UART waveform not simulator-verified.",
+      "Yalnız derleme örneği; UART dalga biçimi simülatörde doğrulanmadı."
+    ]
+  }
+]

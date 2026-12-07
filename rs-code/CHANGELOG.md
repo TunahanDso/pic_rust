@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-alpha.32 [candidate]
+
+- Added offline bilingual Guided Lab Pack for PIC16F887 PDIP: GPIO blink, button, keypad, I2C LCD, fixed PWM and UART TX.
+- Six lesson cards include goals, materials, pin tables, shared power/clock review, nominal results, limitations and tasks; existing learning center retained.
+- Added per-lab memory drafts, in-memory RustPIC compile, source copy, self-reported checklist and JSON report; no device access or hardware qualification.
+- Reused three existing examples and added three low-energy sources; root and desktop regression tests compile all six.
+- Updated development version, README, bilingual archive and documentation. Alpha.30/31 RustPIC and AVR CI passed at initial review; desktop workflows pending at that time.
+
 ## 5.0.0-alpha.31 [candidate]
 
 - Expanded PIC Bench Studio to all nine native classic PIC16 profiles, with device selector and explicit current-build target selection.
