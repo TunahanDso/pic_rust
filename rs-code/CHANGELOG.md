@@ -5,7 +5,7 @@
 - CEP-03C: opt-in PIC16F887 native Timer2 leaf ISR via #[interrupt(timer2)] and enable_timer2_interrupt(); actual reset/interrupt vectors, context save/restore, TMR2IF clear and isolated memory layout. Page-zero-only 2048-word cap; no nested interrupts.
 - Restricted ISR to byte locals, bounded expressions/branches and PORTD operations; no calls, delays, loops or other SFRs. Foreground flag writes blocked; no automatic GIE enable.
 - F887 simulator dispatches Timer2 only when GIE/PEIE/TMR2IE/TMR2IF are set at an instruction boundary. No entry latency, other interrupt sources or silicon claims.
-- Added example, three Rust regression definitions and independent generated HEX audit (64 planned enabled boundaries, including a user call). Existing normal vector structural tests retained.
+- Added example, three Rust regression definitions and independent generated HEX audit (64 planned enabled boundaries, including a user call). Existing normal vector structural tests retained; earlier isolated leaf regression migrated to PORTD and now rejects PORTC.
 - RustPIC 0.2.0-beta.6. Beta.2.7 compiler and AVR CI succeeded before change; desktop CI in progress. Candidate tests and hardware acceptance pending.
 
 ## 5.0.0-beta.2.7 [candidate]

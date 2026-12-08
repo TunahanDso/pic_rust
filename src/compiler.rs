@@ -529,7 +529,7 @@ mod interrupt_memory_tests{
     c.block(&block)?;Ok(c.code)
  }
  #[test]fn isolated_leaf_lowering_and_limits(){
-    let code=leaf("{let a:u8=3;let b:u8=4;if a>b{write_reg(PORTC,a);}else{write_reg(PORTC,a.wrapping_add(b));}}").unwrap();
+    let code=leaf("{let a:u8=3;let b:u8=4;if a>b{write_reg(PORTD,a);}else{write_reg(PORTD,a.wrapping_add(b));}}").unwrap();
     for i in code{
         match i{
             I::Byte(_,f,_)|I::Movwf(f)|I::Clrf(f)=>assert!(f<0x20||(0x60..0x70).contains(&f)),
@@ -537,7 +537,7 @@ mod interrupt_memory_tests{
             _=>{}
         }
     }
-    for bad in ["{delay_ms(1);}","{f();}","{loop{}}","{while true{}}","{let a:[u8;2]=[1,2];}","{let a:u8=1;let b:u8=2;let c:u8=3;let d:u8=4;let e:u8=5;let f:u8=6;let g:u8=7;let h:u8=8;}"]{
+    for bad in ["{write_reg(PORTC,1);}","{delay_ms(1);}","{f();}","{loop{}}","{while true{}}","{let a:[u8;2]=[1,2];}","{let a:u8=1;let b:u8=2;let c:u8=3;let d:u8=4;let e:u8=5;let f:u8=6;let g:u8=7;let h:u8=8;}"]{
         assert!(leaf(bad).is_err(),"{bad}");
     }
  }
