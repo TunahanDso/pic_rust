@@ -147,3 +147,7 @@ Second external review identified large-file and scope risks from metadata. Actu
 ## ASP-02A — beta.2.29 candidate
 
 Desktop suite coordinator extracted from beta.2.28 (all four CI green). Separate simulator_ui, programmer_ui, optional_ui and shared session_state with identical state defaults. Frame order and programmer outer early abort preserved; no compiler or hardware policy changes. Existing workbench/launcher updates retained. New run/pause/invalidation regression. Candidate pending. Next ASP-02B session boundaries and ASP-03 programmer transport/diagnostics/policy; then compiler refactor and CEP continuation.
+
+## ASP-02B — beta.2.30 candidate
+
+Split Suite into three named state owners (17 simulator, 24 programmer, 9 integration fields), preserving defaults; migrate 306 field references. Central build invalidation delegates session-specific revocation without clearing tool preferences or integration drafts, and does not cancel or initiate hardware jobs. New regression checks defaults and independent invalidation. Beta.2.29 all four CI green; candidate pending. Next ASP-03A programmer transport/transcript decomposition; no hardware policy or compiler change intended.

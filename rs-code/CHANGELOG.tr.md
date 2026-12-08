@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.30 [candidate]
+
+- ASP-02B: ortak Suite; SimulationSession (17 alan), ProgrammerSession (24) ve IntegrationSession (9) olarak ayrıldı. Sekiz mevcut kaynak dosyasında 306 alan erişimi taşındı. 50 alanın varsayılanları korundu.
+- Derleme geçersizleştirmesi ilgili oturumlara devredildi: eski sanal makine/UART durumu ve programlama onayları temizlenir. Araç tercihleri, entegrasyon taslakları ve aktif iş sahipliği korunur; lab silme onayı Ide tarafından temizlenmeye devam eder. Yeni donanım işlemi yok.
+- Oturum varsayılanları ve geçersizleştirme için headless regresyon eklendi, önceki suite ve viewport testleri korundu. Beta.2.29 dört CI başarılı; yeni aday bekliyor. RustPIC değişmedi; manuel GUI/fiziksel kabul yok.
+
 ## 5.0.0-beta.2.29 [candidate]
 
 - ASP-02A: suite UI yerleşik simülatör, programlayıcı olay/UI ve isteğe bağlı entegrasyonlara ayrıldı; açık kare sırası ve erken dönüş korundu (programlayıcı engeli sonraki isteğe bağlı pencereleri atlar). suite_ui.rs 45396 → 543 bayt (koordinatör dosyasında %98.8 küçülme). Suite alanları/varsayılanları session_state.rs dosyasına taşındı, şema değişmedi.

@@ -190,7 +190,7 @@ impl Ide {
         let msg=msg.into();self.last_status=msg.clone();self.logs.push((msg,error,None));
         if self.logs.len()>300{self.logs.drain(..100);}
     }
-    fn invalidate(&mut self){self.build_error_location=None;self.suite.uart_studio=Default::default();self.suite.wiring_guide.reset_confirmations();self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.fix_notice.clear();self.pending_fix=None;self.jump_line=None;self.last_edit=Instant::now();}
+    fn invalidate(&mut self){self.build_error_location=None;self.suite.invalidate_build();self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.fix_notice.clear();self.pending_fix=None;self.jump_line=None;self.last_edit=Instant::now();}
     fn add_doc(&mut self,path:Option<PathBuf>,text:String,saved:String)->usize{
         let id=self.next_id;self.next_id+=1;
         self.shell.panel=Panel::Workspace;self.home=false;self.book=None;self.caret=0;self.complete=false;self.docs.push(Doc{id,path,text,saved,recovered:false});self.active=self.docs.len()-1;self.active
@@ -232,7 +232,7 @@ impl Ide {
         self.settings.recent.retain(|x|x!=&p.path);
         self.settings.recent.insert(0,p.path.clone());self.settings.recent.truncate(10);
         self.log(format!("Project {} v{}",p.manifest.name,p.manifest.version),false);
-        self.hardware=hardware::View::default();self.suite.firmware_only=false;self.project=Some(p);self.refresh();self.invalidate();Ok(())
+        self.hardware=hardware::View::default();self.suite.programming.firmware_only=false;self.project=Some(p);self.refresh();self.invalidate();Ok(())
     }
     fn load_project(&mut self,path:&Path)->R<()>{self.attach_project(Project::open(path)?)}
     fn file_dialog(&self)->FileDialog{
@@ -274,13 +274,13 @@ impl Ide {
     }
     // Explicit, session-local choice. Never change policy merely by closing the designer.
     fn set_firmware_only(&mut self,enabled:bool){
-        if self.suite.firmware_only==enabled{return;}
-        self.suite.firmware_only=enabled;
+        if self.suite.programming.firmware_only==enabled{return;}
+        self.suite.programming.firmware_only=enabled;
         // Preserve the selected supply; require renewed physical confirmation.
-        self.suite.program_voltage.clear();self.suite.program_wiring=false;self.suite.program_low_load=false;
+        self.suite.programming.program_voltage.clear();self.suite.programming.program_wiring=false;self.suite.programming.program_low_load=false;
         self.invalidate();
     }
-    fn firmware_only_active(&self)->bool{self.project.is_some()&&self.suite.firmware_only}
+    fn firmware_only_active(&self)->bool{self.project.is_some()&&self.suite.programming.firmware_only}
     fn firmware_only_ready(&self)->bool{
         self.firmware_only_active()&&self.project.as_ref().is_some_and(|p|
             self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.is_none()))
@@ -383,7 +383,7 @@ impl Ide {
             Action::OpenFile=>{if let Some(p)=self.file_dialog().add_filter("Rust source",&["rs"]).pick_file(){self.open_doc(&p).map(|_|())}else{Ok(())}}
             Action::OpenProject=>{if let Some(p)=self.file_dialog().add_filter("Tunix Rust project",&["trs"]).pick_file(){self.load_project(&p)}else{Ok(())}}
             Action::CloseProject if self.hardware.dirty()=>{self.hardware.open=true;Err("Save or reload hardware draft before closing project".into())}
-            Action::CloseProject=>{self.lab.stream=None;self.hardware=hardware::View::default();self.suite.firmware_only=false;self.project=None;self.selected_target=rustpic::TARGET.into();self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
+            Action::CloseProject=>{self.lab.stream=None;self.hardware=hardware::View::default();self.suite.programming.firmware_only=false;self.project=None;self.selected_target=rustpic::TARGET.into();self.refresh();self.invalidate();self.log(loc(tr,"Project closed; editor tabs retained","Proje kapatıldı; editör sekmeleri korundu"),false);Ok(())}
             Action::Save=>self.save_doc(self.active,false).map(|_|()),
             Action::SaveAs=>self.save_doc(self.active,true).map(|_|()),
             Action::SaveAll=>self.save_all().map(|_|()),
@@ -401,12 +401,12 @@ impl Ide {
             Action::OpenOutput=>self.open_output(),
             Action::Extensions=>{self.extensions_open=true;Ok(())}
             Action::Devices=>{self.devices_open=true;Ok(())}
-            Action::Debug=>{if avr::is_avr(&self.selected_target){self.lab.open=true;Ok(())}else{self.suite.debug=true;Ok(())}}
-            Action::Proteus=>{self.suite.proteus.open=true;Ok(())}
+            Action::Debug=>{if avr::is_avr(&self.selected_target){self.lab.open=true;Ok(())}else{self.suite.simulation.debug=true;Ok(())}}
+            Action::Proteus=>{self.suite.integrations.proteus.open=true;Ok(())}
             Action::Hardware=>{if let Some(p)=&self.project{self.hardware.attach(p);self.hardware.open=true;Ok(())}else{Err("Open a .trs project first".into())}}
-            Action::Programmer=>{if avr::is_avr(&self.selected_target){self.shell.upload_open=true;}else{self.suite.programmer=true;}Ok(())}
-            Action::Market=>{self.suite.market=true;Ok(())}
-            Action::Assistant=>{if avr::is_avr(&self.selected_target){Err("The current RS Intelligence prompt is PIC-specific; AVR AI support is not enabled".into())}else{self.suite.assistant=true;Ok(())}}
+            Action::Programmer=>{if avr::is_avr(&self.selected_target){self.shell.upload_open=true;}else{self.suite.programming.programmer=true;}Ok(())}
+            Action::Market=>{self.suite.integrations.market=true;Ok(())}
+            Action::Assistant=>{if avr::is_avr(&self.selected_target){Err("The current RS Intelligence prompt is PIC-specific; AVR AI support is not enabled".into())}else{self.suite.integrations.assistant=true;Ok(())}}
             Action::Preferences=>{self.shell.panel=Panel::Settings;Ok(())}
             Action::Updates=>{self.shell.panel=Panel::Updates;Ok(())}
             Action::Toolchains=>{self.shell.panel=Panel::Toolchains;Ok(())}

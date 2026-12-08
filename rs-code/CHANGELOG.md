@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.30 [candidate]
+
+- ASP-02B: split shared Suite into SimulationSession (17 fields), ProgrammerSession (24) and IntegrationSession (9); migrated 306 field references across eight existing source files. Existing 50 field defaults retained.
+- Central build invalidation delegates stale machine/UART state and authorization revocation to respective sessions. Tool preferences, optional integration drafts and active job ownership remain unchanged; lab erase confirmation still cleared by Ide. No hardware actions added.
+- Added headless session defaults/invalidation regression; retained previous suite and viewport tests. Beta.2.29 all four CI green; new candidate pending. RustPIC unchanged; no manual GUI or physical acceptance.
+
 ## 5.0.0-beta.2.29 [candidate]
 
 - ASP-02A: split suite UI into native simulator, programmer event/UI and optional integrations; explicit ordered frame coordinator preserves early-return behavior (programmer failure skips later optional windows). suite_ui.rs 45396 → 543 bytes (98.8% reduction of coordinator file). Existing Suite fields/defaults moved into session_state.rs without schema changes.

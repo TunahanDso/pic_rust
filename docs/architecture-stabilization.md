@@ -52,3 +52,9 @@ Baseline beta.2.28 at b3e7e429bf8384f33e990078bbd4ec19460b190a; all four CI succ
 | session_state.rs | 3117 |
 
 suite_ui.rs 45396 → 543 (98.8% smaller coordinator); main.rs 35560 → 33285. This is redistribution, not total LOC reduction. Added headless regression for run/pause and invalidation of simulation and program/erase confirmations. Existing tests retained. New CI pending; no manual GUI or physical acceptance. Next ASP-02B: explicit simulation/programmer/optional state boundaries and common invalidation policy, then ASP-03 programmer core seams.
+
+## ASP-02B — beta.2.30 candidate
+
+Baseline beta.2.29 (179a5f6f439e54b5ce3105bfb14f2cf15db89e0e) passed all four CI workflows. Suite now owns separate SimulationSession (17 fields), ProgrammerSession (24 fields) and IntegrationSession (9 fields). All 50 declarations/default values mapped without omission; 306 existing field references in eight source files rewritten to explicit owner paths. Suite::invalidate_build delegates to simulation and programming sessions. Simulation drops stale machine and UART view and stops running; programmer revokes wiring confirmations, runtime observation, prior report, programming and experimental-ID confirmation. Ide still revokes lab erase confirmation, AVR artifact and other build state. Existing active jobs, tool settings, simulation preferences and integration drafts are retained. No new hardware operation or policy change intended.
+
+This is state ownership separation, not complete encapsulation: fields remain accessible within the crate and cross-session orchestration is explicit. Existing GUI/frame tests remain, with an added headless defaults/invalidation regression. No manual GUI or physical validation. New candidate CI pending. Next ASP-03A: programmer transcript/parser and transport seams, preserving public Request/Report contracts and all interlocks; then hardware schema/validation and compiler frontend/lowering separation.

@@ -117,7 +117,7 @@ impl Ide{
         if !self.hardware.open{return;}
         let Some(p)=self.project.clone()else{self.hardware.open=false;return;};
         self.hardware.attach(&p);
-        if self.hardware.proteus_requested{self.hardware.proteus_requested=false;self.suite.proteus.open=true;}
+        if self.hardware.proteus_requested{self.hardware.proteus_requested=false;self.suite.integrations.proteus.open=true;}
         match hardware::window(ctx,&mut self.hardware,&p,self.settings.turkish){
             hardware::Effect::None=>{},
             hardware::Effect::Saved=>{self.invalidate();self.log("Hardware schematic saved; rebuild project F5",false);},

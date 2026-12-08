@@ -8,9 +8,9 @@ impl eframe::App for Ide{
         if let Ok(s)=serde_json::to_string(&self.settings){storage.set_string("rs-code-settings",s);}
     }
     fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
-        if self.suite.program_job.is_some(){
+        if self.suite.programming.program_job.is_some(){
             if ctx.input(|i|i.viewport().close_requested()){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);}
-            self.suite.programmer=true;
+            self.suite.programming.programmer=true;
             egui::CentralPanel::default().show(ctx,|ui|{ui.vertical_centered(|ui|{ui.heading("RS Hardware Diagnostics");ui.label(loc(self.settings.turkish,"Programming session active — workspace locked","Programlama oturumu aktif — çalışma alanı kilitli"));});});
             self.suite_windows(ctx);return;
         }
@@ -44,6 +44,6 @@ impl eframe::App for Ide{
         }
         self.update_check(false);
         if self.settings.live_check && !self.home && self.book.is_none(){ctx.request_repaint_after(std::time::Duration::from_millis(450));}
-        self.center(ctx);self.dialogs(ctx);self.command_palette(ctx);self.tools_windows(ctx);self.suite_windows(ctx);self.avr_windows(ctx);self.lab_window(ctx);if self.suite.program_job.is_none(){self.hardware_window(ctx);}
+        self.center(ctx);self.dialogs(ctx);self.command_palette(ctx);self.tools_windows(ctx);self.suite_windows(ctx);self.avr_windows(ctx);self.lab_window(ctx);if self.suite.programming.program_job.is_none(){self.hardware_window(ctx);}
     }
 }

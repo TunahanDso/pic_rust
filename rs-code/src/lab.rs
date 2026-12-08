@@ -206,7 +206,7 @@ impl Ide {
                 ui.heading(avr::label(&self.selected_target));
                 let idle = self.lab.stream.is_none()
                     && self.shell.upload_job.is_none()
-                    && self.suite.program_job.is_none();
+                    && self.suite.programming.program_job.is_none();
                 if avr::is_avr(&self.selected_target) {
                     ui.label(t(
                         "AVR simulation requires simavr on PATH.",
@@ -230,7 +230,7 @@ impl Ide {
                     .button(t("Open PIC simulator", "PIC simülatörünü aç"))
                     .clicked()
                 {
-                    self.suite.debug = true;
+                    self.suite.simulation.debug = true;
                 }
                 ui.separator();
                 ui.strong(t("Live serial output", "Canlı seri çıktı"));

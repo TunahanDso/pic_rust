@@ -6,8 +6,8 @@ fn small_inspector_keeps_navigation_visible_and_accepts_porta_input() {
     let ctx=egui::Context::default();
     let mut ide=Ide::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
     let build=rustpic::build("fn main(){loop{}}",rustpic::TARGET,rustpic::CLOCK_HZ).unwrap();
-    ide.suite.machine=Some(Machine::from_build(&build).unwrap());
-    ide.suite.debug=true;
+    ide.suite.simulation.machine=Some(Machine::from_build(&build).unwrap());
+    ide.suite.simulation.debug=true;
     let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(850.,560.));
     let mut render=|events| {
         let out=ctx.run(egui::RawInput{screen_rect:Some(screen),events,..Default::default()},|ctx|ide.suite_windows(ctx));
@@ -24,7 +24,7 @@ fn small_inspector_keeps_navigation_visible_and_accepts_porta_input() {
         render(click(p,true));render(click(p,false));labels=render(vec![]);
         assert!(screen.contains(labels["RS Simülasyon Stüdyosu"]));
     }
-    assert_eq!(ide.suite.machine.unwrap().memory(5)&1,1);
+    assert_eq!(ide.suite.simulation.machine.unwrap().memory(5)&1,1);
 }
 
 #[test]
@@ -41,18 +41,18 @@ fn firmware_only_project_build_preserves_invalid_schematic_and_allows_both_power
     ide.hardware.attach(&p);
     ide.hardware.board.as_mut().unwrap().notes.push_str(" unsaved draft");
     ide.hardware.open=false;
-    ide.suite.program_tool_power=true;
-    ide.suite.program_low_load=true;
+    ide.suite.programming.program_tool_power=true;
+    ide.suite.programming.program_low_load=true;
     ide.set_firmware_only(true);
-    assert!(ide.suite.program_tool_power);
-    assert!(!ide.suite.program_low_load);
+    assert!(ide.suite.programming.program_tool_power);
+    assert!(!ide.suite.programming.program_low_load);
     assert!(ide.hardware.dirty());
     ide.build(true).unwrap();
     assert!(ide.firmware_only_ready());
     assert_eq!(hardware::load(&p).unwrap(),Some(b));
-    ide.suite.program_tool_power=false;
+    ide.suite.programming.program_tool_power=false;
     assert!(ide.firmware_only_ready());
-    ide.suite.program_tool_power=true;
+    ide.suite.programming.program_tool_power=true;
     assert!(ide.firmware_only_ready());
     let req=programmer::Request{exe:PathBuf::new(),tool:"PK3".into(),target:"pic16f887".into(),mode:programmer::Mode::Program,hex:None,voltage:String::new(),tool_power:true,setpoint:"4.75".into(),low_load:false,wiring:true,confirmed:true,release:false,experimental_id:false};
     assert!(programmer::electrical_check(&req).is_err());
@@ -68,23 +68,23 @@ fn split_suite_simulation_advances_only_when_running_and_invalidates_session(){
     let ctx=egui::Context::default();
     let mut ide=Ide::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
     let build=rustpic::build("fn main(){loop{}}",rustpic::TARGET,rustpic::CLOCK_HZ).unwrap();
-    ide.suite.machine=Some(Machine::from_build(&build).unwrap());
-    ide.suite.debug=true;
-    ide.suite.running=true;
-    ide.suite.sim_budget=100;
+    ide.suite.simulation.machine=Some(Machine::from_build(&build).unwrap());
+    ide.suite.simulation.debug=true;
+    ide.suite.simulation.running=true;
+    ide.suite.simulation.sim_budget=100;
     let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1280.,800.));
     let _=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|ide.suite_windows(ctx));
-    let cycles=ide.suite.machine.as_ref().unwrap().cycles;
+    let cycles=ide.suite.simulation.machine.as_ref().unwrap().cycles;
     assert!(cycles>0);
-    assert!(ide.suite.program_job.is_none());
-    ide.suite.running=false;
+    assert!(ide.suite.programming.program_job.is_none());
+    ide.suite.simulation.running=false;
     let _=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|ide.suite_windows(ctx));
-    assert_eq!(ide.suite.machine.as_ref().unwrap().cycles,cycles);
-    ide.suite.confirm_program=true;
-    ide.suite.experimental_id=true;
+    assert_eq!(ide.suite.simulation.machine.as_ref().unwrap().cycles,cycles);
+    ide.suite.programming.confirm_program=true;
+    ide.suite.programming.experimental_id=true;
     ide.lab.erase_confirm=true;
     ide.invalidate();
-    assert!(ide.suite.machine.is_none());
-    assert!(!ide.suite.running&&!ide.suite.confirm_program&&!ide.suite.experimental_id&&!ide.lab.erase_confirm);
-    assert!(ide.suite.program_job.is_none());
+    assert!(ide.suite.simulation.machine.is_none());
+    assert!(!ide.suite.simulation.running&&!ide.suite.programming.confirm_program&&!ide.suite.programming.experimental_id&&!ide.lab.erase_confirm);
+    assert!(ide.suite.programming.program_job.is_none());
 }
