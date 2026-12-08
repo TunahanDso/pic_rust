@@ -42,6 +42,11 @@ impl Machine {
     if code.is_some_and(|v|v>1023){return Err("Analog stimulus must be 0..1023".into());}
     self.analog_inputs[channel as usize]=code;Ok(())
  }
+ /// Read the currently configured virtual stimulus, not the captured ADC sample.
+ pub fn analog_stimulus(&self,channel:u8)->Result<Option<u16>,String>{
+    if self.device.id!="pic16f887"||channel>3{return Err("ADC model supports PIC16F887 AN0..AN3 only".into());}
+    Ok(self.analog_inputs[channel as usize])
+ }
  /// True only for a scheduled, supported conversion, not every asserted GO bit.
  pub fn adc_conversion_pending(&self)->bool{self.adc_pending.is_some()}
  fn adc_control_write(&mut self,address:usize,old:u8,new:u8){

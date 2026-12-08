@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.19 [candidate]
+
+- CEP-06A2: RS Simülasyon Stüdyosu F887 ADC sekmesi; dört isteğe bağlı giriş kodu, tümünü temizleme, canlı GO/ADIF/ayar/register yorumlama ve görünür takılmış/geçersiz durum. Fiziksel I/O yok; reset/yeni imaj girişleri temizler. Salt okunur sanal giriş erişimi eklendi.
+- Bağımsız Python aritmetik denetimi, ham opcode düzeneklerinde 128 yapılandırma ve 7.552 komut sınırı örneği; tanımsız giriş, iki saat ve hizalama. CI ADC kanıt JSON'u üretir.
+- İki inspector mantık regresyonu ve bir gözlem adaptörü testi. RustPIC 0.2.0-beta.15. Beta.2.18 derleyici/AVR CI başarılı, masaüstü incelemede sürüyordu. Yeni aday bekliyor; manuel GUI ve fiziksel kabul yok.
+
 ## 5.0.0-beta.2.18 [candidate]
 
 - CEP-05D: F887 native sınırlı ADC polling HAL, üç intrinsic, literal AN0..3/Fosc bölücü 8 veya 32/1..255 polling bütçesi. Sağa hizalı sonuç, 32 NOP edinim beklemesi, açık 0/1 başarı; hatada GO/ADIF temizliği, meşgul/geçersiz durumda sıfır döndüren korumalı alt/üst bayt okuma.

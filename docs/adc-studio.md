@@ -1,0 +1,11 @@
+# CEP-06A2 — ADC Studio and independent verification
+
+Open RS Simulator Studio, load a native PIC16F887 build and select ADC. The tab is hidden on other targets; if retained by prior selection, it displays an unsupported message. Use the per-channel Defined checkbox and 0..1023 slider for AN0..AN3; all are initially undefined. Zero is distinct from undefined. Updates are applied to the loaded machine only and take effect at the next GO edge. Clear all removes future stimuli but does not cancel a conversion already captured by GO. Reset/new image clears stimuli. No persisted sensor values, real voltage, serial connection or programmer interaction.
+
+The panel shows ADC off/idle/conversion scheduled/GO stalled/ADIF ready, selected channel, clock, alignment, GO/ADIF and raw ADCON0/1, ADRESH/L, PIR1, ANSEL and TRISA. Decoded result is displayed only if ADC enabled, GO clear and ADIF set; interpretation uses current alignment, not independent evidence of sample validity. Raw SFR changes can make flags and bytes inconsistent. No disconnected-sensor detection or physical acquisition model.
+
+Example: build examples/hal_adc_poll/main.rs, load, set AN0 defined code 1023, run, observe RD0/RD1 = 3. Clear stimulus, subsequent HAL conversion timeout yields RD7 marker. Use unloaded outputs only if doing separate physical bench work; this panel does not program hardware.
+
+Independent audit: tests/adc_observation.rs runs fixed raw instruction images, with public register reads and explicit stimuli. tests/verify_adc_timing.py separately checks GO, ADIF, packed result, pending state and model cycle count at each boundary. 4 channels × 2 clock settings × 2 formats × 8 stimuli (including undefined) = 128 cases; 64 × 26 + 64 × 92 = 7,552 observations. Exact completeness and duplicate checks. CI writes firmware/adc-evidence.json, physical_validation=false. This is an independent expected-value oracle on the same Rust simulator, not a second full ADC engine or silicon equivalence. Two IDE logic tests cover zero vs undefined, result/stimulus separation, reset and stalled timeout. No manual GUI acceptance yet.
+
+TR: Simülasyon Stüdyosu ADC sekmesinde AN0–AN3 girişlerini açıkça tanımla. Sıfır geçerli koddur; tanımsız giriş ayrı tutulur. GO/ADIF ve ham register değerleri gözlenir. Fiziksel bağlantı veya ölçüm yapılmaz. CI modeli bağımsız formüllerle denetler.

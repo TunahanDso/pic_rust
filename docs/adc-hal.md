@@ -13,3 +13,5 @@ Zero is also a valid sample byte. **Always check sample status before interpreti
 See examples/hal_adc_poll/main.rs. The host can call Machine::analog_input(0, Some(1023)); the example displays upper two result bits on RD1:RD0 or 128 on timeout. No GUI analog input panel yet. Six regression definitions: 56 conversion combinations, timeout with stale raw results, retry, short budget, expression scratch, page relocation and invalid arguments/example. Candidate CI pending. No ADC interrupt, generalized u16 or physical qualification.
 
 TR: Ölçüm durumunu önce kontrol et. 1 başarı, 0 süre aşımı/başarısızlık. Alt ve üst baytlar yalnız GO=0 ve ADIF=1 iken okunur; aksi halde sıfır. Sıfır geçerli ölçüm de olabilir. Poll bütçesi mikrosaniye değildir; gerçek girişin bağlantısını doğrulamaz.
+
+Beta.2.19 adds [ADC Studio](adc-studio.md) virtual stimulus controls. The earlier absence of GUI controls applies to beta.2.18 only. Manual GUI and physical acceptance remain pending.

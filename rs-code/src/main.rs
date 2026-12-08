@@ -38,6 +38,7 @@ mod bench;
 mod guided_lab;
 mod workbench_style;
 mod feedback;
+mod adc_studio;
 use rustpic::simulator::Machine;
 use intelligence::{Extension,Check};
 use learn::Book;
@@ -996,7 +997,7 @@ impl Ide {
                 if self.suite.machine.is_none(){ui.label(if self.artifact.is_some(){t("Load the latest build to begin.","Başlamak için son derlemeyi yükle.")}else{t("Build the firmware first.","Önce yazılımı derle.")});}
                 if let Some(m)=&mut self.suite.machine{
                     ui.horizontal_wrapped(|ui|{
-                        for (i,label) in [t("Pins","Pinler"),"3D PIC","RAM",t("Trace","Komut izi"),t("Signals","Sinyaller"),t("CPU / Flash","CPU / Flash"),t("3D assembly","3D montaj"),t("Circuit lab","Devre laboratuvarı"),t("Instruments","Ölçüm araçları")].iter().enumerate(){ui.selectable_value(&mut self.suite.inspector,i,*label);}
+                        for (i,label) in [t("Pins","Pinler"),"3D PIC","RAM",t("Trace","Komut izi"),t("Signals","Sinyaller"),t("CPU / Flash","CPU / Flash"),t("3D assembly","3D montaj"),t("Circuit lab","Devre laboratuvarı"),t("Instruments","Ölçüm araçları"),"ADC"].iter().enumerate(){if i!=9||m.device.id=="pic16f887"{ui.selectable_value(&mut self.suite.inspector,i,*label);}}
                     });
                     ui.separator();
                     egui::ScrollArea::both().id_salt(("inspector_body",self.suite.inspector)).auto_shrink([false,false]).show(ui,|ui|{
@@ -1038,6 +1039,7 @@ impl Ide {
                            }
                         });
                     }
+                    9=>adc_studio::show(ui,m,tr),
                     8=>self.suite.instruments.show(ui,m,self.suite.signal_view.capturing(),tr),
                     7=>self.suite.circuit_lab.show(ui,self.artifact.as_ref().and_then(|a|a.hardware.as_ref()),m,tr),
                     1=>self.suite.package_view.show(ui,m,tr),

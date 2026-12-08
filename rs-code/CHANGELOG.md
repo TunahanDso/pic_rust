@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.19 [candidate]
+
+- CEP-06A2: native F887 ADC inspector in RS Simulator Studio, four explicit optional input codes, clear all, live GO/ADIF/config/register interpretation and visible stalled/invalid state. No physical I/O; reset/new image clears inputs. Added read-only simulator stimulus accessor.
+- Independent Python arithmetic oracle observes raw-opcode fixtures across 128 configurations and 7,552 instruction-boundary samples, including undefined input, both clocks and alignments. CI uploads ADC evidence JSON.
+- Two inspector logic regressions and one observation adapter test. RustPIC 0.2.0-beta.15. Beta.2.18 compiler/AVR CI passed at inspection; desktop CI running. New candidate pending; no manual GUI or physical acceptance.
+
 ## 5.0.0-beta.2.18 [candidate]
 
 - CEP-05D: native F887 bounded ADC polling HAL, three intrinsics, literal AN0..3/Fosc divisor 8 or 32/poll budget 1..255. Right-aligned result, 32 NOP acquisition wait, explicit 0/1 status, clear GO/ADIF on failure; guarded low/high reads return zero when busy or invalid.

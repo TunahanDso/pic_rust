@@ -115,3 +115,7 @@ Limited F887 ADC instruction-boundary model with explicit AN0–AN3 quantized st
 ## CEP-05D — beta.2.18 candidate
 
 F887 bounded native ADC polling: sample returns 0/1, guarded low/high result bytes, explicit acquisition delay, bounded counter and relocatable branches. Failure disables ADC and clears ADIF, so HAL result reads do not return previous raw data. Setup uses VDD/VSS reference, disables comparators and ADIE. Six regression definitions including 56 conversion cases and retry/paged paths. Beta.2.17 four CI green; new candidate pending. Next: independent ADC observation oracle and IDE stimulus controls, then UART. No silicon acquisition guarantee or general u16.
+
+## CEP-06A2 — beta.2.19 candidate
+
+ADC Studio tab in the native F887 simulator: explicit optional AN0–AN3 stimulus, register inspection and flag-derived states, no physical I/O. Independent Python observation oracle compares 128 raw-instruction configurations and 7,552 samples with closed-form boundary expectations. CI evidence artifact. Two inspector logic tests and one observation adapter. Beta.2.18 RustPIC and AVR CI passed; desktop running at inspection. New candidate pending. Next: UART asynchronous TX model and bounded HAL; no electrical or manual GUI acceptance.

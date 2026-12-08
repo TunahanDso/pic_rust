@@ -11,3 +11,5 @@ Regression: 4 channels × 2 clocks × 2 formats × 7 codes = 112 combinations; e
 TR: Yalnız F887 AN0–AN3 için açık 0..1023 koduyla sanal giriş verilir. GO yükselen kenarında örnek alınır, 22/88 model çevriminde sonuç ve ADIF oluşur. Tanımsız giriş veya desteklenmeyen ayar başarılı dönüşüm üretmez. Analog gerilim, acquisition, fiziksel zamanlama veya kesme doğrulanmamıştır.
 
 Beta.2.18 introduces [bounded ADC HAL](adc-hal.md) for generated firmware. The missing-stimulus behavior exercises software timeout and retry; it is not a prediction that unconnected real ADC inputs time out. GUI input controls and independent ADC model oracle remain deferred.
+
+Beta.2.19 adds read-only `Machine::analog_stimulus(channel)` and the [ADC Studio](adc-studio.md) inspector. Independent arithmetic audit covers 128 configurations and 7,552 boundary observations, including undefined stimuli. Candidate CI pending; model scope unchanged.
