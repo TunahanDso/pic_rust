@@ -16,3 +16,5 @@ Host API: uart_bit_cycles() -> Option<u32>, uart_tx_level() -> Option<bool> (sep
 Six regression definitions: four BRG modes with seven configurations including full 16-bit divisor, frame timing, 8N1 bit order, two-byte buffering/overflow and read-only flag behavior, abort/reset/unsupported, history limit, generated polling firmware. Candidate CI pending. Independent timing oracle, checked bounded HAL, RX FIFO/framing/overrun and IDE console follow separately. Physical timing and bench qualification not claimed.
 
 TR: F887 için ilk UART gönderim modeli. TXREG ve TSR ayrı; TXIF tampon, TRMT çerçeve durumudur. Sanal hat ve tamamlanan bayt olayları fiziksel seri haberleşme değildir. Gerçek donanım gecikmeleri, RX, kesme ve HAL sonraki aşamalardır.
+
+Beta.2.21 adds [UART TX HAL](uart-hal.md) and independent Python observation audit of eight BRG configurations. No model scope expansion to RX or physical pins.

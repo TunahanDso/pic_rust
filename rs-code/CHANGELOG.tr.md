@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.21 [candidate]
+
+- CEP-05E: dört F887 native polling TX HAL intrinsic'i, altı denetimli baud, dinamik byte, 1..255 polling sınırı, ayrı tampon kabulü/flush durumu ve stop. UART PORTC kaynağını alır; PWM/PORTC GPIO HAL çakışmaları reddedilir.
+- CEP-06B2: sekiz BRG yapılandırması için bağımsız Python formül denetimi; iki kabul edilen çerçeve, reddedilen üçüncü yazım, 8N1 dalga biçimi, TXIF/TRMT ve çerçeve zamanları; planlanan 14.240 gözlem ve CI JSON.
+- Beş HAL regresyonu, bir gözlem adaptörü, örnek ve ortak IDE kataloğu. RustPIC 0.2.0-beta.17. Beta.2.20 derleyici/AVR CI başarılı; masaüstü sürüyordu. Aday testleri bekleniyor; RX, elektriksel yönlendirme ve fiziksel yeterlilik yok.
+
 ## 5.0.0-beta.2.20 [candidate]
 
 - CEP-06B1: sınırlı F887 asenkron normal polariteli 8N1 TX modeli, dört BRGH/BRG16 modu, TXREG kuyruğu ve kaydırma çerçevesi, komut sınırında salt okunur TXIF/TRMT. Ayrı sanal TX hattı ve başlangıç/bitiş çevrimli 1024 tamamlanmış bayt geçmişi.

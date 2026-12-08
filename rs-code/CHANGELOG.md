@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.21 [candidate]
+
+- CEP-05E: four F887 native polling TX HAL intrinsics, six checked baud rates, dynamic byte argument, bounded 1..255 poll budget, separate buffer admission and flush status, stop. UART claims PORTC and rejects PWM/PORTC GPIO HAL conflicts.
+- CEP-06B2: independent Python closed-form audit of eight BRG configurations, two accepted frames, rejected third write, 8N1 waveform, TXIF/TRMT and frame timestamps; 14,240 planned observations and CI JSON.
+- Five HAL regression definitions and one observation adapter, example, shared IDE catalog. RustPIC 0.2.0-beta.17. Beta.2.20 compiler/AVR CI passed; desktop CI was running. Candidate tests pending; no RX, electrical routing or physical qualification.
+
 ## 5.0.0-beta.2.20 [candidate]
 
 - CEP-06B1: limited F887 asynchronous normal-polarity 8N1 TX model, all four BRGH/BRG16 modes, TXREG queue and shift frame, normalized read-only TXIF/TRMT at instruction boundaries. Separate virtual TX line and bounded 1024 completed-byte history with start/end cycles.

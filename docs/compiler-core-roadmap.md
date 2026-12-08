@@ -123,3 +123,7 @@ ADC Studio tab in the native F887 simulator: explicit optional AN0–AN3 stimulu
 ## CEP-06B1 — beta.2.20 candidate
 
 F887 UART asynchronous TX-only 8N1 model with four BRG combinations, separate holding queue/active frame, TXIF/TRMT boundary flags, virtual line, 1024 completed-frame history and diagnostics. Six regression definitions including seven baud configurations and generated polling firmware. Beta.2.19 RustPIC/AVR CI green; desktop running at inspection. New candidate pending. Next: independent UART timing oracle, bounded native TX HAL and resource claims, then RX FIFO/framing/overrun. No electrical/PORTC mux, flag latency, UART ISR or physical qualification.
+
+## CEP-05E/06B2 — beta.2.21 candidate
+
+F887 polling UART TX HAL with configure/send/flush/stop, six baud rates and bounded poll limits, dynamic byte and separate queue admission vs drain result. UART claims PORTC, conflicts with PWM and GPIO C; raw SFR outside checker. Independent Python observation audit eight BRG configurations and 14,240 planned samples. Five HAL tests and one observation adapter. Beta.2.20 compiler/AVR green, desktop in progress at inspection. Candidate pending. Next: RX FIFO and framing/overrun, then UART terminal. No physical qualification.

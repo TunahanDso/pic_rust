@@ -19,3 +19,5 @@ Conservative program-wide exclusion, not a general borrow checker, flow-sensitiv
 Six regression definitions: both ports, runtime writes/calls, conflicts in both orders/across functions/branches, independent resources, invalid arguments/target/ISR. Example examples/hal_gpio_pwm/main.rs. CI pending. No physical validation.
 
 TR: PORTC ve PORTD tam port işlemleri. PWM kullanan kaynakta Timer2 HAL ve PORTC GPIO HAL karışımı reddedilir; PORTD kullanılabilir. Ham register erişimi, çalışma sırası, fiziksel pin yükleri ve kaynak yaşam süresi denetlenmez.
+
+Beta.2.21 UART HAL claims the whole PORTC resource, conflicting with PWM and PORTC GPIO HAL; PORTD GPIO and timers remain independent. Raw accesses still outside the checker.

@@ -78,6 +78,56 @@ impl Compiler{
             self.expr(&c.args[1])?;
             return self.write_reg(addr);
         }
+        if matches!(name,"hal_uart_send"|"hal_uart_flush"){
+            let send=name=="hal_uart_send";
+            if c.args.len()!=if send{2}else{1}{return err("UART send/flush argument count mismatch");}
+            let arg=&c.args[if send{1}else{0}];
+            let polls=number(arg).map_err(|e|located(e,arg.span()))?;
+            if !(1..=255).contains(&polls){return err("UART poll limit must be 1..255");}
+            self.hal_claims.claim(name,&[])?;
+            let base=self.next;
+            let data=if send{
+                self.expr(&c.args[0])?;
+                let a=self.alloc()?;self.emit(I::Movwf(a));Some(a)
+            }else{None};
+            let counter=self.alloc()?;
+            // Fail if the expected TX-only asynchronous mode is not enabled.
+            // All checks end in bank zero. No raw SFR changes may race the poll.
+            let mut invalid=Vec::new();
+            self.emit(I::Bit(B::Btfss,0x18,7));invalid.push(self.jump());
+            self.read_reg(0x98)?;
+            self.emit(I::Literal(L::Andlw,0x7c));self.emit(I::Literal(L::Xorlw,0x24));
+            self.emit(I::Bit(B::Btfss,d::STATUS,2));invalid.push(self.jump());
+            self.read_reg(0x187)?;
+            self.emit(I::Literal(L::Andlw,0x1b));self.emit(I::Literal(L::Xorlw,8));
+            self.emit(I::Bit(B::Btfss,d::STATUS,2));invalid.push(self.jump());
+            self.byte(polls)?;self.emit(I::Movwf(counter));
+            let poll=self.pos();
+            // TXIF=1 means a free holding register, not wire completion.
+            self.emit(I::Bit(B::Btfss,0x0c,4));let not_ready=self.jump();
+            let mut not_idle=None;
+            if !send{
+                self.read_reg(0x98)?;
+                self.emit(I::Literal(L::Andlw,2));
+                self.emit(I::Bit(B::Btfsc,d::STATUS,2));not_idle=Some(self.jump());
+            }
+            if let Some(a)=data{
+                self.emit(I::Byte(O::Movf,a,Dest::W));self.emit(I::Movwf(0x19));
+                // Real TXIF can lag the TXREG write. Ensure at least two
+                // subsequent instructions before another HAL readiness check.
+                self.emit(I::Nop);self.emit(I::Nop);
+            }
+            self.byte(1)?;let end=self.jump();
+            let retry=self.pos();
+            self.patch(not_ready,retry)?;
+            if let Some(p)=not_idle{self.patch(p,retry)?;}
+            self.emit(I::Byte(O::Decfsz,counter,Dest::F));self.back(poll)?;
+            let failure=self.pos();
+            for p in invalid{self.patch(p,failure)?;}
+            self.byte(0)?;self.patch(end,self.pos())?;
+            self.next=base;
+            return Ok(())
+        }
         let args=c.args.iter().map(|a|number(a).map_err(|e|located(e,a.span()))).collect::<R<Vec<_>>>()?;
         if name=="hal_adc_sample"{
             let (setup,polls)=crate::hal::adc_prepare(&args)?;

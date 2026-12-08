@@ -24,9 +24,13 @@ pub const INTRINSICS:&[(&str,&str)]=&[
  ("hal_adc_sample","(channel, clock_div, polls: literal) -> u8 — AN0..3, 8/32, 1..255; 1=success"),
  ("hal_adc_result_low","() -> u8 — low byte, zero when not ready"),
  ("hal_adc_result_high","() -> u8 — high two bits, zero when not ready"),
+ ("hal_uart_configure","(baud: literal) — 1200/2400/4800/9600/19200/38400, TX only"),
+ ("hal_uart_send","(value: u8 expression, polls: literal 1..255) -> u8 — buffer accepted"),
+ ("hal_uart_flush","(polls: literal 1..255) -> u8 — transmitter empty"),
+ ("hal_uart_stop","() — disable TX; may abort pending bytes"),
 ];
 pub(crate) fn known(name:&str)->bool{INTRINSICS.iter().any(|(n,_)|*n==name)}
-pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")||name=="hal_pwm_dual_connect"||name=="hal_gpio_read"||matches!(name,"hal_adc_sample"|"hal_adc_result_low"|"hal_adc_result_high")}
+pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")||name=="hal_pwm_dual_connect"||name=="hal_gpio_read"||matches!(name,"hal_adc_sample"|"hal_adc_result_low"|"hal_adc_result_high"|"hal_uart_send"|"hal_uart_flush")}
 fn bank(out:&mut Vec<I>,addr:u16){out.extend(d::bank_select(addr).expect("fixed HAL address"));}
 fn bit(out:&mut Vec<I>,addr:u16,bit:u8,on:bool){
  bank(out,addr);out.push(I::Bit(if on{B::Bsf}else{B::Bcf},d::file(addr),bit));bank(out,0);
@@ -49,6 +53,8 @@ impl Claims{
   if name.starts_with("hal_pwm_dual_"){
    Self::take(&mut self.timer2,"PWM HAL","Timer2")?;
    Self::take(&mut self.portc,"PWM HAL","PORTC (RC1/RC2)")?;
+  }else if name.starts_with("hal_uart_"){
+   Self::take(&mut self.portc,"UART HAL","PORTC (RC6/RC7)")?;
   }else if name.starts_with("hal_timer2_"){
    Self::take(&mut self.timer2,"Timer2 HAL","Timer2")?;
   }else if name.starts_with("hal_gpio_")&&args.first()==Some(&2){
@@ -154,6 +160,24 @@ pub(crate) fn plan(name:&str,args:&[u16])->Result<Vec<I>,String>{
   ("hal_gpio_read",[port])=>{
    let addr=gpio_port(*port)?;bank(&mut out,addr);
    out.push(I::Byte(O::Movf,d::file(addr),Dest::W));bank(&mut out,0);
+  }
+  ("hal_uart_configure",[baud])=>{
+   if ![1200,2400,4800,9600,19200,38400].contains(baud){return Err("UART baud must be 1200, 2400, 4800, 9600, 19200 or 38400".into());}
+   let baud=u32::from(*baud);
+   let bit_cycles=(1_000_000+baud/2)/baud;
+   let divisor=(bit_cycles-1)as u16;
+   let [lo,hi]=divisor.to_le_bytes();
+   // Polling TX, 8N1, BRG16=1/BRGH=1, normal polarity.
+   // Reconfiguration may abort pending transmission: flush first.
+   write(&mut out,0x98,0);write(&mut out,0x18,0);
+   bit(&mut out,0x8c,4,false);bit(&mut out,0x8c,5,false);
+   bit(&mut out,0x87,7,true);bit(&mut out,0x87,6,true);
+   write(&mut out,0x187,8);write(&mut out,0x99,lo);write(&mut out,0x9a,hi);
+   write(&mut out,0x18,128);write(&mut out,0x98,0x24);
+  }
+  ("hal_uart_stop",[])=>{
+   write(&mut out,0x98,0);write(&mut out,0x18,0);
+   bit(&mut out,0x87,6,true);bit(&mut out,0x87,7,true);
   }
   ("hal_timer1_stop",[])=>bit(&mut out,0x10,0,false),
   ("hal_timer2_stop",[])=>bit(&mut out,0x12,2,false),
