@@ -62,3 +62,29 @@ fn firmware_only_project_build_preserves_invalid_schematic_and_allows_both_power
     assert!(ide.artifact.is_none());
     assert!(ide.build(true).is_err());
 }
+
+#[test]
+fn split_suite_simulation_advances_only_when_running_and_invalidates_session(){
+    let ctx=egui::Context::default();
+    let mut ide=Ide::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let build=rustpic::build("fn main(){loop{}}",rustpic::TARGET,rustpic::CLOCK_HZ).unwrap();
+    ide.suite.machine=Some(Machine::from_build(&build).unwrap());
+    ide.suite.debug=true;
+    ide.suite.running=true;
+    ide.suite.sim_budget=100;
+    let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1280.,800.));
+    let _=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|ide.suite_windows(ctx));
+    let cycles=ide.suite.machine.as_ref().unwrap().cycles;
+    assert!(cycles>0);
+    assert!(ide.suite.program_job.is_none());
+    ide.suite.running=false;
+    let _=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|ide.suite_windows(ctx));
+    assert_eq!(ide.suite.machine.as_ref().unwrap().cycles,cycles);
+    ide.suite.confirm_program=true;
+    ide.suite.experimental_id=true;
+    ide.lab.erase_confirm=true;
+    ide.invalidate();
+    assert!(ide.suite.machine.is_none());
+    assert!(!ide.suite.running&&!ide.suite.confirm_program&&!ide.suite.experimental_id&&!ide.lab.erase_confirm);
+    assert!(ide.suite.program_job.is_none());
+}

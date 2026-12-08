@@ -143,3 +143,7 @@ Native simulator UART Terminal Studio: explicit single-byte RX injection, ASCII/
 ## Architecture stabilization (ASP-01, beta.2.25)
 
 Second external review identified large-file and scope risks from metadata. Actual source inspection confirmed dense main.rs and monolithic methods, but four short handbook files are intentional links to existing canonical content. [Architecture stabilization](architecture-stabilization.md) adds incremental seams and a 5.x scope lock alongside CEP. First desktop mechanical extraction into workspace/dialogs/tools/suite/settings/runtime modules. Compiler and public HAL unchanged. Next: separate suite simulator/programmer/optional integrations with control-flow regression guards; decompose programmer transport/diagnostics without weakening interlocks; split compiler parsing/semantic/lowering responsibilities before introducing typed IR. Existing syntax uses syn, so no bespoke lexer rewrite is required. CI pending for new candidate.
+
+## ASP-02A — beta.2.29 candidate
+
+Desktop suite coordinator extracted from beta.2.28 (all four CI green). Separate simulator_ui, programmer_ui, optional_ui and shared session_state with identical state defaults. Frame order and programmer outer early abort preserved; no compiler or hardware policy changes. Existing workbench/launcher updates retained. New run/pause/invalidation regression. Candidate pending. Next ASP-02B session boundaries and ASP-03 programmer transport/diagnostics/policy; then compiler refactor and CEP continuation.

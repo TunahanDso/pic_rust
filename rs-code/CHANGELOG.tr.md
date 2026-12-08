@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.29 [candidate]
+
+- ASP-02A: suite UI yerleşik simülatör, programlayıcı olay/UI ve isteğe bağlı entegrasyonlara ayrıldı; açık kare sırası ve erken dönüş korundu (programlayıcı engeli sonraki isteğe bağlı pencereleri atlar). suite_ui.rs 45396 → 543 bayt (koordinatör dosyasında %98.8 küçülme). Suite alanları/varsayılanları session_state.rs dosyasına taşındı, şema değişmedi.
+- Simülasyon adım/reset/yükle, programlayıcı kontrolleri, Proteus/asistan sırası korundu; çalıştır/duraklat ve onay geçersizleştirmesi için headless regresyon eklendi. Mevcut GUI testleri korundu. Yeni donanım işlemi veya derleyici değişikliği yok.
+- Beta.2.28 b3e7e42 dört CI başarılı; yeni aday bekliyor. Manuel GUI/fiziksel kabul açık.
+
 ## 5.0.0-beta.2.28 [candidate]
 
 - Programlayıcı başlığı dar pencerelere uyar. Sekiz araç penceresinin sınırları ve proje oluşturma düğmesine kaydırarak erişim arayüz testleriyle denetlenir.

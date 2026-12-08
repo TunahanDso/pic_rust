@@ -44,6 +44,11 @@ mod workspace_ui;
 mod dialogs_ui;
 mod tools_ui;
 mod suite_ui;
+mod simulator_ui;
+mod programmer_ui;
+mod optional_ui;
+mod session_state;
+use session_state::Suite;
 mod settings_ui;
 mod app_runtime;
 use rustpic::simulator::Machine;
@@ -82,14 +87,6 @@ struct Artifact { build:rustpic::Build, name:String, elapsed_ms:u128, output:Opt
 enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,SaveAll,CloseTab,Build,BuildProject,Export,Refresh,ProjectSettings,Find,About,Guide,Course,Home,Focus,ToggleLanguage,OpenOutput,Extensions,Devices,Check,Format,Debug,Programmer,Market,Assistant,Preferences,Updates,Toolchains,Doctor,Archive,Bench,GuidedLab,Feedback,GettingStarted,GoTo,AvrUpload,Hardware,Proteus }
 #[derive(Clone,Copy)]
 enum CloseAction { Tab(usize), Exit }
-struct Suite {
- uart_studio:uart_studio::View,
- wiring_guide:assembly_scene::View,instruments:virtual_instruments::View,circuit_lab:virtual_circuit::View,assembly_preview:assembly_scene::View,proteus:proteus_bridge::View,package_view:package_view::View,signal_view:signal_studio::View,sim_budget:usize,
- debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,momentary:bool,inspector:usize,input_port:usize,inputs:[u8;4],sim_message:String,
- firmware_only:bool,programmer:bool,ipe_path:String,tool:String,confirm_program:bool,experimental_id:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_dashboard:Option<programmer_dashboard::Session>,program_live:String,program_readback:Option<memory_tools::Image>,program_memory_page:usize,program_config_draft:String,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
- market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
-}
-impl Default for Suite{fn default()->Self{Self{uart_studio:Default::default(),wiring_guide:Default::default(),instruments:Default::default(),circuit_lab:Default::default(),assembly_preview:Default::default(),proteus:Default::default(),package_view:Default::default(),signal_view:Default::default(),sim_budget:20000,debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),firmware_only:false,programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,experimental_id:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_live:String::new(),program_readback:None,program_memory_page:0,program_config_draft:String::new(),program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains,Doctor,Archive,Bench,GuidedLab,Feedback}
 struct Shell {
  panel:Panel,errors_only:bool,doctor:doctor::View,archive:release_archive::View,bench:bench::View,guided:guided_lab::View,feedback:feedback::View,

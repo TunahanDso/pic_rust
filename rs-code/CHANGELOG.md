@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.29 [candidate]
+
+- ASP-02A: split suite UI into native simulator, programmer event/UI and optional integrations; explicit ordered frame coordinator preserves early-return behavior (programmer failure skips later optional windows). suite_ui.rs 45396 → 543 bytes (98.8% reduction of coordinator file). Existing Suite fields/defaults moved into session_state.rs without schema changes.
+- Preserved simulator step/reset/load, programmer interlocks, Proteus and assistant ordering; new headless regression for running/paused simulation and invalidation of confirmations. Existing GUI tests retained. No new hardware actions or compiler changes.
+- Baseline beta.2.28 at b3e7e42 all four CI green; new candidate pending. Manual GUI and physical acceptance remain open.
+
 ## 5.0.0-beta.2.28 [candidate]
 
 - Compact programmer title and frame-level regression tests for eight tool windows and the project creation action at small viewport sizes.

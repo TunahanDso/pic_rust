@@ -38,3 +38,17 @@ Current master roadmap remains long-term vision, not an obligation to implement 
 Prefer small commits and one responsibility boundary at a time. Keep existing state schema and behavior in mechanical passes; separate semantic changes. Track file bytes and responsibility count as indicators, not hard quality guarantees. Do not mechanically split a coherent module merely to meet an arbitrary line count. Preserve explicit hardware confirmation and no automatic writes. Main promotion requires exact CI status review; candidate/stable and physical qualification remain distinct.
 
 TR: Büyük dosya eleştirisi doğrulandı. İlk ayrım davranış değiştirmeyen taşıma; main.rs küçülür, toplam kodun azaldığı iddia edilmez. UI state ve suite/programlayıcı ayrıştırması, tipli IR ile birlikte kontrollü aşamalarda ilerler. 5.x PIC16 çekirdek ve gerçek kabul kapıları; mevcut deneysel araçlar korunur, genişleme sonraki faza ertelenir.
+
+## ASP-02A — beta.2.29 candidate
+
+Baseline beta.2.28 at b3e7e429bf8384f33e990078bbd4ec19460b190a; all four CI successful. Preserve concurrent workbench and launcher fixes. Explicit coordinator calls Proteus, programmer polling, assistant polling, simulator, programmer window, extension library, assistant in the prior order. The outer programmer guard becomes a false return to coordinator; the inner egui closure return is unchanged. Moved blocks checked against baseline during extraction; no hardware policy or simulator semantic change intended. State fields/defaults preserved in session_state.rs, parent-only visibility; not yet fully isolated sub-sessions.
+
+| File | Bytes |
+|---|---:|
+| suite_ui.rs | 543 |
+| simulator_ui.rs | 11045 |
+| programmer_ui.rs | 29443 |
+| optional_ui.rs | 5833 |
+| session_state.rs | 3117 |
+
+suite_ui.rs 45396 → 543 (98.8% smaller coordinator); main.rs 35560 → 33285. This is redistribution, not total LOC reduction. Added headless regression for run/pause and invalidation of simulation and program/erase confirmations. Existing tests retained. New CI pending; no manual GUI or physical acceptance. Next ASP-02B: explicit simulation/programmer/optional state boundaries and common invalidation policy, then ASP-03 programmer core seams.
