@@ -22,3 +22,7 @@ F887 internal-clock Timer1 advances by executed instruction cycles, with 1/2/4/8
 ## CEP-04C2 — Timer0 (beta.2.12 candidate)
 
 PIC16F887 internal instruction-clock Timer0 only: OPTION_REG reset 0xff, bank 0/2 TMR0 and bank 1/3 OPTION_REG aliases, prescale 2–256 or bypass, sticky T0IF, two cycles inhibited after counter write (plus write cycle in boundary model). OPTION_REG writes reset modeled prescaler phase. External T0CKI, WDT, interrupt dispatch and silicon timing excluded. Four regression definitions; exact candidate CI pending. Beta.2.11 all four CI passed.
+
+## CEP-04D — independent Timer0/Timer1 observation
+
+Run `python3 tests/verify_timer_timing.py firmware/timer-evidence.json` after creating the firmware directory. Hand-encoded setup and bounded NOP streams produce public simulator observations; independent closed-form arithmetic checks each cycle, rollover and sticky overflow flag across nine Timer0 and four Timer1 configurations. Write-cycle semantics reflect the documented boundary model, not silicon timing. CI pending for the integrated beta.2.13 candidate.

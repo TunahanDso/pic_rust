@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.13 [candidate]
+
+- CEP-04D: independent closed-form Python oracle for 13 internal-clock Timer0/Timer1 configurations, using hand-encoded firmware and actual simulator observations. Checks counters, wrap, sticky flags, write inhibition, prescale and exact model cycles; CI evidence JSON.
+- Reconciled the divergent main and development histories: retained main's guided 3D assembly, camera and five ICSP connection confirmations, including context validation on collapsed checklist, alongside the current firmware-only and programmer safety workflows.
+- Historical alpha.23 entry records both branches. No hardware qualification, signed release or automatic publication. Beta.2.12 exact commit passed all four CI; integrated candidate validation pending.
+
 ## 5.0.0-beta.2.12 [candidate]
 
 - CEP-04C2: F887 internal-clock Timer0, OPTION_REG prescale 1:2–1:256 or bypass, sticky T0IF, bank aliases, reset and two-cycle post-write inhibition. Four regression definitions. Instruction-boundary approximation; external clock, watchdog and Timer0 interrupt dispatch excluded.
@@ -184,6 +190,8 @@ Opt-in, single-session experimental programming on explicit invalid all-zero/all
 Firmware-only programming no longer restricts supply selection or resets the selected supply when switching modes. PICkit 3 and external power both use the existing programmer electrical checks. Schematic-independent firmware readiness is separate from power eligibility; isolated low-current target confirmation, voltage checks, ICSP, HEX and independent verification remain required.
 
 ## 5.0.0-alpha.23
+
+Modeled PIC16F887 projects have a 3D ICSP guide with five operator confirmations before programming. Changes to the schematic or session context reset confirmations. Assembly adds a net checklist, pin hover details, click-to-highlight nets, wheel zoom and right-drag orbit. Live pin colors use simulator data; physical wiring detection and full peripheral models remain pending.
 
 Programmer: explicit session-local firmware-only mode, direct project build button, and independent firmware builds without schematic/ ERC validation. Existing schematic files and unsaved drafts are preserved. Firmware-only mode requires external regulated power and retains measured voltage, ICSP, HEX, device identity and independent verify protections. Switching modes invalidates the previous build and approvals. Hardware-checked workflow remains available.
 

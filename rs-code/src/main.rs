@@ -75,12 +75,12 @@ enum Action { NewFile,NewProject,OpenFile,OpenProject,CloseProject,Save,SaveAs,S
 #[derive(Clone,Copy)]
 enum CloseAction { Tab(usize), Exit }
 struct Suite {
- instruments:virtual_instruments::View,circuit_lab:virtual_circuit::View,assembly_preview:assembly_scene::View,proteus:proteus_bridge::View,package_view:package_view::View,signal_view:signal_studio::View,sim_budget:usize,
+ wiring_guide:assembly_scene::View,instruments:virtual_instruments::View,circuit_lab:virtual_circuit::View,assembly_preview:assembly_scene::View,proteus:proteus_bridge::View,package_view:package_view::View,signal_view:signal_studio::View,sim_budget:usize,
  debug:bool,machine:Option<Machine>,running:bool,breakpoint:String,ram_bank:usize,momentary:bool,inspector:usize,input_port:usize,inputs:[u8;4],sim_message:String,
  firmware_only:bool,programmer:bool,ipe_path:String,tool:String,confirm_program:bool,experimental_id:bool,program_log:String,program_job:Option<programmer::Job>,program_report:Option<programmer::Report>,program_dashboard:Option<programmer_dashboard::Session>,program_live:String,program_readback:Option<memory_tools::Image>,program_memory_page:usize,program_config_draft:String,program_paths:Vec<PathBuf>,program_voltage:String,program_tool_power:bool,program_setpoint:String,program_low_load:bool,program_pasted_log:String,program_wiring:bool,program_release:bool,program_runtime:bool,
  market:bool,market_query:String,assistant:bool,model:String,prompt:String,answer:String,include_source:bool,ai_job:Option<suite::Job>,
 }
-impl Default for Suite{fn default()->Self{Self{instruments:Default::default(),circuit_lab:Default::default(),assembly_preview:Default::default(),proteus:Default::default(),package_view:Default::default(),signal_view:Default::default(),sim_budget:20000,debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),firmware_only:false,programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,experimental_id:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_live:String::new(),program_readback:None,program_memory_page:0,program_config_draft:String::new(),program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
+impl Default for Suite{fn default()->Self{Self{wiring_guide:Default::default(),instruments:Default::default(),circuit_lab:Default::default(),assembly_preview:Default::default(),proteus:Default::default(),package_view:Default::default(),signal_view:Default::default(),sim_budget:20000,debug:false,machine:None,running:false,breakpoint:"0000".into(),ram_bank:0,momentary:false,inspector:0,input_port:0,inputs:[0;4],sim_message:String::new(),firmware_only:false,programmer:false,ipe_path:String::new(),tool:"PK3".into(),confirm_program:false,experimental_id:false,program_log:String::new(),program_job:None,program_report:None,program_dashboard:None,program_live:String::new(),program_readback:None,program_memory_page:0,program_config_draft:String::new(),program_paths:Vec::new(),program_voltage:String::new(),program_tool_power:false,program_setpoint:"4.75".into(),program_low_load:false,program_pasted_log:String::new(),program_wiring:false,program_release:false,program_runtime:false,market:false,market_query:String::new(),assistant:false,model:"qwen2.5-coder:3b".into(),prompt:String::new(),answer:String::new(),include_source:false,ai_job:None}}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Panel{Workspace,Settings,Updates,Toolchains,Doctor,Archive,Bench,GuidedLab,Feedback}
 struct Shell {
  panel:Panel,errors_only:bool,doctor:doctor::View,archive:release_archive::View,bench:bench::View,guided:guided_lab::View,feedback:feedback::View,
@@ -169,7 +169,7 @@ impl Ide {
         let msg=msg.into();self.last_status=msg.clone();self.logs.push((msg,error));
         if self.logs.len()>300{self.logs.drain(..100);}
     }
-    fn invalidate(&mut self){self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.fix_notice.clear();self.pending_fix=None;self.jump_line=None;self.last_edit=Instant::now();}
+    fn invalidate(&mut self){self.suite.wiring_guide.reset_confirmations();self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.fix_notice.clear();self.pending_fix=None;self.jump_line=None;self.last_edit=Instant::now();}
     fn add_doc(&mut self,path:Option<PathBuf>,text:String,saved:String)->usize{
         let id=self.next_id;self.next_id+=1;
         self.shell.panel=Panel::Workspace;self.home=false;self.book=None;self.caret=0;self.complete=false;self.docs.push(Doc{id,path,text,saved,recovered:false});self.active=self.docs.len()-1;self.active
@@ -1085,6 +1085,7 @@ impl Ide {
             let firmware_only=self.firmware_only_active();
             let hardware_electrical=if firmware_only{true}else{match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty(),Err(_)=>false},None=>true}};
             let hardware_ready=if firmware_only{self.firmware_only_ready()}else{match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.is_none()),Err(_)=>false},None=>true}};
+            let mut assembly_ready=true;
             let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
             egui::Window::new(t("RS Hardware Diagnostics / Programmer","RS Donanım Teşhisi / Programlayıcı")).open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
                 if (busy||self.suite.program_report.is_some())&&self.suite.program_dashboard.is_some(){
@@ -1137,9 +1138,27 @@ impl Ide {
                     if self.suite.program_tool_power{
                         ui.small(t("IPECMD/PICkit manages voltage protection for every target operation. Leave manual reading blank if unavailable. Reported faults block success; no independent numeric measurement is implied.","Her hedef işleminde IPECMD/PICkit gerilim koruması kullanılır. Ölçümün yoksa manuel alanı boş bırak. Bildirilen hatalar başarıyı engeller; bağımsız sayısal ölçüm varsayılmaz."));
                     }else{ui.small(t("External supply: measured 4.75–5.25 V required. Never enter guessed voltage.","Harici besleme: ölçülen 4,75–5,25 V zorunlu. Tahmini voltaj girme."));}
+                    // Preserve main's five physical ICSP confirmations for modeled
+                    // projects without weakening the explicit firmware-only path.
+                    if !firmware_only {
+                        if let Some(board)=self.artifact.as_ref().and_then(|a|a.hardware.as_ref()){
+                            let context=format!("{:?}|{}|{}|{}|{}|{}|{}|{}",self.project.as_ref().map(|p|&p.path),self.selected_target,self.suite.tool,self.suite.program_tool_power,self.suite.program_setpoint,self.suite.ipe_path,self.suite.program_voltage,self.suite.program_wiring);
+                            ui.push_id("programming_assembly",|ui|{
+                                ui.collapsing(t("ICSP connection checklist","ICSP bağlantı kontrol listesi"),|ui|{
+                                    assembly_ready=self.suite.wiring_guide.programming(ui,board,&context,tr);
+                                });
+                                // The checklist must be visibly evaluated this frame.
+                                // A collapsed checklist cannot authorize a write.
+                            });
+                            if !self.suite.wiring_guide.confirmations_ready(board,&context){assembly_ready=false;}
+                            if !assembly_ready{self.suite.confirm_program=false;self.lab.erase_confirm=false;ui.colored_label(Color32::YELLOW,t("Complete all five ICSP confirmations before target operations.","Hedef işlemlerinden önce beş ICSP bağlantı onayını tamamla."));}
+                        }
+                    }else{
+                        self.suite.wiring_guide.reset_confirmations();
+                    }
                     let check=|mode|programmer::electrical_check(&programmer::Request{exe:PathBuf::new(),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex:None,voltage:self.suite.program_voltage.clone(),tool_power:self.suite.program_tool_power,setpoint:self.suite.program_setpoint.clone(),low_load:self.suite.program_low_load,wiring:self.suite.program_wiring,confirmed:false,release:false,experimental_id:false}).is_ok();
                     let base=!self.suite.ipe_path.is_empty()&&rustpic::device_info(&self.selected_target).is_some();
-                    let enabled=base&&hardware_electrical&&check(programmer::Mode::Program);
+                    let enabled=base&&assembly_ready&&hardware_electrical&&check(programmer::Mode::Program);
                     if ui.add_enabled(base&&hardware_electrical&&check(programmer::Mode::Diagnose),egui::Button::new(t("Diagnose / read physical Device ID","Teşhis / fiziksel Device ID oku"))).clicked(){run=Some(programmer::Mode::Diagnose);}
                     ui.separator();ui.strong(t("3 / Firmware & authorization","3 / Firmware ve onay"));
                     if !hardware_ready{ui.colored_label(Color32::LIGHT_RED,if firmware_only{t("Build current project in firmware-only mode.","Güncel projeyi yalnız firmware modunda derle.")}else{t("Hardware model changed, invalid, or incompatible with selected power. Save model and rebuild F5, or explicitly select firmware-only mode.","Donanım modeli değişti, geçersiz veya beslemeyle uyumsuz. Şemayı kaydet ve F5 ile derle ya da açıkça yalnız firmware modunu seç.")});}
@@ -1214,12 +1233,15 @@ impl Ide {
             });self.suite.programmer=open||busy;
             if !busy&&requested_mode!=self.suite.firmware_only{self.set_firmware_only(requested_mode);}
             if !busy&&rebuild{self.action(Action::BuildProject);}
-            if !open{self.lab.erase_confirm=false;self.suite.confirm_program=false;self.suite.experimental_id=false;}
+            if !open{self.lab.erase_confirm=false;self.suite.confirm_program=false;self.suite.experimental_id=false;self.suite.wiring_guide.reset_confirmations();}
             if scan{self.suite.program_paths=programmer::discover_paths();if self.suite.program_paths.is_empty(){self.suite.program_log="No standard installation found. Choose ipecmd.exe manually.".into();}}
             if choose{if let Some(p)=FileDialog::new().add_filter("IPECMD",&["exe"]).pick_file(){self.suite.ipe_path=p.display().to_string();self.suite.confirm_program=false;self.suite.experimental_id=false;self.lab.erase_confirm=false;self.suite.program_report=None;}}
             if save_backup{if let Some(image)=&self.suite.program_readback{if let Some(path)=FileDialog::new().add_filter("Intel HEX",&["hex"]).set_file_name("readback.hex").save_file(){if let Err(e)=image.save_new(&path){self.log(e,true);}else{self.log(t("Readback exported","Bellek yedeği dışa aktarıldı"),false);}}}}
             if save_report{if let Some(report)=&self.suite.program_report{if let Some(p)=FileDialog::new().set_file_name("RS_Programmer_Session.txt").save_file(){let summary=self.suite.program_dashboard.as_ref().map(|s|s.summary(Some(report),self.suite.program_runtime,tr)).unwrap_or_default();let data=format!("{summary}\n\n=== RAW IPECMD LOG ===\n{}\nRuntime observation (manual): {}\n",report.log,self.suite.program_runtime);if let Err(e)=fs::write(p,data){self.log(e.to_string(),true);}}}}
             if let Some(mode)=run{
+                if !matches!(mode,programmer::Mode::Discover|programmer::Mode::Diagnose)&&(!assembly_ready||requested_mode!=firmware_only||rebuild){
+                    self.log(t("Confirm current wiring and rebuild before target operations","Hedef işlemleri öncesi güncel bağlantıyı doğrula ve yeniden derle"),true);return;
+                }
                 let hex=if ready{output.map(|(_,_,hex)|hex)}else{None};
                 let confirmed=match mode{programmer::Mode::Program=>self.suite.confirm_program,programmer::Mode::Erase=>self.lab.erase_confirm,_=>false};
                 let request=programmer::Request{exe:PathBuf::from(&self.suite.ipe_path),tool:self.suite.tool.clone(),target:self.selected_target.clone(),mode,hex,voltage:self.suite.program_voltage.clone(),tool_power:self.suite.program_tool_power,setpoint:self.suite.program_setpoint.clone(),low_load:self.suite.program_low_load,wiring:self.suite.program_wiring,confirmed,release:self.suite.program_release&&matches!(mode,programmer::Mode::Program|programmer::Mode::Verify),experimental_id:mode==programmer::Mode::Program&&self.suite.experimental_id};

@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.13 [candidate]
+
+- CEP-04D: 13 dahili saatli Timer0/Timer1 yapılandırması için elle kodlanmış firmware ve gerçek simülatör gözlemleriyle bağımsız Python formül denetimi. Sayaç, taşma, kalıcı flag, yazım engeli, prescaler ve model çevrimleri; CI JSON kanıtı.
+- Ayrışmış main ve geliştirme geçmişleri birleştirildi: main'deki 3D montaj rehberi, kamera ve beş ICSP bağlantı onayı; kapalı kontrol listesinde bağlam doğrulaması, güncel firmware-only ve programlayıcı güvenlik akışlarıyla birlikte korundu.
+- Alpha.23 tarihsel kaydında iki dalın değişiklikleri yer alır. Fiziksel yeterlilik, imzalı sürüm veya otomatik yayın yok. Beta.2.12 dört CI başarılı; birleşik aday doğrulaması bekliyor.
+
 ## 5.0.0-beta.2.12 [candidate]
 
 - CEP-04C2: F887 dahili saatli Timer0, OPTION_REG ile 1:2–1:256 veya prescaler bypass, kalıcı T0IF, banka eşlemeleri, reset ve yazımdan sonra iki çevrim engeli. Dört regresyon tanımı. Komut sınırı yaklaşımı; harici saat, watchdog ve Timer0 kesme tetikleme kapsam dışı.
@@ -184,6 +190,8 @@ Açık geçersiz sıfır/bir cihaz kimliği bildirimi için tek oturumluk deneys
 Yalnız firmware programlama artık besleme seçimini kısıtlamaz veya mod değişiminde seçilen beslemeyi sıfırlamaz. PICkit 3 ve harici besleme mevcut programlayıcı elektrik kontrollerini kullanır. Firmware hazır olma durumu besleme uygunluğundan ayrıdır; izole düşük akımlı hedef onayı, gerilim, ICSP, HEX ve bağımsız doğrulama korunur.
 
 ## 5.0.0-alpha.23
+
+Tanımlı PIC16F887 devrelerinde programlayıcı içinde 3D ICSP bağlantı rehberi ve beş kullanıcı onayı eklendi. Şema ve oturum bağlamı değişince onaylar sıfırlanır. Montaj görünümünde adım adım hat listesi, pin üzerine gelince uç/hat açıklaması, tıklayarak hat vurgusu, tekerlekle yakınlaştırma ve sağ sürüklemeyle kamera dönüşü bulunur. Canlı pin renkleri simülatör kaynaklıdır; fiziksel bağlantı algılama ve tüm çevre birimlerinin davranış modeli bekleniyor.
 
 Programlayıcı: oturuma özel açık yalnız firmware modu, doğrudan proje derleme düğmesi ve şema/ERC denetiminden bağımsız firmware derlemesi. Kayıtlı şemalar ve taslaklar korunur. Yalnız firmware modunda harici regüle besleme zorunludur; ölçülen gerilim, ICSP, HEX, cihaz kimliği ve bağımsız doğrulama kontrolleri korunur. Mod değişince önceki derleme ve onaylar geçersiz olur. Donanım denetimli yöntem kullanılabilir.
 
