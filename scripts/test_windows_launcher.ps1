@@ -23,6 +23,13 @@ try {
         }
         Start-Sleep -Milliseconds 300
     } while ([DateTime]::UtcNow -lt $deadline)
+    Get-Process -Name RSCode -ErrorAction SilentlyContinue |
+        Select-Object Id, Path, MainWindowTitle, MainWindowHandle, Responding | Out-Host
+    # Record the native renderer error if the child exited before creating a window.
+    $diagnostics = Join-Path $root 'startup-error.txt'
+    $probe = Start-Process -FilePath $exe -PassThru -RedirectStandardError $diagnostics
+    if ($probe.WaitForExit(5000)) { Write-Host "Direct startup exit: $($probe.ExitCode)" }
+    Get-Content $diagnostics -ErrorAction SilentlyContinue | Out-Host
     throw "Packaged IDE did not open a responsive versioned window."
 } finally {
     Get-Process -Name RSCode -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force

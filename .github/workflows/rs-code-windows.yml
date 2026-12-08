@@ -55,6 +55,11 @@ jobs:
           go test main.go main_test.go
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build -trimpath -o TunixLauncher.exe main.go
+      # Hosted Windows machines need a desktop OpenGL driver for eframe/glow.
+      - name: Set up software OpenGL for the desktop launch test
+        uses: ssciwr/setup-mesa-dist-win@2dfeaebfa514f74c2b8cd8d27108c31486d33e72
+        with:
+          version: '26.0.3'
       - name: Open packaged IDE through the launcher
         shell: pwsh
         run: ./scripts/test_windows_launcher.ps1
