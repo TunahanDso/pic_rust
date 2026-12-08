@@ -1,5 +1,12 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.4 [candidate]
+
+- RustPIC 0.2.0-beta.3 adayı: desteklenen iç içe byte ifade çağrılarında ortak scratch verileri argüman değerlendirmesinden önce çağıranın ayrı statik RAM alanına alınır, dönüşte W sonucu korunarak geri yüklenir. Recursion, derinlik ve RAM sınırları korunur.
+- Dokuz profil, iç içe fonksiyon/koşul, değerlendirme sırası, RAM tükenmesi/recursion ve paged çağrı için beş derleyici/simülatör regresyon testi. CI bekliyor; bağımsız fiziksel doğrulama değildir.
+- Dış inceleme ardından derleyici çekirdek programı ve ana yol haritası öncelik revizyonu eklendi; eski sayfa/simülatör belgeleri düzeltildi, kanıt matrisi güncellendi.
+- ISR, tipli IR, u16, HAL ve genel peripheral simülasyonu plan aşamasındadır. Ticari/fiziksel kabul veya resmî RC yükseltmesi yok.
+
 ## 5.0.0-beta.2.3 [candidate]
 
 - Hızlı düzeltme, derleyicinin konumunu bildirdiği en fazla sekiz kesin register harf düzeltmesini tek öneride işler; son kaynak seçili hedefte derlenmelidir. Değiştirilebilir değişken araması 32 adayla sınırlandı.

@@ -1,0 +1,56 @@
+# RustPIC Core Engineering Program — TRS-CEP-001
+
+Baseline reviewed: beta.2.3, commit 33b57f3cda72153826d8c2a6e97ac19615e66fd9, native RustPIC 0.2.0-beta.2. External review was written around alpha.23. This document records architectural gaps, not an assertion that proposed work is implemented. Priority takes precedence over adding new UI/engine integrations while critical core gaps remain. Keep existing staged acceptance and hardware interlocks.
+
+## Findings / tespitler
+
+| ID | Review finding | Baseline status / evidence |
+|---|---|---|
+| C01 | ISR/interrupt | Missing; startup vector traps at 4, RETFIE encoder alone is not ISR support |
+| C02 | Recursion/reentrancy | Static disjoint frames; seven-call guard reserves delay level; no dynamic ABI |
+| C03 | Types/semantics | u8, byte arrays/tables/records, literal conditions; no full Rust ownership, traits, generics, enums, u16 |
+| C04 | Expressions | Live common scratch prohibits user calls in baseline; nested argument calls already work |
+| C05 | Optimizer | Direct AST lowering and paged relocation, no typed optimizing IR |
+| C06 | RAM | 80 bank-zero slots, 13 common scratch bytes, delay counters; no general bank allocator |
+| C07 | Clock/config | XT 4 MHz only; fixed config per profile |
+| C08 | HAL | Selected raw SFR mappings and examples; no general validated driver layer |
+| C09 | Simulator | Instruction execution, GPIO, stack, limited F887 Timer2/CCP2 RC1 PWM; no general timers/ADC/UART/MSSP/ISR/watchdog/electrical model |
+| C10 | Evidence | Nine-profile structural/repeatability CI, independent limited Python model, Bench Studio records; no qualified silicon campaign |
+| C11 | Debugger | Address-level breakpoints/trace/registers; source-PC mapping not established |
+| C12 | Toolchain | PICkit/IPECMD interlocks and mocked tests; physical user flow not qualified |
+| C13 | Modules | Flat namespace; no general crate/use/module semantics |
+| C14 | UX/docs | Better navigation/fix/feedback/archives, Windows/Linux CI; old architecture and simulator docs drifted; macOS not established |
+| C15 | Targets/ecosystem | Nine classic profiles; AVR adapter distinct, enhanced PIC16/PIC18 not native backends; demand and independent contributors not established |
+| C16 | Robustness | Static call-depth guard and bounds traps; watchdog/brown-out/reentrancy not modeled or qualified |
+
+## Ordered program / geliştirme sırası
+
+Milestones are labels, not promised version numbers. Each stage produces tests, limits, documentation, and exact commit evidence. Separate parallelizable tasks from acceptance dependencies.
+
+| Stage | Engineering work | Required acceptance |
+|---|---|---|
+| CEP-01 | Calling convention: expression spills, frame ABI documentation, depth/RAM accounting | Nine targets, order-sensitive execution, nested conditions/calls, page boundary, negative recursion/exhaustion, independent differential follow-up |
+| CEP-02 | Independent compiler oracle: typed test corpus, instruction traces, property tests, code-size/cycle comparisons | Golden vectors, independent evaluator, generated fixed-seed cases; no shared lowering as oracle |
+| CEP-03 | ISR design and explicit restricted ABI | Fixed vector dispatch, W/STATUS/PCLATH context save/restore, bank state, reserved common RAM, no unsupported nesting/recursion, stack budget main+ISR+delay; independent interrupt injection before exposing syntax |
+| CEP-04 | Timer2/CCP1/CCP2, Timer0/1, interrupt flags and deterministic event scheduling | Device-specific reference fixtures, prescale/postscale, edge/cycle/flag tests, both CCP channels; no analog claim |
+| CEP-05 | Reusable checked HAL for Timer/PWM/ADC/UART | Register masks, mode/clock constraints, polling timeout, pin conflicts, explicit unsupported features; physical bench captures separately |
+| CEP-06 | ADC/UART/MSSP event models + ISR integration | ADC explicit virtual inputs, conversion delay/flags, UART framing/buffer/overrun, I2C ACK/NACK/timeout, documented fidelity; no idealized success default |
+| CEP-07 | Typed HIR/MIR and diagnostic taxonomy | Preserve existing firmware behavior and golden corpus; span/type checks; explicit u8 wrapping semantics; original restricted frontend remains |
+| CEP-08 | u16 then i8/bool and enum/state machine subset | Carry/borrow, comparison, casts, two-byte layout, state transitions, invalid states; distinguish subset from full Rust |
+| CEP-09 | Bank-aware allocation and optimizations | Reserved SFR/common/ISR exclusions, bank switches, liveness and measured flash/cycles; volatile reads/writes never folded/reordered; differential evidence |
+| CEP-10 | Source debug map, source stepping and watch | Final relocated PC to source span, ambiguous/missing mapping explicit, symbol scopes, breakpoints across pages |
+| CEP-11 | Clock/config profiles and modular compilation | Datasheet-derived choices, timing profiles, scoped namespace and deterministic symbol resolution; no unsupported oscillator claims |
+| CEP-12 | Silicon campaign + supported target matrix | F887 first, then F877A; exact firmware digest, configuration, tool/device/measurement, three repeats, independent verify; clean GUI/rollback/user acceptance |
+| CEP-13 | Enhanced PIC16/PIC18 backend exploration and toolchain interoperability | Distinct ISA/ABI, encoder vectors, external toolchain evidence, rights review; no automatic target promotion |
+
+ISR design note: do not simply jump from vector to a normal helper. Need dedicated context bytes disjoint from scratch/argument/delay storage, preserve interrupted live state, handle PCLATH and bank selection without losing original W/STATUS, and prove bounded hardware return stack. A single interrupt vector on the existing classic PIC16 profiles does not imply priority support. No interrupt enable register convenience API before defined behavior. Prioritize restricted non-reentrant ISR with explicit source and bounded handlers. No broad recursive stack support until a distinct ABI and evidence justify it.
+
+Bench is a parallel external gate; firmware/fixture development may proceed, but no fabricated measurements. User can use existing Bench Studio. Test scope must distinguish native compiler, model, independent oracle, external simulator and silicon. Do not infer peripheral timing from compile success.
+
+## First implementation: beta.2.4 candidate / CEP-01
+
+Before a user call inside an expression, spill each active common byte (0x73..0x7F) into caller-owned static slots. Reset scratch depth while arguments evaluate, preserving left-to-right evaluation and nested arguments. After return save W in 0x72, restore common bytes, restore W, release temporary allocation. Nonrecursive frames remain disjoint; common scratch and hardware stack remain bounded. Calls with zero live bytes retain existing instruction sequence. This is not a general stack ABI, optimizer or ISR implementation. More RAM and words can be needed; compilation rejects exhausted RAM. Five model-execution/regression definitions are included, CI pending. Next: independently validate generated call semantics and design interrupt context ABI; do not promote untested code to RC.
+
+## Documentation discipline
+
+Language/architecture/simulator docs are current capability contracts; master roadmap is planned capability. Update both changelogs with every implementation. No automatic commercial publication. Prioritize defect fixes before milestone promotion. No payment or license decision made here.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0-beta.2.4 [candidate]
+
+- RustPIC 0.2.0-beta.3 candidate: supported nested byte-expression calls spill live common scratch into statically disjoint caller slots before argument evaluation, restore after return, and preserve the W result. Existing recursion, depth and RAM guards retained.
+- Five compiler/simulator regression tests cover all nine profiles, nested callee/condition, evaluation order, exhaustion/recursion and paged calls. Tests pending CI; not independent silicon validation.
+- Added compiler core engineering roadmap and priority override in master roadmap after external review; corrected stale first-page and simulator documentation, refreshed evidence matrix.
+- ISR, typed IR, u16, HAL and general peripheral simulation remain planned. No commercial/physical acceptance or formal RC promotion.
+
 ## 5.0.0-beta.2.3 [candidate]
 
 - Quick fix now handles up to eight compiler-located exact SFR case corrections in a single proposal, only if the final source compiles for the selected device. Immutable-binding search bounded to 32 candidates.

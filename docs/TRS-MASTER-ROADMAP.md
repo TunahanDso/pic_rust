@@ -3,6 +3,10 @@
 **Başlangıç:** 5.0.0-alpha.27, commit d8bedc14988efc916cc37100e7c6a9b520c6d3d5  
 **Durum:** Önerilen ürün/teknik plan; aşağıdaki gelecek özellikler uygulanmış değildir. Sürüm numaraları ve hedef metrikler plan niteliğindedir; test ve talep kapıları sağlanmadan sürüm yayınlanmaz.
 
+## 0. Derleyici çekirdeği öncelik revizyonu (beta.2.4)
+
+Dış incelemede bildirilen mimari eksikler güncel beta.2.3 kaynaklarıyla karşılaştırıldı. [RustPIC Core Engineering Program](compiler-core-roadmap.md) bu yol haritasına ek ve öncelik düzeltmesidir. Interrupt ABI, çağrı/ifade modeli, tipli IR, RAM yerleşimi, HAL ve bağımsız çevre birimi doğrulaması artık yalnız 7.x/8.x geleceğine ertelenmez. 5.x aday dalında küçük testli dil/çekirdek paketleriyle ilerle; 6.x/7.x platform genişlemesini kritik çekirdek hataları ve açık kabul kapıları pahasına öne alma. Fiziksel doğrulama ve ticari kabul hiçbir yazılım testiyle ikame edilmez. İlk beta.2.4 aday değişikliği çağrı scratch spill; tam ISR/IR/HAL henüz yok.
+
 ## 1. Misyon, sınırlar ve ticari tez
 
 Tunix RS Code (TRS), gömülü yazılım, devre tasarımı, eğitim, ölçüm, fiziksel donanım ve sistem simülasyonu arasında ortak proje modeli kuran, çevrimdışı çalışabilen, Rust merkezli bütünleşik mühendislik laboratuvarıdır. Hedef bir başka genel amaçlı metin editörü değil; öğrenciden araştırmacıya kadar bir kullanıcının fikirden ölçülmüş fiziksel prototipe ulaşırken araçlar arasında bağlam kaybetmemesidir. RustPIC deneysel Rust alt kümesidir; Rust dilinin tamamı değildir. Gerçek Rust destekleri ayrı adaptörlerdir. C/C++, Python, assembly, HDL, IEC 61131-3 gibi seçenekler farklı çalışma zamanları ve lisanslar ile ileride ayrı ayrı desteklenebilir.

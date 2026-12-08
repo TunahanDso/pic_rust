@@ -62,10 +62,20 @@ impl Compiler{
         let a=self.next;self.next+=1;self.high=self.high.max(self.next);Ok(a)
     }
     fn user_call(&mut self,c:&syn::ExprCall,wants_value:bool)->R<()>{
-        if !c.attrs.is_empty() || self.depth!=0{return err("user call inside live binary expression unsupported; use a local first");}
+        if !c.attrs.is_empty(){return err("call attributes unsupported");}
         let name=ident(&c.func)?;
         let f=self.functions.get(&name).cloned().ok_or_else(||format!("unknown function {name}"))?;
         if f.returns!=wants_value || c.args.len()!=f.params.len(){return err("function argument or return mismatch");}
+        // Common scratch belongs to the currently evaluating expression, not the callee.
+        // Spill live bytes into this caller's statically disjoint frame BEFORE argument
+        // evaluation; nested argument calls may also clobber common scratch.
+        let live=self.depth;
+        let spill_base=self.next;
+        for i in 0..live{
+            let slot=self.alloc()?;
+            self.emit(I::Byte(O::Movf,0x73+i,Dest::W));self.emit(I::Movwf(slot));
+        }
+        self.depth=0;
         if c.args.len()<=1 {
             if let Some(a)=c.args.first(){self.expr(a)?;}
         }else{
@@ -78,7 +88,17 @@ impl Compiler{
             self.next=base;
         }
         let p=self.pos();self.emit(I::Nop);self.calls.push((p,name.clone()));
-        self.edges.entry(self.current.clone()).or_default().push(name);Ok(())
+        self.edges.entry(self.current.clone()).or_default().push(name);
+        // Callee result in W. 0x72 is reserved common scratch; no calls or
+        // conditional lowering intervene between the save and reload.
+        if live>0{
+            self.emit(I::Movwf(0x72));
+            for i in 0..live{
+                self.emit(I::Byte(O::Movf,spill_base+i,Dest::W));self.emit(I::Movwf(0x73+i));
+            }
+            self.emit(I::Byte(O::Movf,0x72,Dest::W));
+        }
+        self.next=spill_base;self.depth=live;Ok(())
     }
     fn enter(&mut self){self.scopes.push(BTreeMap::new());}
     fn leave(&mut self){
