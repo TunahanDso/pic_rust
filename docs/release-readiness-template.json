@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "candidate_commit": "47d08a54099451eb90a79d629c97248d1c0ae0ae",
+  "gates": {
+    "ci": {
+      "status": "pending",
+      "reviewer_role": "",
+      "evidence_refs": [],
+      "note": ""
+    },
+    "install": {
+      "status": "pending",
+      "reviewer_role": "",
+      "evidence_refs": [],
+      "note": ""
+    },
+    "gui": {
+      "status": "pending",
+      "reviewer_role": "",
+      "evidence_refs": [],
+      "note": ""
+    },
+    "safety": {
+      "status": "pending",
+      "reviewer_role": "",
+      "evidence_refs": [],
+      "note": ""
+    },
+    "bench": {
+      "status": "pending",
+      "reviewer_role": "",
+      "evidence_refs": [],
+      "note": ""
+    },
+    "pilot": {
+      "status": "pending",
+      "reviewer_role": "",
+      "evidence_refs": [],
+      "note": ""
+    },
+    "rights": {
+      "status": "pending",
+      "reviewer_role": "",
+      "evidence_refs": [],
+      "note": ""
+    },
+    "commerce": {
+      "status": "pending",
+      "reviewer_role": "",
+      "evidence_refs": [],
+      "note": ""
+    },
+    "trust": {
+      "status": "pending",
+      "reviewer_role": "",
+      "evidence_refs": [],
+      "note": ""
+    }
+  }
+}

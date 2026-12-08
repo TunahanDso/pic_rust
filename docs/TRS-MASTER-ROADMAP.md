@@ -211,7 +211,7 @@ No automatic erase, retry, power or reset release. No remote/untrusted plugin wr
 - **Bağımlılık:** beta.2.
 - **İşler:** Bug triage, device matrix, crash/error log review; separate supported and experimental features; pricing/license draft; refund terms, privacy, offline mode, support SLA limited.
 - **Kabul:** 0 known critical data-loss/safety bugs; clean install, build, sim, flash only qualified target; release checklist and verified docs.
-- **Durum:** planlandı; issue/PR ve kanıt bağlantısı tamamlandığında buraya eklenir.
+- **Durum:** beta.2.1 hazırlık altyapısı: [yayın kanıt defteri ve denetimi](release-readiness.md). RC kabulü henüz bekliyor.
 
 #### TRS 5.0.0 — Foundation Stable [P0]
 - **Bağımlılık:** rc.1.

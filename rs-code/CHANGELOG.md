@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.1 [candidate]
+
+- RC.1 preparation: added nine-gate exact-commit release evidence ledger, pending template and offline structural validation CLI with strict schema and optional incomplete-gate exit status.
+- Added five regression tests and Linux CI execution; evidence authenticity and publication authorization are explicitly never inferred.
+- Beta.2 exact commit passed four CI workflows. Manual GUI, physical, user, licensing and commercial review remain pending. Development version remains beta, no formal RC promotion.
+
 ## 5.0.0-beta.2 [candidate]
 
 - Added bilingual Feedback & Support panel accessible from Help, Start, Control Center and command palette; six categories including usability and compiler/register problems.

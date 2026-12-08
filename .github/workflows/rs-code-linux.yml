@@ -13,6 +13,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/test_package_preview.py
+      - run: python scripts/test_release_readiness.py
       - name: Package application
         run: |
           version=$(cargo metadata --format-version 1 --no-deps --manifest-path rs-code/Cargo.toml | jq -r '.packages[0].version')

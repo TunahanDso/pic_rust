@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.1 [candidate]
+
+- RC.1 hazırlığı: dokuz kapılı, kesin commit'e bağlı yayın kanıt defteri, bekleyen şablon ve katı şemalı çevrimdışı yapısal denetim komutu eklendi.
+- Beş regresyon testi ve Linux CI çalıştırması eklendi; kanıt özgünlüğü veya yayın yetkisi otomatik kabul edilmez.
+- Beta.2 commit'i dört CI akışından geçti. Manuel arayüz, fiziksel, kullanıcı, lisans ve ticari inceleme bekliyor. Geliştirme sürümü beta olarak kalıyor; resmî RC yükseltmesi yok.
+
 ## 5.0.0-beta.2 [candidate]
 
 - Yardım, Başlangıç, Kontrol merkezi ve komut paletinden çift dilli Geri Bildirim ve Destek paneli; kullanılabilirlik ve derleyici/register dahil altı kategori.
