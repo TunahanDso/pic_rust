@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-beta.2.10 [candidate]
+
+- CEP-04B: independent Python closed-form Timer2/dual PWM oracle consumes actual simulator observations from hand-encoded firmware; 48 configurations, counter, sticky flag, fractional duty, pin levels and cycle checks. CI uploads JSON evidence. No runtime changes or silicon claims. Beta.2.9 exact commit passed all four workflows; new CI pending.
+
 ## 5.0.0-beta.2.9 [candidate]
 
 - CEP-04A: F887 simulator single-output CCP1 PWM on RC2 alongside existing CCP2 on RC1; independent duty latches on shared Timer2 period, direction and basic steering guards.

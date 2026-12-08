@@ -20,6 +20,7 @@ jobs:
       - run: python3 tests/verify_interrupt_context.py
       - run: python3 tests/verify_generated_interrupt.py --binary target/debug/rustpic --report firmware/interrupt-evidence.json
       - run: python3 tests/verify_expressions.py --binary target/debug/rustpic --report firmware/expression-evidence.json
+      - run: python3 tests/verify_pwm_timing.py firmware/pwm-evidence.json
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-hex
@@ -28,3 +29,4 @@ jobs:
             firmware/profile-evidence.json
             firmware/expression-evidence.json
             firmware/interrupt-evidence.json
+            firmware/pwm-evidence.json

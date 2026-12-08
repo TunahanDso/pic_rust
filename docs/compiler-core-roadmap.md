@@ -74,3 +74,7 @@ Opt-in native F887 Timer2 leaf handler, reset relocation within page zero, real 
 ## CEP-04A — beta.2.9 candidate
 
 F887 single-output CCP1/RC2 added beside CCP2/RC1 with independent duty buffering and shared Timer2. Four regression definitions including 64 prescale/postscale combinations. No enhanced bridge/steering/shutdown or physical timing claims. Next: independent timing oracle and Timer0/Timer1 models. Previous beta.2.8 four CI workflows green; new candidate pending.
+
+## CEP-04B — beta.2.10 candidate
+
+Independent closed-form Python oracle compares actual simulator observations from hand-encoded NOP fixtures across 48 configurations. Checks completeness, counter, sticky flag, fractional duty, output and cycle count. CI evidence pending; no runtime change or physical qualification. Next: Timer0/Timer1 models.

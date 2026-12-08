@@ -670,3 +670,6 @@ For each PR: issue ID, exact baseline, touched modules, non-goals, compatibility
 - Existing technical sources: [hardware validation](hardware-validation.md), [verification](verification.md), [IDE docs](../rs-code/README.md), [changelog](../rs-code/CHANGELOG.md), [virtual lab](../rs-code/docs/virtual-circuit-lab.md), [Proteus automation](../rs-code/docs/proteus-automation.md).
 
 Before implementing an adapter pin exact supported versions, review licensing and official API docs, and document integration constraints. No affiliation or endorsement with third parties implied.
+
+### CEP-04B doğrulama kaydı (2026-12-08)
+Beta.2.9 kesin commit dört CI akışından geçti. Beta.2.10 bağımsız Timer2/PWM model denetimi adaydır; fiziksel ve ticari kapılar açık kalır. Ayrıntılar compiler-core-roadmap.md.

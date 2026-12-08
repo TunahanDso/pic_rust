@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.10 [candidate]
+
+- CEP-04B: elle kodlanan firmware ile gerçek simülatör gözlemlerini bağımsız Python formülleriyle karşılaştıran Timer2/çift PWM denetimi; 48 yapılandırma, sayaç, kalıcı flag, kesirli duty, pin seviyeleri ve çevrim kontrolü. CI JSON kanıtı yükler. Çalışma zamanı değişmedi; fiziksel doğrulama yok. Beta.2.9 dört CI akışından geçti; yeni CI bekliyor.
+
 ## 5.0.0-beta.2.9 [candidate]
 
 - CEP-04A: F887 simülatöründe RC1 CCP2 yanında RC2 tek çıkışlı CCP1 PWM; ortak Timer2 periyodu, bağımsız duty latch, yön ve temel steering denetimleri.
