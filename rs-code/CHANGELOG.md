@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-beta.2.28 [candidate]
+
+- Compact programmer title and frame-level regression tests for eight tool windows and the project creation action at small viewport sizes.
+
 ## 5.0.0-beta.2.27 [candidate]
 
 - Viewport-bounded tool windows, scrollable forms and navigation, an adaptive theme picker and a visible output splitter with persistent panel height.

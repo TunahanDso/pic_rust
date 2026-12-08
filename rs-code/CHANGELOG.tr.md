@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.28 [candidate]
+
+- Programlayıcı başlığı dar pencerelere uyar. Sekiz araç penceresinin sınırları ve proje oluşturma düğmesine kaydırarak erişim arayüz testleriyle denetlenir.
+
 ## 5.0.0-beta.2.27 [candidate]
 
 - Araç pencereleri ekran alanına sığar. Formlar ve gezinme alanları kaydırılabilir. Tema seçimi dar alana uyarlanır. Çıktı panelinin yüksekliği görünür tutamaçla ayarlanır ve saklanır.

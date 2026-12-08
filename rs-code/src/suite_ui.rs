@@ -122,7 +122,7 @@ impl Ide{
             let hardware_ready=if firmware_only{self.firmware_only_ready()}else{match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.is_none()),Err(_)=>false},None=>true}};
             let mut assembly_ready=true;
             let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
-            crate::workbench_style::window(ctx, t("RS Hardware Diagnostics / Programmer","RS Donanım Teşhisi / Programlayıcı")).open(&mut open).default_width(720.0).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Device programmer","Cihaz programlayıcı")).open(&mut open).default_width(720.0).show(ctx,|ui|{
                 ui.horizontal_wrapped(|ui|{ui.heading(self.selected_target.to_uppercase());ui.separator();ui.label(&self.suite.tool);});
                 if (busy||self.suite.program_report.is_some())&&self.suite.program_dashboard.is_some(){
                     if let Some(s)=&self.suite.program_dashboard{programmer_dashboard::show(ui,s,self.suite.program_report.as_ref(),self.suite.program_runtime,tr);}

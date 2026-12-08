@@ -476,3 +476,6 @@ mod workspace_navigation_tests {
         assert!(build_location(&parts,"No source position").is_none());
     }
 }
+
+#[cfg(test)]
+mod viewport_tests;
