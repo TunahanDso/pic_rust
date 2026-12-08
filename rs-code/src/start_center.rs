@@ -25,6 +25,7 @@ impl Ide {
             .resizable(false)
             .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(18))
             .show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("start_navigation_body").show(ui,|ui|{
                 ui.add_space(18.);
                 ui.label(RichText::new("TUNIX").strong().size(24.).color(ACCENT));
                 ui.label(RichText::new("RS Code").size(15.).weak());
@@ -53,9 +54,9 @@ impl Ide {
                 }
                     });
                 });
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                ui.separator();
                     ui.small(format!("RS Code  {IDE_VERSION}"));
-                    ui.weak(t("Local workspace", "Yerel çalışma alanı"));
+
                 });
             });
         egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).inner_margin(28)).show(ctx,|ui|{

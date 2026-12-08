@@ -7,7 +7,7 @@ impl Ide{
         let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         if self.new_project{
             let mut open=true;let mut create=false;let mut choose_parent=false;
-            egui::Window::new(t("Create a new project","Yeni proje oluştur")).open(&mut open).collapsible(false).default_width(540.0).resizable(true).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Create a new project","Yeni proje oluştur")).open(&mut open).collapsible(false).default_width(540.0).resizable(true).show(ctx,|ui|{
                 ui.heading(t("Target platform","Hedef platform"));ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui|{
                     if ui.add_sized([200.0,60.0],egui::Button::new("Microchip PIC16 / RustPIC").selected(!avr::is_avr(&self.new_target))).clicked(){self.new_target=rustpic::TARGET.into();}
@@ -27,8 +27,8 @@ impl Ide{
                 ui.strong(t("Project location","Proje konumu"));
                 ui.horizontal_wrapped(|ui|{ui.label(self.new_project_parent.as_ref().map(|p|p.display().to_string()).unwrap_or_else(||t("No location selected","Henüz konum seçilmedi").into()));if ui.button(t("Choose parent folder","Üst klasörü seç")).clicked(){choose_parent=true;}});
                 if let Some(parent)=&self.new_project_parent{ui.small(parent.join(&self.project_name).display().to_string());}
-                ui.separator();ui.strong(t("Automatically created files","Otomatik oluşturulacak dosyalar"));
-                ui.group(|ui|{for item in Project::scaffold_layout(&self.new_target,&self.project_name){ui.monospace(item);}ui.small(format!("build/{}.hex — {}",self.project_name,t("after successful F5 build","başarılı F5 derlemesinden sonra")));});
+                ui.separator();
+                ui.collapsing(t("Project files","Proje dosyaları"),|ui|{for item in Project::scaffold_layout(&self.new_target,&self.project_name){ui.monospace(item);}ui.small(format!("build/{}.hex — {}",self.project_name,t("after successful F5 build","başarılı F5 derlemesinden sonra")));});
                 if let Some(e)=&self.new_project_error{ui.colored_label(Color32::LIGHT_RED,localization::message(e,tr));}
                 let compatible=avr::is_avr(&self.new_target)||match self.template{5=>self.new_target=="pic16f887",3|4=>rustpic::device_info(&self.new_target).is_some_and(|d|d.port_d),_=>true};
                 if !compatible{ui.label(RichText::new(if self.template==5{t("Select PIC16F887 for this lab.","Bu deney için PIC16F887 seç.")}else{t("Calculator template requires PORTD; choose a 40-pin target.","Hesap makinesi şablonu PORTD gerektirir; 40 pinli hedef seç.")}).color(Color32::LIGHT_RED));}
@@ -48,7 +48,7 @@ impl Ide{
         }
         if let Some(mut m)=self.editing_manifest.take(){
             let mut open=true;let mut save=false;
-            egui::Window::new(t("Project settings","Proje ayarları")).open(&mut open).collapsible(false).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Project settings","Proje ayarları")).open(&mut open).collapsible(false).show(ctx,|ui|{
                 ui.label(format!("{} | .trs schema {}",m.name,m.schema_version));
                 ui.label(t("Project version (MAJOR.MINOR.PATCH)","Proje sürümü (MAJOR.MINOR.PATCH)"));ui.text_edit_singleline(&mut m.version);
                 ui.label(t("Entry source (relative .rs path)","Giriş kaynağı (göreli .rs yolu)"));ui.text_edit_singleline(&mut m.entry);
@@ -69,7 +69,7 @@ impl Ide{
         }
         if let Some(action)=self.close{
             let mut choice=0;
-            egui::Window::new(t("Unsaved changes","Kaydedilmemiş değişiklikler")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,[0.0,0.0]).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Unsaved changes","Kaydedilmemiş değişiklikler")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,[0.0,0.0]).show(ctx,|ui|{
                 ui.label(t("Save your changes before closing?","Kapatmadan önce değişiklikleri kaydetmek ister misin?"));
                 ui.horizontal(|ui|{if ui.button(t("Save","Kaydet")).clicked(){choice=1;}if ui.button(t("Discard","Kaydetmeden kapat")).clicked(){choice=2;}if ui.button(t("Cancel","İptal")).clicked(){choice=3;}});
             });
@@ -84,7 +84,7 @@ impl Ide{
             }
         }
         if self.about{
-            egui::Window::new(t("About RS Code","RS Code hakkında")).open(&mut self.about).collapsible(false).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("About RS Code","RS Code hakkında")).open(&mut self.about).collapsible(false).show(ctx,|ui|{
                 ui.label(RichText::new("TUNIX / RS CODE").color(ACCENT).size(24.0).strong());
                 ui.label(format!("IDE {IDE_VERSION} | RustPIC {}",rustpic::VERSION));
                 ui.label(t("Native PIC16 code generation without C or external compiler processes.","C veya harici derleyici süreci olmadan native PIC16 kodu üretir."));
@@ -183,14 +183,14 @@ impl Ide{
         let t=|en,tr_text|loc(tr,en,tr_text);
         let mut open=true;
         let mut action=None;
-        egui::Window::new(t("Command palette","Komut paleti")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,[0.0,85.0]).default_width(470.0).show(ctx,|ui|{
+        crate::workbench_style::window(ctx, t("Command palette","Komut paleti")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,[0.0,8.0]).default_width(470.0).show(ctx,|ui|{
             let r=ui.add(egui::TextEdit::singleline(&mut self.command_query).hint_text(t("Type a command...","Komut yaz...")).desired_width(f32::INFINITY));
             if self.command_query.is_empty() && !r.has_focus(){r.request_focus();}
             let commands=[(t("New project","Yeni proje"),Action::NewProject),(t("Open project","Proje aç"),Action::OpenProject),(t("New source","Yeni kaynak"),Action::NewFile),(t("Open source","Kaynak aç"),Action::OpenFile),(t("Save","Kaydet"),Action::Save),(t("Save all","Tümünü kaydet"),Action::SaveAll),(t("Build project F5","Projeyi derle F5"),Action::BuildProject),(t("Build file F7","Dosyayı derle F7"),Action::Build),(t("Export HEX","HEX dışa aktar"),Action::Export),(t("Hardware Designer","Donanım Tasarımcısı"),Action::Hardware),(t("Proteus Bridge","Proteus Köprüsü"),Action::Proteus),(t("Open output folder","Çıktı klasörünü aç"),Action::OpenOutput),(t("User guide","Kullanım kılavuzu"),Action::Guide),(t("PIC programming course","PIC programlama eğitimi"),Action::Course),(t("Focus mode F11","Odak modu F11"),Action::Focus),(t("Change language","Dili değiştir"),Action::ToggleLanguage),(t("Product Doctor","Ürün teşhis merkezi"),Action::Doctor),(t("Release archive","Sürüm güncelleme arşivi"),Action::Archive),(t("PIC Bench Studio","PIC fiziksel deney stüdyosu"),Action::Bench),(t("Guided Lab Pack","Rehberli deney paketi"),Action::GuidedLab),(t("Go to line Ctrl+G","Satıra git Ctrl+G"),Action::GoTo),(t("Getting started","İlk kullanım rehberi"),Action::GettingStarted),(t("Feedback & support","Geri bildirim ve destek"),Action::Feedback),(t("Home","Başlangıç"),Action::Home)];
             let q=self.command_query.to_lowercase();
             let matches:Vec<_>=commands.into_iter().filter(|(label,_)|label.to_lowercase().contains(&q)).collect();
             if ctx.input(|i|i.key_pressed(Key::Enter)){action=matches.first().map(|x|x.1);}
-            egui::ScrollArea::vertical().max_height(320.0).show(ui,|ui|{
+            egui::ScrollArea::vertical().max_height(ui.available_height().min(320.)).show(ui,|ui|{
                 for (label,a) in matches{if ui.button(label).clicked(){action=Some(a);}}
             });
         });

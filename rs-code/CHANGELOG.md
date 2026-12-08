@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-beta.2.27 [candidate]
+
+- Viewport-bounded tool windows, scrollable forms and navigation, an adaptive theme picker and a visible output splitter with persistent panel height.
+
 ## 5.0.0-beta.2.26 [candidate]
 
 - Project-first start, source-first explorer, labeled build and simulation controls, a direct circuit and programmer entry point, and clickable native compiler diagnostics across project files. The assembly view marks selected terminals and offers a next-unchecked connection action. Reference builds report device-write status.

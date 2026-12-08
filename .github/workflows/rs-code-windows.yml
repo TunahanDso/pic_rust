@@ -55,6 +55,9 @@ jobs:
           go test main.go main_test.go
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build -trimpath -o TunixLauncher.exe main.go
+      - name: Open packaged IDE through the launcher
+        shell: pwsh
+        run: ./scripts/test_windows_launcher.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: TunixLauncher-windows

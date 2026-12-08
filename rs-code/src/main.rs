@@ -68,9 +68,9 @@ impl Theme {fn light(self)->bool{matches!(self,Self::Light|Self::Paper)}fn name(
 const THEMES:[Theme;8]=[Theme::Tunix,Theme::Dark,Theme::Light,Theme::Graphite,Theme::Ocean,Theme::Forest,Theme::Paper,Theme::HighContrast];
 #[derive(Serialize,Deserialize)]
 #[serde(default)]
-struct Settings { theme:Theme,font_size:f32,recent:Vec<PathBuf>,highlight:bool,turkish:bool,focus:bool,live_check:bool,completion:bool,extensions:Vec<Extension>,disabled_extensions:Vec<String>,show_explorer:bool,show_console:bool,preview_updates:bool,program_history:Vec<memory_tools::History>,ui_font_size:f32 }
+struct Settings { output_height:f32,theme:Theme,font_size:f32,recent:Vec<PathBuf>,highlight:bool,turkish:bool,focus:bool,live_check:bool,completion:bool,extensions:Vec<Extension>,disabled_extensions:Vec<String>,show_explorer:bool,show_console:bool,preview_updates:bool,program_history:Vec<memory_tools::History>,ui_font_size:f32 }
 impl Default for Settings {
-    fn default()->Self{Self{theme:Theme::Tunix,font_size:15.0,recent:Vec::new(),highlight:true,turkish:true,focus:false,live_check:true,completion:true,extensions:Vec::new(),disabled_extensions:Vec::new(),show_explorer:true,show_console:true,preview_updates:true,program_history:Vec::new(),ui_font_size:14.0}}
+    fn default()->Self{Self{output_height:140.,theme:Theme::Tunix,font_size:15.0,recent:Vec::new(),highlight:true,turkish:true,focus:false,live_check:true,completion:true,extensions:Vec::new(),disabled_extensions:Vec::new(),show_explorer:true,show_console:true,preview_updates:true,program_history:Vec::new(),ui_font_size:14.0}}
 }
 struct Doc { id:u64,path:Option<PathBuf>,text:String,saved:String,recovered:bool }
 impl Doc {
@@ -433,7 +433,7 @@ impl Ide {
     }
 }
 fn main()->eframe::Result<()>{
-    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_app_id("Tunix RS Code 3").with_inner_size([1280.0,800.0]).with_min_inner_size([850.0,560.0]),..Default::default()};
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_app_id("Tunix RS Code 3").with_inner_size([1080.,680.]).with_min_inner_size([540.,360.]).with_maximized(true),..Default::default()};
     eframe::run_native(&format!("Tunix RS Code {IDE_VERSION}"),options,Box::new(|cc|Ok(Box::new(Ide::new(cc)))))
 }
 

@@ -7,7 +7,7 @@ impl Ide{
         let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         let mut action=None;let mut theme_changed=false;
         egui::TopBottomPanel::top("menu").show(ctx,|ui|{
-            egui::menu::bar(ui,|ui|{
+            egui::ScrollArea::horizontal().id_salt("main_menu_scroll").show(ui,|ui|{egui::menu::bar(ui,|ui|{
                 if ui.add(egui::Button::new(RichText::new("TUNIX").strong()).frame(false)).on_hover_text(t("Start center","Başlangıç merkezi")).clicked(){action=Some(Action::Home);}
                 ui.separator();
                 ui.menu_button(t("File","Dosya"),|ui|{
@@ -61,7 +61,7 @@ impl Ide{
                         if ui.button(label).clicked(){action=Some(a);ui.close_menu();}
                     }
                 });
-            });
+            });});
             ui.separator();
             ui.horizontal_wrapped(|ui|{
                 let name=self.project.as_ref().map(|p|p.manifest.name.as_str()).unwrap_or(t("Loose file","Bağımsız dosya"));
@@ -100,6 +100,7 @@ impl Ide{
         let tr=self.settings.turkish; let t=|en,tr_text|loc(tr,en,tr_text);
         let mut open=None;let mut action=None;
         egui::SidePanel::left("explorer").resizable(true).default_width(245.0).min_width(180.0).show(ctx,|ui|{
+            egui::ScrollArea::vertical().id_salt("explorer_body").show(ui,|ui|{
             workbench_style::section(ui,t("EXPLORER","GEZGİN"));
             ui.separator();
             if let Some(p)=&self.project{
@@ -135,6 +136,7 @@ impl Ide{
             egui::ScrollArea::vertical().id_salt("outline_scroll").max_height(200.).show(ui,|ui|{
                 for (name,line) in &self.outline{if workbench_style::row(ui,RichText::new(format!("fn {name}  ·  {line}")).small()).clicked(){self.jump_line=Some(*line);self.jump_col=1;self.home=false;self.book=None;self.show_listing=false;self.show_hex=false;}}
             });
+            });
 
         });
         if let Some(p)=open{if let Err(e)=self.open_doc(&p){self.log(e,true);}}
@@ -150,8 +152,8 @@ impl Ide{
             });
         });
         let mut reveal=None;
-        egui::TopBottomPanel::bottom("console").resizable(true).default_height(140.0).min_height(70.0).show(ctx,|ui|{
-            ui.horizontal(|ui|{
+        workbench_style::output_panel(ctx,&mut self.settings.output_height,t("Drag to resize output","Çıktı yüksekliğini ayarlamak için sürükle"),|ui|{
+            ui.horizontal_wrapped(|ui|{
                 ui.selectable_value(&mut self.shell.errors_only,false,t("Output","Çıktı"));
                 ui.selectable_value(&mut self.shell.errors_only,true,format!("{} · {}",t("Errors","Hatalar"),self.logs.iter().filter(|(_,err,_)|*err).count()));
                 ui.separator();
@@ -167,7 +169,7 @@ impl Ide{
             if let Some(a)=&self.artifact{
                 ui.add(egui::ProgressBar::new(a.build.words as f32/a.build.page_limit as f32).text(format!("{}: {} / {} {}",t("Program page","Program sayfası"),a.build.words,a.build.page_limit,t("words","sözcük"))));
             }
-            egui::ScrollArea::vertical().stick_to_bottom(true).show(ui,|ui|{
+            egui::ScrollArea::both().auto_shrink([false,false]).stick_to_bottom(true).show(ui,|ui|{
                 if self.shell.errors_only && !self.logs.iter().any(|(_,err,_)|*err){ui.weak(t("No errors recorded","Kayıtlı hata yok"));}
                 for (line,error,location) in self.logs.iter().filter(|(_,err,_)|!self.shell.errors_only || *err){
                     let text=RichText::new(localization::message(line,tr)).monospace().size(12.0);
@@ -199,10 +201,10 @@ impl Ide{
             });
             ui.separator();
             if self.search{
-                ui.horizontal(|ui|{
-                    ui.label(t("Find","Bul"));ui.text_edit_singleline(&mut self.find);
+                ui.horizontal_wrapped(|ui|{
+                    ui.label(t("Find","Bul"));ui.add(egui::TextEdit::singleline(&mut self.find).desired_width(120.));
                     let count=if self.find.is_empty(){0}else{self.docs[self.active].text.matches(&self.find).count()};
-                    ui.label(format!("{count} {}",t("matches","eşleşme")));ui.label(t("Replace","Değiştir"));ui.text_edit_singleline(&mut self.replacement);
+                    ui.label(format!("{count} {}",t("matches","eşleşme")));ui.label(t("Replace","Değiştir"));ui.add(egui::TextEdit::singleline(&mut self.replacement).desired_width(120.));
                     if ui.add_enabled(count>0,egui::Button::new(t("Replace all","Tümünü değiştir"))).clicked(){
                         self.docs[self.active].text=self.docs[self.active].text.replace(&self.find,&self.replacement);edited=true;
                     }
@@ -279,7 +281,7 @@ impl Ide{
                     if out.response.changed() && self.settings.completion{self.complete=false;}
                     let options=if !avr::is_avr(&self.selected_target)&&(self.settings.completion||self.complete){intelligence::suggestions(&d.text,self.caret,&self.selected_target,&packs,&self.settings.disabled_extensions,self.complete)}else{Vec::new()};
                     if !options.is_empty() && (out.response.has_focus()||self.complete){
-                        egui::Window::new(t("Suggestions","Kod önerileri")).id(egui::Id::new("completion")).collapsible(false).resizable(false).default_width(350.0).show(ctx,|ui|{
+                        crate::workbench_style::window(ctx, t("Suggestions","Kod önerileri")).id(egui::Id::new("completion")).collapsible(false).resizable(false).default_width(350.0).show(ctx,|ui|{
                             for p in options{if ui.button(format!("{}  ·  {}",p.label,p.description)).clicked(){
                                 self.caret=intelligence::replace_prefix(&mut d.text,self.caret,&p.body);
                                 out.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.caret))));out.state.store(ctx,out.response.id);out.response.request_focus();self.complete=false;edited=true;break;

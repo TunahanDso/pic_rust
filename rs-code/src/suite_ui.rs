@@ -15,7 +15,7 @@ impl Ide{
         if let Some(job)=&self.suite.ai_job{if let Some(result)=job.poll(){self.suite.answer=result;self.suite.ai_job=None;}else{ctx.request_repaint_after(std::time::Duration::from_millis(200));}}
         if self.suite.debug{
             let mut open=true;let mut load=false;let mut step=false;let mut reset=false;let mut proteus=false;
-            egui::Window::new(t("RS Simulator Studio","RS Simülasyon Stüdyosu")).open(&mut open).default_width(920.0).default_height(570.0).max_size(ctx.screen_rect().size()-egui::vec2(32.,70.)).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("RS Simulator Studio","RS Simülasyon Stüdyosu")).open(&mut open).default_width(920.0).default_height(570.0).show(ctx,|ui|{
                 ui.horizontal_wrapped(|ui|{
                     let ready=self.suite.machine.is_some();
                     load=ui.add_enabled(self.artifact.is_some(),egui::Button::new(t("Load build","Derlemeyi yükle"))).clicked();
@@ -122,7 +122,7 @@ impl Ide{
             let hardware_ready=if firmware_only{self.firmware_only_ready()}else{match &self.project{Some(p)=>match hardware::load(p){Ok(Some(b))=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.as_ref()==Some(&b))&&!b.findings(&self.selected_target).iter().any(|f|f.error)&&(!self.suite.program_tool_power||b.probe_allowed()),Ok(None)=>!self.hardware.dirty()&&self.artifact.as_ref().is_some_and(|a|a.project_path.as_ref()==Some(&p.path)&&a.hardware.is_none()),Err(_)=>false},None=>true}};
             let mut assembly_ready=true;
             let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
-            egui::Window::new(t("RS Hardware Diagnostics / Programmer","RS Donanım Teşhisi / Programlayıcı")).open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("RS Hardware Diagnostics / Programmer","RS Donanım Teşhisi / Programlayıcı")).open(&mut open).default_width(720.0).show(ctx,|ui|{
                 ui.horizontal_wrapped(|ui|{ui.heading(self.selected_target.to_uppercase());ui.separator();ui.label(&self.suite.tool);});
                 if (busy||self.suite.program_report.is_some())&&self.suite.program_dashboard.is_some(){
                     if let Some(s)=&self.suite.program_dashboard{programmer_dashboard::show(ui,s,self.suite.program_report.as_ref(),self.suite.program_runtime,tr);}
@@ -290,7 +290,7 @@ impl Ide{
         }
         if self.suite.market{
             let mut open=true;
-            egui::Window::new(t("RS Extension Library","RS Eklenti Kütüphanesi")).open(&mut open).default_width(680.0).max_height((ctx.screen_rect().height()-80.).max(200.)).vscroll(true).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("RS Extension Library","RS Eklenti Kütüphanesi")).open(&mut open).default_width(680.0).show(ctx,|ui|{
                 ui.label(t("Offline curated packages; no remote registry or executable plug-ins.","Çevrimdışı seçilmiş paketler; uzak mağaza veya çalıştırılabilir eklenti yok."));
                 ui.add(egui::TextEdit::singleline(&mut self.suite.market_query).hint_text(t("Search packages","Paket ara")));
                 let q=self.suite.market_query.to_lowercase();
@@ -307,7 +307,7 @@ impl Ide{
         }
         if self.suite.assistant{
             let mut open=true;let mut ask=false;
-            egui::Window::new("RS Intelligence").open(&mut open).default_width(660.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, "RS Intelligence").open(&mut open).default_width(660.0).show(ctx,|ui|{
                 ui.label(t("Optional Ollama CLI assistant. Requires installed Ollama and a local model. No automatic edits; model output can be wrong. Ollama configuration determines whether a model is local or remote.","İsteğe bağlı Ollama CLI asistanı. Ollama ve yerel model gerekir. Otomatik düzenleme yok; model yanılabilir. Yerel/uzak çalışma Ollama yapılandırmasına bağlıdır."));
                 ui.horizontal(|ui|{ui.label("Model");ui.text_edit_singleline(&mut self.suite.model);});
                 ui.checkbox(&mut self.suite.include_source,t("Include active source in prompt","Aktif kaynağı isteme dahil et"));

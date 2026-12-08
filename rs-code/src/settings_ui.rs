@@ -6,22 +6,25 @@ impl Ide{
     pub(super) fn settings_center(&mut self,ctx:&egui::Context){
         let tr=self.settings.turkish;let t=|en,tr_text|loc(tr,en,tr_text);let mut theme_changed=false;
         egui::SidePanel::left("settings_nav").default_width(200.0).resizable(false).show(ctx,|ui|{
+            egui::ScrollArea::vertical().id_salt("settings_navigation").show(ui,|ui|{
             ui.heading(t("Control center","Kontrol merkezi"));ui.add_space(12.0);
             for (name,p) in [(t("Appearance & editor","Görünüm ve editör"),Panel::Settings),(t("Updates","Güncellemeler"),Panel::Updates),(t("Toolchains","Araç zincirleri"),Panel::Toolchains),(t("Product Doctor","Ürün teşhis merkezi"),Panel::Doctor),(t("Release archive","Sürüm arşivi"),Panel::Archive),(t("PIC Bench Studio","PIC deney stüdyosu"),Panel::Bench),(t("Guided Lab Pack","Rehberli deney paketi"),Panel::GuidedLab),(t("Feedback & support","Geri bildirim ve destek"),Panel::Feedback)]{ui.selectable_value(&mut self.shell.panel,p,name);}
             ui.separator();if ui.button(t("Back to workspace","Çalışma alanına dön")).clicked(){self.shell.panel=Panel::Workspace;}
+            });
         });
         egui::CentralPanel::default().show(ctx,|ui|{egui::ScrollArea::vertical().show(ui,|ui|{
             match self.shell.panel{
                 Panel::Settings=>{
                     ui.heading(t("Appearance & editor","Görünüm ve editör"));ui.label(t("Personalize your workspace.","Çalışma alanını kişiselleştir."));ui.add_space(12.0);
                     ui.strong(t("Color theme","Renk teması"));
-                    egui::Grid::new("theme_cards").num_columns(2).spacing([12.0,10.0]).show(ui,|ui|{
+                    let theme_columns=if ui.available_width()<420.{1}else{2};
+                    egui::Grid::new("theme_cards").num_columns(theme_columns).spacing([12.0,10.0]).show(ui,|ui|{
                         for (i,theme) in THEMES.into_iter().enumerate(){
                             let active=self.settings.theme==theme;
                             let color=match theme{Theme::Tunix=>Color32::from_rgb(35,63,90),Theme::Dark=>Color32::from_gray(45),Theme::Light=>Color32::from_gray(235),Theme::Graphite=>Color32::from_rgb(62,65,72),Theme::Ocean=>Color32::from_rgb(23,66,92),Theme::Forest=>Color32::from_rgb(36,76,55),Theme::Paper=>Color32::from_rgb(236,228,210),Theme::HighContrast=>Color32::BLACK};
                             let text=RichText::new(format!("{}{}",if active{"●  "}else{""},theme.name())).color(if theme.light(){Color32::BLACK}else{Color32::WHITE}).strong();
                             if ui.add_sized([200.0,48.0],egui::Button::new(text).fill(color)).clicked(){self.settings.theme=theme;theme_changed=true;}
-                            if i%2==1{ui.end_row();}
+                            if (i+1)%theme_columns==0{ui.end_row();}
                         }
                     });
                     ui.separator();ui.strong(t("Editor","Editör"));
@@ -82,7 +85,7 @@ impl Ide{
         let tr=self.settings.turkish;let t=|en,tr_text|loc(tr,en,tr_text);
         if self.shell.trust_open{
             let mut open=true;let mut go=false;
-            egui::Window::new(t("Trust & build Arduino project","Arduino projesine güven ve derle")).open(&mut open).collapsible(false).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Trust & build Arduino project","Arduino projesine güven ve derle")).open(&mut open).collapsible(false).show(ctx,|ui|{
                 ui.label(t("Cargo can execute build scripts and download dependencies. Only build trusted projects. All open changes will be saved first.","Cargo derleme betiklerini çalıştırabilir ve bağımlılık indirebilir. Yalnızca güvendiğin projeleri derle. Önce açık değişiklikler kaydedilir."));
                 if let Some(p)=&self.project{ui.monospace(p.root().display().to_string());}
                 go=ui.button(t("Trust, save and build","Güven, kaydet ve derle")).clicked();
@@ -91,7 +94,7 @@ impl Ide{
         }
         if self.shell.upload_open && avr::is_avr(&self.selected_target){
             let mut open=true;let mut upload=false;
-            egui::Window::new(t("Arduino upload","Arduino yükleme")).open(&mut open).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Arduino upload","Arduino yükleme")).open(&mut open).show(ctx,|ui|{
                 ui.label(avr::label(&self.selected_target));ui.label(t("Requires avrdude and a connected compatible board. This overwrites existing firmware.","avrdude ve bağlı uyumlu kart gerekir. Mevcut firmware'in üzerine yazılır."));
                 ui.horizontal(|ui|{ui.label(t("Serial port","Seri port"));if ui.text_edit_singleline(&mut self.shell.serial_port).changed(){self.shell.upload_confirm=false;}});
                 if self.selected_target==avr::NANO&&ui.checkbox(&mut self.shell.old_bootloader,t("Old Nano bootloader (57600)","Eski Nano bootloader (57600)")).changed(){self.shell.upload_confirm=false;}

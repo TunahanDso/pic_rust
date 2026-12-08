@@ -199,7 +199,7 @@ impl Ide {
         let mut open = true;
         let tr = self.settings.turkish;
         let t = |en, tr_text| loc(tr, en, tr_text);
-        egui::Window::new(t("Device lab", "Cihaz laboratuvarı"))
+        crate::workbench_style::window(ctx, t("Device lab", "Cihaz laboratuvarı"))
             .open(&mut open)
             .default_width(550.0)
             .show(ctx, |ui| {

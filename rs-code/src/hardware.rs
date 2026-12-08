@@ -222,7 +222,7 @@ pub enum Effect{None,Saved,Source(String)}
 pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
  let t=|en,tr_text|crate::loc(tr,en,tr_text);let mut effect=Effect::None;let mut open=view.open;
  let mut save_now=false;let mut reload=false;let mut imported=false;let mut export=false;let mut generate=false;let mut test=false;let mut reference=false;let mut report=false;let mut export_components=false;
- egui::Window::new(t("RS Hardware Designer","RS Donanım Tasarımcısı")).open(&mut open).default_width(760.).max_height((ctx.screen_rect().height()-60.).max(200.)).vscroll(true).show(ctx,|ui|{
+ crate::workbench_style::window(ctx, t("RS Hardware Designer","RS Donanım Tasarımcısı")).open(&mut open).default_width(760.).show(ctx,|ui|{
   ui.horizontal_wrapped(|ui|{ui.heading(&p.manifest.name);if ui.button(t("Open Proteus Bridge","Proteus Köprüsünü aç")).clicked(){view.proteus_requested=true;}});ui.small(t("PIC16F887 DIP-40 design intent · no physical wiring detection or SPICE claim","PIC16F887 DIP-40 tasarım verisi · fiziksel kablo tespiti veya SPICE değildir"));
   if p.manifest.target!="pic16f887"{ui.colored_label(Color32::YELLOW,t("This first designer profile supports PIC16F887 only.","İlk tasarım profili yalnız PIC16F887 destekler."));return;}
   ui.horizontal_wrapped(|ui|{

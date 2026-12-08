@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.27 [candidate]
+
+- Araç pencereleri ekran alanına sığar. Formlar ve gezinme alanları kaydırılabilir. Tema seçimi dar alana uyarlanır. Çıktı panelinin yüksekliği görünür tutamaçla ayarlanır ve saklanır.
+
 ## 5.0.0-beta.2.26 [candidate]
 
 - Başlangıçta son projeler, gezginde önce kaynak dosyalar. Derleme ve simülasyon komutları etiketlendi. Devre ve programlayıcıya doğrudan erişim, proje derleme hatasından ilgili dosyaya geçiş, seçili bağlantı uçlarının vurgulanması ve sıradaki kontrol edilmemiş hatta geçiş eklendi. Örnek derleme sonucu cihaza yazma durumunu gösterir.

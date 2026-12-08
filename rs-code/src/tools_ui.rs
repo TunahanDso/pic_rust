@@ -9,7 +9,7 @@ impl Ide{
             let mut open=true;let mut apply=false;let mut cancel=false;
             let line_count=self.active_doc().map(|d|d.text.split('\n').count()).unwrap_or(0);
             let parsed=intelligence::parse_location(&input).filter(|(line,_)|*line<=line_count);
-            egui::Window::new(t("Go to line / column","Satır / sütuna git")).id(egui::Id::new("goto_location")).open(&mut open).collapsible(false).resizable(false).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Go to line / column","Satır / sütuna git")).id(egui::Id::new("goto_location")).open(&mut open).collapsible(false).resizable(false).show(ctx,|ui|{
                 ui.label(format!("{}: 1–{line_count}",t("Line range","Satır aralığı")));
                 let r=ui.add(egui::TextEdit::singleline(&mut input).hint_text("124:5").desired_width(220.));
                 if input.is_empty(){r.request_focus();}
@@ -26,7 +26,7 @@ impl Ide{
         }
         if self.devices_open{
             let mut open=true;
-            egui::Window::new(t("Device catalog","PIC cihaz kataloğu")).open(&mut open).default_width(560.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Device catalog","PIC cihaz kataloğu")).open(&mut open).default_width(560.0).show(ctx,|ui|{
                 ui.label(t("Native classic mid-range profiles; XT 4 MHz, paged flash. New profiles are experimental, not hardware certified.","Native klasik mid-range profilleri; XT 4 MHz, sayfalı flash. Yeni profiller deneysel, donanım onaylı değil."));
                 ui.add(egui::TextEdit::singleline(&mut self.device_query).hint_text(t("Search device","Cihaz ara")));
                 let q=self.device_query.to_lowercase();
@@ -61,7 +61,7 @@ impl Ide{
         }
         if self.extensions_open{
             let mut open=true;let mut import=false;let mut remove=None;
-            egui::Window::new(t("Extension manager","Eklenti yöneticisi")).open(&mut open).default_width(510.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Extension manager","Eklenti yöneticisi")).open(&mut open).default_width(510.0).show(ctx,|ui|{
                 if ui.button(t("Import .rsext","RSEXT içe aktar")).clicked(){import=true;}
                 let mut packs=intelligence::builtin();packs.extend(self.settings.extensions.clone());
                 for p in packs{
@@ -91,7 +91,7 @@ impl Ide{
             }
             let mut open=true;let mut apply=false;
             let diff=intelligence::change_preview(&proposal.original,&proposal.code);
-            egui::Window::new(t("Quick fix preview","Hızlı düzeltme önizleme")).open(&mut open).default_width(530.0).show(ctx,|ui|{
+            crate::workbench_style::window(ctx, t("Quick fix preview","Hızlı düzeltme önizleme")).open(&mut open).default_width(530.0).show(ctx,|ui|{
                 ui.heading(&proposal.title);
                 ui.weak(format!("{} · {} {} · −{} / +{}",proposal.target,t("Line","Satır"),diff.first_line,diff.removed,diff.added));
                 ui.label(t("Compiler accepted the proposed change. Review its meaning before applying.","Derleyici öneriyi kabul etti. Uygulamadan önce anlamını incele."));

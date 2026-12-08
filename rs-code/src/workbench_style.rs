@@ -48,3 +48,73 @@ mod tests{
         assert!(out.starts_with('…')&&out.ends_with("/main.rs"));assert_eq!(out.chars().count(),71);
     }
 }
+
+/// Leave room for title bars, borders and scroll bars at the current DPI.
+pub fn window<'a>(ctx: &egui::Context, title: impl Into<egui::WidgetText>) -> egui::Window<'a> {
+    let screen = ctx.screen_rect();
+    let body = (screen.size() - egui::vec2(32., 72.)).max(egui::vec2(1., 1.));
+    egui::Window::new(title)
+        .constrain_to(screen)
+        .min_size(body.min(egui::vec2(160., 60.)))
+        .max_size(body)
+        .hscroll(screen.width() < 760.)
+        .vscroll(true)
+}
+
+pub fn output_panel(ctx: &egui::Context, preferred: &mut f32, hint: &str, contents: impl FnOnce(&mut Ui)) {
+    let available = ctx.available_rect().height();
+    let max = (available * 0.7).max(1.);
+    let min = 88_f32.min(max);
+    let height = preferred.clamp(min, max);
+    egui::TopBottomPanel::bottom("console").exact_height(height).show(ctx, |ui| {
+        let (rect, grip) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 12.), egui::Sense::drag());
+        let grip = grip.on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text(hint);
+        let center = rect.center();
+        ui.painter().hline(center.x-22. ..=center.x+22., center.y, Stroke::new(2., ui.style().interact(&grip).fg_stroke.color));
+        if grip.dragged() {
+            // Apply pointer motion once per frame. Preserve the user's preferred
+            // height when only the viewport or DPI changes.
+            *preferred = (height - grip.drag_delta().y).clamp(min, max);
+            ctx.request_repaint();
+        }
+        contents(ui);
+    });
+}
+
+#[cfg(test)]
+mod viewport_tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
+
+    #[test]
+    fn empty_output_drag_expands_and_shrinks_and_preserves_editor_room() {
+        let ctx = egui::Context::default();
+        let mut preferred = 140.;
+        let mut frame = |height, events| {
+            let mut top = 0.;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640., height))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                output_panel(ctx, &mut preferred, "Resize", |_| {});
+                top = ctx.available_rect().bottom();
+                egui::CentralPanel::default().show(ctx, |_| {});
+            });
+            top
+        };
+        let start = frame(560., vec![]);
+        let pos = egui::pos2(320.,start+8.);
+        let press = |pos,pressed| Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE};
+        frame(560.,vec![Event::PointerMoved(pos),press(pos,true)]);
+        let up = pos-egui::vec2(0.,90.);
+        frame(560.,vec![Event::PointerMoved(up)]);
+        let expanded = frame(560.,vec![]);
+        assert!(expanded < start-60., "{start} → {expanded}");
+        frame(560.,vec![Event::PointerMoved(pos)]);
+        let reduced = frame(560.,vec![press(pos,false)]);
+        assert!(reduced > expanded+60.);
+        assert!(frame(280.,vec![]) >= 80.);
+    }
+}

@@ -33,7 +33,7 @@ impl View{
  if self.reference.is_empty(){self.reference="U1".into();}
  let t=|en,translation|crate::loc(tr,en,translation);
  let mut open=self.open;let mut apply=false;
- egui::Window::new(t("Proteus Bridge","Proteus Köprüsü")).open(&mut open).default_width(740.).max_height((ctx.screen_rect().height()-80.).max(200.)).vscroll(true).show(ctx,|ui|{
+ crate::workbench_style::window(ctx, t("Proteus Bridge","Proteus Köprüsü")).open(&mut open).default_width(740.).show(ctx,|ui|{
   ui.heading(t("Project, netlist and firmware handoff","Proje, netlist ve firmware aktarımı"));
   ui.small(t("Native project files are not parsed; Windows automation is experimental.","Yerel proje dosyaları ayrıştırılmaz; Windows otomasyonu deneysel."));
   ui.group(|ui|{
