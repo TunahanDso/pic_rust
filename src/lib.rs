@@ -3,6 +3,7 @@
 mod pic16;
 mod device;
 mod compiler;
+mod interrupt_abi;
 pub mod simulator;
 
 pub use device::{Device, DEVICES, REGISTER_NAMES, lookup as device_info};

@@ -8,6 +8,7 @@ use crate::{Device,Build,device_info};
 pub struct Machine {
  pub device:Device,pub program:Vec<u16>,pub pc:u16,pub w:u8,pub cycles:u64,pub stack:Vec<u16>,
  pub breakpoints:BTreeSet<u16>,pub halted:Option<String>,pub trace:Vec<(u64,u16,u16)>,
+ interrupt_active:bool,
  prescale_phase:u8, timer_post:u8, duty_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
  pub signals:VecDeque<SignalSample>,capture_signals:bool,pub signal_dropped:u64,
 }
@@ -16,9 +17,9 @@ impl Machine {
  pub fn new(target:&str,program:Vec<u16>)->Result<Self,String>{
   let device=*device_info(target).ok_or("Unsupported simulator target")?;
   if program.is_empty()||program.len()>device.flash_words||program.iter().any(|w|*w>0x3fff){return Err("Invalid program image".into());}
-  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],prescale_phase:0,timer_post:0,duty_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
+  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,prescale_phase:0,timer_post:0,duty_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
  }
- pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.ram=[0;512];self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.ram[0x92]=255;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
+ pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.ram=[0;512];self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.ram[0x92]=255;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
  fn canonical(a:usize)->usize{let f=a&127;if [2,3,4,10,11].contains(&f)||f>=0x70{f}else{a&511}}
  pub fn memory(&self,address:u16)->u8{
   let a=Self::canonical(address as usize);
@@ -34,6 +35,21 @@ impl Machine {
  pub fn clear_signals(&mut self){self.signals.clear();self.signal_dropped=0;self.sample_signals();}
  fn sample_signals(&mut self){if !self.capture_signals{return;}let mut levels=[0;4];let mut directions=[0;4];for i in 0..if self.device.port_d{4}else{3}{levels[i]=self.memory(5+i as u16);directions[i]=self.memory(0x85+i as u16);}let sample=SignalSample{cycle:self.cycles,levels,directions};if self.signals.back().is_some_and(|p|p.levels==levels&&p.directions==directions){return;}if self.signals.len()>=SIGNAL_LIMIT{self.signals.pop_front();self.signal_dropped+=1;}self.signals.push_back(sample);}
  pub fn status(&self)->u8{self.ram[3]}
+ /// Explicit test-only event injection at an instruction boundary.
+ /// F887 only. Caller must supply a fixture with a valid vector and reserved
+ /// context storage. No flag arbitration, latency model or automatic dispatch.
+ pub fn inject_interrupt(&mut self)->Result<bool,String>{
+    if self.device.id!="pic16f887"{return Err("Interrupt injection fixture supports PIC16F887 only".into());}
+    if self.halted.is_some(){return Err("Cannot inject into halted machine".into());}
+    if self.interrupt_active{return Err("Nested interrupt injection unsupported".into());}
+    if self.ram[11]&0x80==0{return Ok(false);}
+    if self.stack.len()>=crate::device::STACK_DEPTH{return Err("Interrupt return stack overflow".into());}
+    if self.program.len()<=4||self.pc as usize>=self.program.len(){return Err("Invalid interrupt vector or return PC".into());}
+    self.stack.push(self.pc);self.ram[11]&=!0x80;self.pc=4;self.interrupt_active=true;
+    // No cycles are assigned to entry: this is a boundary event, not a latency model.
+    Ok(true)
+ }
+ pub fn interrupt_active(&self)->bool{self.interrupt_active}
  fn file_addr(&self,f:u16)->u16{(((self.ram[3]>>5)&3)as u16)*128+(f&127)}
  fn read_file(&self,f:u16)->u8{self.memory(self.file_addr(f))}
  fn write_file(&mut self,f:u16,v:u8){
@@ -78,7 +94,7 @@ impl Machine {
   self.trace.push((self.cycles,address,word));if self.trace.len()>256{self.trace.drain(..128);}
   let f=word&127;let k=word as u8;
   match word{
-   0=>{},8=>self.ret()?,9=>{self.ret()?;self.ram[11]|=128;},0x63=>{self.halted=Some("SLEEP (watchdog/interrupts not modeled)".into());},0x64=>{},0x100=>{self.w=0;self.zero(0);},
+   0=>{},8=>self.ret()?,9=>{self.ret()?;self.ram[11]|=128;self.interrupt_active=false;},0x63=>{self.halted=Some("SLEEP (watchdog/interrupts not modeled)".into());},0x64=>{},0x100=>{self.w=0;self.zero(0);},
    _ if word&0x3f80==0x80=>self.write_file(f,self.w),
    _ if word&0x3f80==0x180=>{self.write_file(f,0);self.zero(0);},
    _ if word&0x3800==0x2000=>{if self.stack.len()>=8{return Err("Hardware stack overflow".into());}self.stack.push(self.pc);self.pc=self.branch(word);self.cycles+=1;},
@@ -145,4 +161,58 @@ mod motor_acceptance {
 
 #[cfg(test)]mod signal_tests{use super::*;
  #[test]fn records_virtual_input_and_output(){let b=crate::build("fn main(){write_reg(TRISD,254);loop{gpio_high();delay_ms(1);gpio_low();delay_ms(1);}}",crate::TARGET,crate::CLOCK_HZ).unwrap();let mut m=Machine::from_build(&b).unwrap();m.capture_signals(true);m.input(5,1).unwrap();m.run(5000).unwrap();assert!(m.signals.iter().any(|x|x.levels[0]&1!=0));assert!(m.signals.iter().any(|x|x.levels[3]&1!=0));assert!(m.signals.iter().any(|x|x.directions[3]&1==0));assert!(m.signals.iter().zip(m.signals.iter().skip(1)).all(|(a,b)|a.cycle<=b.cycle));m.reset();assert_eq!(m.signals.len(),1);assert_eq!(m.signals[0].cycle,0);}
+}
+
+#[cfg(test)]
+mod interrupt_context_tests{
+ use super::*;
+ use crate::interrupt_abi;
+ use crate::pic16::{Instruction as I,LiteralOp as L};
+ fn fixture()->Machine{
+    let mut image=vec![0;8192];
+    let mut code=interrupt_abi::enter().to_vec();
+    // Leaf handler deliberately clobbers W, STATUS arithmetic flags, PCLATH
+    // and writes a dedicated bank-zero marker. No call or shared scratch use.
+    code.extend([I::Literal(L::Movlw,0x5a),I::Movwf(0x20),I::Clrf(0x21),I::Literal(L::Movlw,0xff),I::Literal(L::Addlw,1),I::Literal(L::Movlw,0x18),I::Movwf(10)]);
+    code.extend(interrupt_abi::leave());
+    for (i,ins) in code.into_iter().enumerate(){image[4+i]=ins.encode().unwrap();}
+    Machine::new("pic16f887",image).unwrap()
+ }
+ #[test]fn all_banks_pages_flags_and_w_survive(){
+    for bank in 0..4u8{for page in 0..4u8{for flags in 0..8u8{for w in [0,1,0x80,0xff]{
+        let mut m=fixture();m.pc=0x100+(page as u16)*2048;m.w=w;
+        let status=0x18|(bank<<5)|flags;let pclath=(page<<3)|5;
+        m.ram[3]=status;m.ram[10]=pclath;m.ram[11]=0xa5;
+        for a in 0x70..0x7d{m.ram[a]=a as u8^0xa5;}
+        let scratch=m.ram[0x70..0x7d].to_vec();
+        let pc=m.pc;
+        assert!(m.inject_interrupt().unwrap());assert!(m.interrupt_active());assert_eq!(m.pc,4);assert_eq!(m.ram[11],0x25);
+        for _ in 0..22{m.step().unwrap();}
+        assert_eq!((m.pc,m.w,m.status(),m.ram[10],m.ram[11]),(pc,w,status,pclath,0xa5));
+        assert!(!m.interrupt_active());assert!(m.stack.is_empty());assert_eq!(m.latch(0x20),0x5a);
+        assert_eq!(&m.ram[0x70..0x7d],scratch.as_slice());
+    }}}}
+ }
+ #[test]fn existing_stack_and_overflow(){
+    let mut m=fixture();m.pc=0x100;m.ram[11]=128;
+    m.stack=vec![0x40,0x41,0x42,0x43,0x44,0x45,0x46];let before=m.stack.clone();
+    assert!(m.inject_interrupt().unwrap());assert_eq!(m.stack.len(),8);
+    for _ in 0..22{m.step().unwrap();}
+    assert_eq!(m.stack,before);assert_eq!(m.pc,0x100);
+    m.stack.push(0x47);let before=m.stack.clone();
+    assert!(m.inject_interrupt().is_err());assert_eq!(m.stack,before);assert_eq!(m.pc,0x100);assert_eq!(m.ram[11],128);
+ }
+ #[test]fn masked_nested_reset_and_unsupported_target(){
+    let mut m=fixture();m.pc=0x100;
+    assert!(!m.inject_interrupt().unwrap());assert_eq!(m.pc,0x100);
+    m.ram[11]=128;assert!(m.inject_interrupt().unwrap());
+    m.ram[11]=128;assert!(m.inject_interrupt().is_err());assert_eq!(m.stack.len(),1);
+    m.reset();assert!(!m.interrupt_active());assert!(m.stack.is_empty());
+    let mut other=Machine::new("pic16f877a",vec![0;32]).unwrap();assert!(other.inject_interrupt().is_err());
+ }
+ #[test]fn ordinary_compiler_still_traps_and_rejects_isr_syntax(){
+    let b=crate::build("fn main(){loop{}}",crate::TARGET,crate::CLOCK_HZ).unwrap();
+    assert_eq!((b.image[0],b.image[4]),(0x2805,0x2804));
+    assert!(crate::build("#[interrupt] fn handler(){} fn main(){loop{}}",crate::TARGET,crate::CLOCK_HZ).is_err());
+ }
 }

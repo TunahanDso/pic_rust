@@ -1,5 +1,13 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.6 [candidate]
+
+- CEP-03A: deneysel PIC16F887 yaprak ISR giriş/çıkış dizileri; W, STATUS ve PCLATH yalnız izole testlerde ayrılmış üç ortak RAM baytıyla korunur.
+- Simülatörde açık kesme enjeksiyonu GIE, vektör/dönüş PC, durma, iç içe kesme ve sekiz girişli dönüş yığınını denetler; RETFIE etkin kesme durumunu kapatır ve GIE'yi açar. Otomatik çevre birimi kesmesi veya giriş zamanlaması yoktur.
+- Beş Rust test tanımı ve bağımsız Python golden komut bağlam matrisi; model başına 512 durum kombinasyonu, ayrıca yığın/maskeleme/reset/negatif derleyici testleri. Bağımsız test CI'a eklendi.
+- RustPIC kütüphanesi 0.2.0-beta.4 adayı. Native derleyici eski scratch yerleşimini ve trap vektörünü kullanır; ISR sözdizimi bilinçli olarak reddedilir. Fiziksel yeterlilik yoktur.
+- Değişiklik öncesi beta.2.5 RustPIC CI (143 bağımsız ifade yürütmesi) ve AVR CI başarılıydı; masaüstü CI sürüyordu.
+
 ## 5.0.0-beta.2.5 [candidate]
 
 - CEP-02: gerçek derleyici HEX çıktısını bağımsız Python PIC16 komut çözücüsünde çalıştıran deterministik ifade korpusu; bağımsız hesaplanan byte sonuçları ve PORTC yazma sırası.

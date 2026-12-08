@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-beta.2.6 [candidate]
+
+- CEP-03A: experimental PIC16F887 leaf ISR context entry/exit sequences, preserving W, STATUS and PCLATH using three reserved common bytes in isolated fixtures only.
+- Simulator explicit interrupt injection checks GIE, vector/return PC, halted state, non-nesting and eight-entry return stack; RETFIE clears active state and sets GIE. No automatic peripheral dispatch or entry timing.
+- Five Rust test definitions and independent Python golden-word context matrix; 512 state combinations per model, plus stack/masking/reset/negative compiler cases. CI runs the independent fixture.
+- RustPIC library 0.2.0-beta.4 candidate. Native compiler still uses its original scratch allocation and trap vector; ISR syntax intentionally remains rejected. No hardware qualification.
+- Beta.2.5 RustPIC CI (143 independent expression executions) and AVR CI passed before change; desktop CI was in progress at inspection.
+
 ## 5.0.0-beta.2.5 [candidate]
 
 - CEP-02: independent Python PIC16 instruction decoder and deterministic expression corpus, consuming actual compiler HEX with independently calculated byte results and ordered PORTC writes.

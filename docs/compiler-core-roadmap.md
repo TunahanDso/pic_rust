@@ -58,3 +58,7 @@ Language/architecture/simulator docs are current capability contracts; master ro
 ## CEP-02 implementation: beta.2.5 candidate
 
 Independent Python instruction decoder consumes validated HEX, not Rust IR/simulator. Fixed seed 0x545253, 12 generated and three fixed common cases per target plus one paged case for each of eight larger flash profiles (143 total planned executions). Golden decoder tests use explicit words. Observed PORTC write sequence checks expression order, wrap and nested calls; stack depth/balance and terminal loop checked. CI pending. This is limited digital execution evidence, not complete instruction coverage, hardware timing or peripheral verification. CEP-03 interrupt context remains the next design stage.
+
+## CEP-03A implementation: beta.2.6 candidate
+
+F887 leaf ISR context sequence and explicit simulator interrupt injection, isolated from compiler output. 0x7D..0x7F reserved only in fixtures; compiler still uses all 13 expression scratch bytes and trap vector. Native and independent golden-word context tests cover 512 combinations each, stack guard and masked/nested injection. No auto peripheral dispatch/latency or language syntax. Next gate: ISR-aware allocation (reduce scratch or move it), distinct ISR frame and static combined stack budget, vector relocation, flag arbitration, independent generated firmware tests. See [interrupt ABI](interrupt-abi.md). Candidate CI pending.
