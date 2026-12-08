@@ -1,4 +1,4 @@
-//! CEP-05A: checked compile-time HAL plans for F887 internal-clock timers.
+//! CEP-05A/B: checked compile-time HAL plans for F887 internal-clock timers and dual PWM.
 //! No runtime Rust library, ownership model, or hardware qualification implied.
 use crate::pic16::{Instruction as I,BitOp as B,LiteralOp as L};
 use crate::device as d;
@@ -15,9 +15,12 @@ pub const INTRINSICS:&[(&str,&str)]=&[
  ("hal_timer2_clear","() — clear TMR2IF"),
  ("hal_timer1_stop","() — stop internal Timer1"),
  ("hal_timer2_stop","() — stop Timer2 and shared PWM time base"),
+ ("hal_pwm_dual_prepare","(prescale, pr2, duty1, duty2: literal) — configure RC2/RC1, outputs disconnected"),
+ ("hal_pwm_dual_connect","() -> u8 (0/1) — connect RC2/RC1 after first period flag"),
+ ("hal_pwm_dual_stop","() — disconnect both pins, disable CCP1/2 and Timer2"),
 ];
 pub(crate) fn known(name:&str)->bool{INTRINSICS.iter().any(|(n,_)|*n==name)}
-pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")}
+pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")||name=="hal_pwm_dual_connect"}
 fn bank(out:&mut Vec<I>,addr:u16){out.extend(d::bank_select(addr).expect("fixed HAL address"));}
 fn bit(out:&mut Vec<I>,addr:u16,bit:u8,on:bool){
  bank(out,addr);out.push(I::Bit(if on{B::Bsf}else{B::Bcf},d::file(addr),bit));bank(out,0);
@@ -59,6 +62,38 @@ pub(crate) fn plan(name:&str,args:&[u16])->Result<Vec<I>,String>{
    write(&mut out,0x92,pr2);bit(&mut out,0x0c,1,false);
    write(&mut out,0x12,4|bits|((*postscale as u8-1)<<3));
   }
+  ("hal_pwm_dual_prepare",[prescale,pr2,duty1,duty2])=>{
+   let bits=match prescale{1=>0,4=>1,16=>2,_=>return Err("PWM prescale must be 1, 4 or 16".into())};
+   let pr2=u8::try_from(*pr2).map_err(|_|"PWM PR2 must be 0..255")?;
+   let limit=(4*(u16::from(pr2)+1)).min(1023);
+   if *duty1>limit||*duty2>limit{return Err(format!("PWM duty codes must be 0..{limit} for this PR2"));}
+   // Own both CCP channels and Timer2. Disconnect pins before reconfiguration.
+   bit(&mut out,0x87,1,true);bit(&mut out,0x87,2,true);
+   write(&mut out,0x17,0);write(&mut out,0x1d,0);write(&mut out,0x12,0);
+   write(&mut out,0x11,0);write(&mut out,0x92,pr2);
+   // CCP1 single-output P1A, no auto-shutdown/restart, no bridge/deadband.
+   write(&mut out,0x9b,0);write(&mut out,0x9c,0);write(&mut out,0x9d,1);
+   write(&mut out,0x15,(*duty1>>2)as u8);write(&mut out,0x1b,(*duty2>>2)as u8);
+   write(&mut out,0x17,12|(((*duty1&3)as u8)<<4));
+   write(&mut out,0x1d,12|(((*duty2&3)as u8)<<4));
+   bit(&mut out,0x0c,1,false);write(&mut out,0x12,4|bits);
+  }
+  ("hal_pwm_dual_connect",[])=>{
+   // Intended after prepare, with no intervening raw timer/CCP changes.
+   // A sticky TMR2IF indicates at least one elapsed period (postscale=1).
+   // Keep W=0/1 while changing bank; Z controls both adjacent bit writes.
+   bank(&mut out,0);out.push(I::Literal(L::Movlw,0));
+   out.push(I::Bit(B::Btfsc,0x0c,1));out.push(I::Literal(L::Movlw,1));
+   out.push(I::Literal(L::Xorlw,0));
+   bank(&mut out,0x87);
+   for n in [1,2]{out.push(I::Bit(B::Btfss,d::STATUS,2));out.push(I::Bit(B::Bcf,7,n));}
+   bank(&mut out,0);
+  }
+  ("hal_pwm_dual_stop",[])=>{
+   bit(&mut out,0x87,1,true);bit(&mut out,0x87,2,true);
+   write(&mut out,0x17,0);write(&mut out,0x1d,0);
+   bit(&mut out,0x12,2,false);
+  }
   ("hal_timer1_stop",[])=>bit(&mut out,0x10,0,false),
   ("hal_timer2_stop",[])=>bit(&mut out,0x12,2,false),
   (name,[]) if known(name)&&name.ends_with("_clear")=>{
@@ -70,7 +105,7 @@ pub(crate) fn plan(name:&str,args:&[u16])->Result<Vec<I>,String>{
    out.push(I::Bit(B::Btfsc,d::file(addr),n));
    out.push(I::Literal(L::Movlw,1));bank(&mut out,0);
   }
-  _=>return Err(format!("Invalid HAL arguments: {name}; see timer HAL signatures")),
+  _=>return Err(format!("Invalid HAL arguments: {name}; see HAL signatures")),
  }
  Ok(out)
 }

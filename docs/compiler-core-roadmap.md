@@ -99,3 +99,7 @@ Independent Python formulas audit Timer0 and Timer1 observed instruction-boundar
 ## CEP-05A — beta.2.14 candidate
 
 F887 checked polling Timer HAL with 11 compiler intrinsics and a shared IDE signature catalog. Compile-time literal prescaler/preload/postscaler/PR2 checks, explicit flag reads/clears and Timer1/2 stop, bank restore. Other profiles, ISR firmware and handler use intentionally rejected; raw register API remains. Six regression definitions plus polling example. Beta.2.13 main and development all four CI green; new candidate pending. Next: checked PWM setup/duty and pin ownership constraints; then ADC/UART with explicit bounded timeouts and model evidence. No general ownership, physical qualification or automatic release.
+
+## CEP-05B — beta.2.15 candidate
+
+Checked F887 dual PWM HAL (prepare/connect/stop), shared Timer2 and independent CCP1/CCP2 literal duties. Prepare disconnects RC1/RC2, configures single-output mode and starts Timer2 postscale 1; connect checks sticky TMR2IF and returns 0/1; stop disconnects before disabling. Five regression definitions including 48 generated firmware/model configurations. Raw SFR ownership is a caller precondition, not enforced. No live duty, ISR or physical qualification. Beta.2.14 four CI green; new candidate pending. Next: GPIO resource constraints and ADC model/polling HAL with bounded timeout.

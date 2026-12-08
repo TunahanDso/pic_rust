@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.15 [candidate]
+
+- CEP-05B: denetimli F887 çift PWM hazırlama/bağlama/durdurma intrinsic'leri; ortak dahili Timer2, bağımsız 10 bit duty kodları, PR2'ye bağlı literal sınırlar, CCP1 RC2 ve CCP2 RC1. Kurulumda pinler giriş; ilk periyot flag'ine göre 0/1 dönüşle çıkış bağlanır; durdurma önce pinleri ayırır.
+- Ortak IDE HAL kataloğu ve örnek. 48 üretilmiş firmware/model yapılandırması dahil beş regresyon tanımı; ilk periyot kapısı, diğer pin yönleri, durdurma ve geçersiz çağrılar.
+- RustPIC 0.2.0-beta.11. Beta.2.14 dört CI başarılı; yeni aday doğrulaması bekliyor. Kaynakların yalnız bu HAL'e ayrılması kullanıcı önkoşuludur, ham SFR çağrılarında zorlanmaz. Dinamik duty, ISR, 1024 duty kodu, elektriksel veya fiziksel yeterlilik yok.
+
 ## 5.0.0-beta.2.14 [candidate]
 
 - CEP-05A: PIC16F887 için native, denetimli polling Timer HAL; dahili saat yapılandırma, 0/1 flag okuma, flag temizleme ve Timer1/2 durdurma için 11 intrinsic. Literal prescaler/preload/PR2/postscaler sınırları; diğer hedefler ve kesmeli firmware reddedilir. Mevcut normal lowering korunur.

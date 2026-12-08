@@ -43,7 +43,7 @@ pub fn suggestions(source:&str,position:usize,target:&str,extensions:&[Extension
  }
  if rustpic::device_info(target).is_some_and(|d|d.id=="pic16f887"){
   for &(name,desc) in rustpic::HAL_INTRINSICS{
-   candidates.push(Proposal{label:name.into(),body:name.into(),description:format!("F887 polling HAL · {desc}")});
+   candidates.push(Proposal{label:name.into(),body:name.into(),description:format!("F887 HAL · {desc}")});
   }
  }
  if let Some(d)=rustpic::device_info(target){for &n in rustpic::REGISTER_NAMES {if let Some(a)=d.register(n){candidates.push(Proposal{label:n.into(),body:n.into(),description:format!("SFR 0x{a:03X}")});}}}

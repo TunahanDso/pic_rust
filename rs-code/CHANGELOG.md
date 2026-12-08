@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.15 [candidate]
+
+- CEP-05B: checked F887 dual PWM prepare/connect/stop intrinsics; shared internal Timer2, independent 10-bit duty codes, PR2-dependent literal limits, CCP1 RC2 and CCP2 RC1. Outputs disconnected during setup; connect returns 0/1 according to sticky first-period flag; stop disconnects before disabling.
+- Shared IDE HAL catalog and example. Five regression definitions including 48 generated firmware/model configurations, first-period gate, pin-direction preservation, stop and invalid calls.
+- RustPIC 0.2.0-beta.11. Beta.2.14 all four CI workflows succeeded. New exact candidate validation pending. Exclusive ownership is a caller precondition, not enforced across raw SFR calls. No dynamic duty updates, ISR integration, full-scale 1024 duty code, electrical or silicon qualification.
+
 ## 5.0.0-beta.2.14 [candidate]
 
 - CEP-05A: native checked PIC16F887 polling Timer HAL, 11 intrinsics for internal-clock configuration, normalized elapsed flag, flag clear and Timer1/2 stop. Literal prescale/preload/PR2/postscale validation; rejects other targets and ISR-enabled firmware. No change to normal non-HAL lowering.

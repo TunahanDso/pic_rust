@@ -16,3 +16,7 @@ Timer0 has no stop intrinsic: internal counter runs continuously. Timer0/1 flag 
 Regression scope: exact encoded register plans, 82 accepted configurations, invalid values and modes, real generated firmware polling and flags, expression use, legacy vector. CI pending at introduction. No verified physical timing, ADC/UART/MSSP or commercial qualification.
 
 TR: Timer HAL, register ayrıntılarını derleyicinin içine alır. Sadece F887 ve polling; parametreler literal ve sınırlar denetlenir. Kesme kullanan firmware, diğer aygıtlar ve dinamik ayarlar reddedilir. Timer1 için büyük literal preload, genel u16 desteği değildir. Fiziksel test ayrı yapılmalıdır.
+
+## Shared Timer2 ownership
+
+The dual PWM HAL introduced in beta.2.15 uses both CCP channels and Timer2, with postscale 1. Do not mix timer2 configure/clear/stop with the PWM sequence while active. These are documented exclusive-use preconditions, not a static ownership checker. See [PWM HAL](pwm-hal.md).

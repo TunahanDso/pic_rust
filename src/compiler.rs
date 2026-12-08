@@ -67,8 +67,8 @@ impl Compiler{
         let a=self.memory.allocation(self.next)?;self.next+=1;self.high=self.high.max(self.next);Ok(a)
     }
     fn hal_call(&mut self,c:&syn::ExprCall,name:&str,wants_value:bool)->R<()>{
-        if self.device.id!="pic16f887"{return err("Timer HAL currently supports PIC16F887 only");}
-        if self.memory.leaf||self.timer2_isr{return err("Timer HAL currently requires non-interrupt firmware");}
+        if self.device.id!="pic16f887"{return err("HAL currently supports PIC16F887 only");}
+        if self.memory.leaf||self.timer2_isr{return err("HAL currently requires non-interrupt firmware");}
         if !c.attrs.is_empty()||crate::hal::value(name)!=wants_value{return err("HAL call argument or return mismatch");}
         let args=c.args.iter().map(|a|number(a).map_err(|e|located(e,a.span()))).collect::<R<Vec<_>>>()?;
         self.code.extend(crate::hal::plan(name,&args)?);Ok(())

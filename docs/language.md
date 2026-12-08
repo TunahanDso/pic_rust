@@ -15,3 +15,5 @@ Local fixed-size byte arrays support list and repeat initialization, indexing an
 ## Checked F887 timer HAL
 
 See [timer HAL](timer-hal.md): 11 compiler intrinsics for internal-clock Timer0/1/2 configuration, polling, flag clearing and Timer1/2 stop. Literal configuration only, non-interrupt firmware only, no ownership or general u16 type. Raw SFR API unchanged.
+
+CEP-05B adds three checked F887 dual PWM intrinsics; see [PWM HAL](pwm-hal.md). Literal duty codes may exceed 255 (up to 1023), not general u16 values. Polling non-interrupt mode only.
