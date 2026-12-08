@@ -1,5 +1,9 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.26 [candidate]
+
+- Başlangıçta son projeler, gezginde önce kaynak dosyalar. Derleme ve simülasyon komutları etiketlendi. Devre ve programlayıcıya doğrudan erişim, proje derleme hatasından ilgili dosyaya geçiş, seçili bağlantı uçlarının vurgulanması ve sıradaki kontrol edilmemiş hatta geçiş eklendi. Örnek derleme sonucu cihaza yazma durumunu gösterir.
+
 ## 5.0.0-beta.2.25 [candidate]
 
 - ASP-01: davranışı koruyan masaüstü modül ayrımı: workspace_ui, dialogs_ui, tools_ui, suite_ui, settings_ui, app_runtime. main.rs 150384 → 32974 bayt (%78.1 küçülme); taşınan gövdeler üst modül görünürlüğü ve sarmalayıcı dışında aynen korunur. Yeni özellik, state şeması, donanım yetkisi veya çalışma sırası değişikliği amaçlanmaz.

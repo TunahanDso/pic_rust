@@ -82,8 +82,10 @@ impl View{
  if !v.iter().any(|p|p.id==self.selected){self.selected="U1".into();}
  if !self.net.is_empty()&&!nets.contains_key(&self.net){self.net.clear();}
  ui.heading(t("3D assembly workspace","3D montaj çalışma alanı"));
+ ui.collapsing(t("View details","Görünüm bilgisi"), |ui| {
  ui.small(t("Projected reference components and declared nets, not a PCB layout or electrical simulation. Placement never changes connections; custom wire mode explicitly assigns nets.","İzdüşümlü referans bileşenler ve tanımlı hatlar; PCB çizimi veya elektriksel simülasyon değildir. Yerleşim bağlantıyı değiştirmez; özel kablo modu açıkça hat atar."));
  if m.is_some(){ui.small(t("MCU pin colors: virtual CPU state only; peripherals are not simulated here.","MCU pin renkleri yalnız sanal CPU durumudur; çevre birimleri burada simüle edilmez."));}
+ });
  ui.horizontal_wrapped(|ui|{if ui.button(t("Top","Üst")).clicked(){self.yaw=0.;self.tilt=1.;}if ui.button(t("Perspective","Perspektif")).clicked(){self.yaw=0.25;self.tilt=0.65;}if ui.button(t("Fit / reset camera","Sığdır / kamerayı sıfırla")).clicked(){self.yaw=0.25;self.tilt=0.65;self.zoom=1.;}ui.checkbox(&mut self.wires,t("Nets","Hatlar"));ui.checkbox(&mut self.labels,t("Labels","Etiketler"));});
  ui.horizontal_wrapped(|ui|{ui.add(egui::Slider::new(&mut self.yaw,-3.14..=3.14).text(t("Rotate","Döndür")));ui.add(egui::Slider::new(&mut self.tilt,0.35..=1.).text(t("Tilt","Eğim")));ui.add(egui::Slider::new(&mut self.zoom,0.3..=3.).text(t("Zoom","Yakınlaştır")));});
  if self.programming{ui.strong(t("Programming connections · operator confirmation","Programlama bağlantıları · kullanıcı onayı"));}
@@ -91,19 +93,29 @@ impl View{
  if self.guide{
   ui.small(t("Select a net to highlight every endpoint. Confirm after checking the physical wiring.","Tüm uçları vurgulamak için hattı seç. Fiziksel bağlantıyı kontrol ettikten sonra onayla."));
   let names:Vec<String>=if self.programming{["MCLR","+5V","GND","PGD","PGC"].iter().map(|n|n.to_string()).collect()}else{nets.keys().cloned().collect()};
-  for name in &names{
-   let mut checked=self.confirmed.contains(name);
-   ui.horizontal_wrapped(|ui|{
-    if ui.selectable_label(self.net==*name,name).clicked(){self.net=name.clone();}
-    if ui.checkbox(&mut checked,t("Completed","Tamamladım")).changed(){if checked{self.confirmed.insert(name.clone());}else{self.confirmed.remove(name);}}
+  if !names.contains(&self.net){self.net=names.first().cloned().unwrap_or_default();}
+  ui.horizontal_wrapped(|ui|{
+   egui::ComboBox::from_id_salt("assembly_step").selected_text(&self.net).show_ui(ui,|ui|{
+    for name in &names{ui.selectable_value(&mut self.net,name.clone(),name);}
    });
-   if self.net==*name{if let Some(ends)=nets.get(name){ui.label(ends.iter().map(|&(i,j)|format!("{}.{}",v[i].id,v[i].pins[j].name)).collect::<Vec<_>>().join(" ↔ "));}}
+   let mut checked=self.confirmed.contains(&self.net);
+   if !self.net.is_empty() && ui.checkbox(&mut checked,t("Wiring checked","Bağlantı kontrol edildi")).changed(){
+    if checked{self.confirmed.insert(self.net.clone());}else{self.confirmed.remove(&self.net);}
+   }
+   if let Some(next)=names.iter().find(|n|**n!=self.net && !self.confirmed.contains(*n)){
+    if ui.button(t("Next unchecked","Kontrol edilmemiş hatta geç")).clicked(){self.net=next.clone();}
+   }
+   ui.label(format!("{} / {}",names.iter().filter(|n|self.confirmed.contains(*n)).count(),names.len()));
+  });
+  if let Some(ends)=nets.get(&self.net){
+   ui.label(ends.iter().map(|&(i,j)|format!("{}.{}",v[i].id,v[i].pins[j].name)).collect::<Vec<_>>().join(" ↔ "));
   }
-  ui.label(format!("{} / {}",names.iter().filter(|n|self.confirmed.contains(*n)).count(),names.len()));
+ }else{
+  ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {} | {}: {}",t("Components","Bileşenler"),v.len(),t("Named nets","Adlandırılmış hatlar"),nets.len()));egui::ComboBox::from_id_salt("assembly_net").selected_text(if self.net.is_empty(){t("All nets","Tüm hatlar")}else{&self.net}).show_ui(ui,|ui|{ui.selectable_value(&mut self.net,String::new(),t("All nets","Tüm hatlar"));for n in nets.keys(){ui.selectable_value(&mut self.net,n.clone(),n);}});});
  }
- ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {} | {}: {}",t("Components","Bileşenler"),v.len(),t("Named nets","Adlandırılmış hatlar"),nets.len()));egui::ComboBox::from_id_salt("assembly_net").selected_text(if self.net.is_empty(){t("All nets","Tüm hatlar")}else{&self.net}).show_ui(ui,|ui|{ui.selectable_value(&mut self.net,String::new(),t("All nets","Tüm hatlar"));for n in nets.keys(){ui.selectable_value(&mut self.net,n.clone(),n);}});});
+
  if can_wire{ui.horizontal_wrapped(|ui|{if ui.checkbox(&mut self.wire_mode,t("Wire mode","Kablo modu")).changed(){self.pending=None;}if self.wire_mode{ui.label(self.pending.as_ref().map(|p|format!("{} → ?",p.label())).unwrap_or_else(||t("Choose first terminal","İlk terminali seç").into()));if ui.button(t("Cancel connection","Bağlantıyı iptal et")).clicked(){self.pending=None;}if ui.add_enabled(self.pending.is_some(),egui::Button::new(t("Disconnect selected terminal","Seçili ucu ayır"))).clicked(){if let Some(p)=self.pending.take(){changed=Some(Edit::Disconnect(p));}}}});}
- let height=ui.available_width().mul_add(0.55,0.).clamp(240.,440.);
+ let height=ui.available_width().mul_add(0.55,0.).clamp(260.,580.);
  let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(120.),height),egui::Sense::click_and_drag());
  if response.hovered(){let scroll=ui.input(|i|i.smooth_scroll_delta.y);if scroll!=0.{self.zoom=(self.zoom*(scroll*0.002).exp()).clamp(0.3,3.);}}
  if response.dragged_by(egui::PointerButton::Secondary){let delta=ui.input(|i|i.pointer.delta());self.yaw+=delta.x*0.01;self.tilt=(self.tilt+delta.y*0.005).clamp(0.35,1.);}
@@ -127,6 +139,20 @@ impl View{
  painter.add(egui::Shape::convex_polygon(top,p.color,Stroke::new(if p.id==self.selected{2_f32}else{0.6_f32},if p.id==self.selected{Color32::YELLOW}else{Color32::from_gray(100)})));
  if self.labels||p.id==self.selected{painter.text(cam.project(x,y,p.height+0.5),egui::Align2::CENTER_CENTER,&p.id,egui::FontId::proportional(11.),Color32::WHITE);}
  for q in &p.pins{let color=state(m,q.mcu).map(|x|x.1).unwrap_or_else(||if q.net.is_empty(){Color32::DARK_GRAY}else{net_color(&q.net)});let pos=cam.project(x+q.xy[0],y+q.xy[1],0.3);painter.circle_filled(pos,if p.id==self.selected{2.9}else{2.1},color);if self.wire_mode{if let Some(t)=terminal(p,q){painter.circle_stroke(pos,if self.pending.as_ref()==Some(&t){6.}else{3.5},Stroke::new(1_f32,if self.pending.as_ref()==Some(&t){Color32::YELLOW}else{ui.visuals().text_color()}));}}}
+ }
+ // Paint selected terminals last so component bodies cannot cover the markers.
+ if let Some(ends)=nets.get(&self.net){
+  let accent=ui.visuals().selection.stroke.color;
+  for &(i,j) in ends{
+   let p=&v[i];
+   let pin=&p.pins[j];
+   let pos=cam.project(p.xy[0]+pin.xy[0],p.xy[1]+pin.xy[1],0.3);
+   painter.circle_stroke(pos,5.,Stroke::new(2.,accent));
+   if self.labels && (pin.mcu.is_some() || ends.len()<=2){
+    painter.text(pos+Vec2::new(5.,-5.),egui::Align2::LEFT_BOTTOM,
+     format!("{} · {}",p.id,pin.name),egui::FontId::monospace(11.),ui.visuals().text_color());
+   }
+  }
  }
  if let Some(pos)=response.hover_pos(){
   let nearest=v.iter().flat_map(|p|p.pins.iter().map(move |q|(p,q)))

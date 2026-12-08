@@ -135,6 +135,9 @@ fn register_error(message:&str)->Option<&str>{
 }
 pub fn fix_guidance(source:&str,target:&str,tr:bool)->String{
  let d=check(source,target);
+ diagnostic_guidance(&d,target,tr)
+}
+pub fn diagnostic_guidance(d:&Check,target:&str,tr:bool)->String{
  if d.ok{return crate::loc(tr,"No compiler error remains.","Derleyici hatası kalmadı.").into();}
  if let Some(name)=register_error(&d.message){
   if rustpic::REGISTER_NAMES.contains(&name){

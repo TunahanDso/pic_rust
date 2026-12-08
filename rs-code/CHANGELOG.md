@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-beta.2.26 [candidate]
+
+- Project-first start, source-first explorer, labeled build and simulation controls, a direct circuit and programmer entry point, and clickable native compiler diagnostics across project files. The assembly view marks selected terminals and offers a next-unchecked connection action. Reference builds report device-write status.
+
 ## 5.0.0-beta.2.25 [candidate]
 
 - ASP-01: behavior-preserving desktop module extraction into workspace_ui, dialogs_ui, tools_ui, suite_ui, settings_ui and app_runtime. main.rs 150384 → 32974 bytes (78.1% smaller); exact moved bodies preserved apart from parent-visible method visibility and module wrappers. No new feature, state schema, hardware authorization or execution-order changes intended.

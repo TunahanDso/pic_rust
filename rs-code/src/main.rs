@@ -100,12 +100,29 @@ struct Shell {
 }
 impl Default for Shell{fn default()->Self{Self{panel:Panel::Workspace,errors_only:false,doctor:Default::default(),archive:Default::default(),bench:Default::default(),guided:Default::default(),feedback:Default::default(),update_job:None,update_info:None,update_status:String::new(),avr_job:None,avr_hex:None,avr_content:None,avr_stale:false,trust_open:false,upload_open:false,upload_confirm:false,serial_port:"COM3".into(),old_bootloader:false,upload_job:None,upload_log:String::new(),tool_job:None,tool_log:String::new()}}}
 
+#[derive(Clone)]
+enum SourceRef { File(PathBuf), Buffer(u64) }
+
+#[derive(Clone)]
+struct SourceLocation { source: SourceRef, line: usize, column: usize }
+
+fn build_location(parts: &[(SourceRef, usize)], message: &str) -> Option<SourceLocation> {
+    let (mut line, column) = intelligence::diagnostic_location(message)?;
+    for (source, lines) in parts {
+        if line <= *lines {
+            return Some(SourceLocation { source: source.clone(), line, column });
+        }
+        line -= lines;
+    }
+    None
+}
+
 struct Ide {
     recovery:Option<recovery::Recovery>, recovery_choices:Vec<PathBuf>,
     pages:Vec<learn::Lesson>, page_errors:Vec<String>, lab:lab::Lab, start:start_center::Start,
     settings:Settings, docs:Vec<Doc>, active:usize, next_id:u64,
     project:Option<Project>, files:Vec<PathBuf>, artifact:Option<Artifact>,
-    logs:Vec<(String,bool)>, last_status:String,
+    build_error_location:Option<SourceLocation>, logs:Vec<(String,bool,Option<SourceLocation>)>, last_status:String,
     new_project:bool, project_name:String, template:usize, new_target:String, new_project_parent:Option<PathBuf>, new_project_error:Option<String>,
     editing_manifest:Option<Manifest>,
     close:Option<CloseAction>, allow_exit:bool,
@@ -120,7 +137,6 @@ struct Ide {
 impl Ide {
     fn new(cc:&eframe::CreationContext<'_>)->Self{
         let stored=cc.storage.and_then(|s|s.get_string("rs-code-settings"));
-        let first_run=stored.is_none();
         let mut settings:Settings=stored.and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
         settings.ui_font_size=settings.ui_font_size.clamp(12.0,22.0);
         settings.font_size=settings.font_size.clamp(10.0,26.0);
@@ -130,10 +146,9 @@ impl Ide {
         let (recovery,recovery_error)=match recovery::Recovery::open(){Ok(r)=>(Some(r),None),Err(e)=>(None,Some(e.to_string()))};
         let recovery_choices=recovery.as_ref().map(|r|r.available()).unwrap_or_default();
         let mut app=Self{recovery,recovery_choices,pages,page_errors,lab:Default::default(),start:Default::default(),settings,docs:Vec::new(),active:0,next_id:1,project:None,files:Vec::new(),artifact:None,
-            logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false)],
+            build_error_location:None,logs:vec![(loc(turkish,"Tunix RS Code ready. Native RustPIC compiler loaded.","Tunix RS Code hazır. Yerleşik RustPIC derleyicisi yüklendi.").into(),false,None)],
             last_status:loc(turkish,"Ready","Hazır").into(),new_project:false,project_name:"my_pic_project".into(),template:1,new_target:rustpic::TARGET.into(),new_project_parent:None,new_project_error:None,
             editing_manifest:None,close:None,allow_exit:false,about:false,search:false,find:String::new(),replacement:String::new(),show_hex:false,show_listing:false,selected_target:rustpic::TARGET.into(),suite:Suite::default(),hardware:hardware::View::default(),shell:Shell::default(),outline:Vec::new(),jump_line:None,jump_col:1,go_to:None,register_query:String::new(),fix_notice:String::new(),pending_fix:None,extensions_open:false,devices_open:false,device_query:String::new(),check:None,check_key:None,last_edit:Instant::now(),caret:0,complete:false,book:None,lesson:0,lesson_query:String::new(),home:true,palette:false,command_query:String::new()};
-        if first_run&&app.recovery_choices.is_empty(){app.start.page=start_center::Page::Welcome;}
         app.apply_theme(&cc.egui_ctx);
         if let Some(e)=recovery_error{app.log(format!("{}: {e}",loc(turkish,"Crash recovery unavailable","Çökme kurtarması kullanılamıyor")),true);}
         if let Some(arg)=std::env::args_os().nth(1){
@@ -175,10 +190,10 @@ impl Ide {
         ctx.set_style(style);
     }
     fn log(&mut self,msg:impl Into<String>,error:bool){
-        let msg=msg.into();self.last_status=msg.clone();self.logs.push((msg,error));
+        let msg=msg.into();self.last_status=msg.clone();self.logs.push((msg,error,None));
         if self.logs.len()>300{self.logs.drain(..100);}
     }
-    fn invalidate(&mut self){self.suite.uart_studio=Default::default();self.suite.wiring_guide.reset_confirmations();self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.fix_notice.clear();self.pending_fix=None;self.jump_line=None;self.last_edit=Instant::now();}
+    fn invalidate(&mut self){self.build_error_location=None;self.suite.uart_studio=Default::default();self.suite.wiring_guide.reset_confirmations();self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.fix_notice.clear();self.pending_fix=None;self.jump_line=None;self.last_edit=Instant::now();}
     fn add_doc(&mut self,path:Option<PathBuf>,text:String,saved:String)->usize{
         let id=self.next_id;self.next_id+=1;
         self.shell.panel=Panel::Workspace;self.home=false;self.book=None;self.caret=0;self.complete=false;self.docs.push(Doc{id,path,text,saved,recovered:false});self.active=self.docs.len()-1;self.active
@@ -194,6 +209,22 @@ impl Ide {
         let source=Self::read_source(&path)?;
         let i=self.add_doc(Some(path),source.clone(),source);
         self.log(format!("{}: {}",loc(self.settings.turkish,"Opened","Açıldı"),self.docs[i].name()),false);Ok(i)
+    }
+    fn reveal_source(&mut self, location: SourceLocation)->R<()> {
+        let index=match location.source {
+            SourceRef::File(path)=>self.open_doc(&path)?,
+            SourceRef::Buffer(id)=>self.docs.iter().position(|d| d.id==id)
+                .ok_or_else(||loc(self.settings.turkish,"Source tab was closed","Kaynak sekmesi kapatıldı").to_string())?,
+        };
+        self.active=index;
+        self.shell.panel=Panel::Workspace;
+        self.home=false;
+        self.book=None;
+        self.show_hex=false;
+        self.show_listing=false;
+        self.jump_line=Some(location.line);
+        self.jump_col=location.column;
+        Ok(())
     }
     fn refresh(&mut self){self.files=self.project.as_ref().map(Project::sources).unwrap_or_default();}
     fn attach_project(&mut self,p:Project)->R<()>{
@@ -260,6 +291,7 @@ impl Ide {
     fn build(&mut self,project_build:bool)->R<()>{
         if avr::is_avr(&self.selected_target){return self.request_avr_build(project_build);}
         self.invalidate();
+        let mut origins=Vec::new();
         let (source,name,target,clock,project)=if project_build {
             let p=self.project.clone().ok_or("Open a .trs project first")?;
             let mut parts=Vec::new();
@@ -267,12 +299,14 @@ impl Ide {
             for file in p.compilation_files()?{
                 let text=if let Some(d)=self.docs.iter().find(|d|d.path.as_ref()==Some(&file)){d.text.clone()}else{Self::read_source(&file)?};
                 total+=text.len();if total>1_000_000{return Err("Combined source exceeds 1 MB".into());}
+                origins.push((SourceRef::File(file),text.split('\n').count()));
                 parts.push(text);
             }
             let text=parts.join("\n");
             (text,p.manifest.name.clone(),p.manifest.target.clone(),p.manifest.clock_hz,Some(p))
         }else{
             let d=self.active_doc().ok_or("Open or create a source file first")?;
+            origins.push((d.path.clone().map(SourceRef::File).unwrap_or(SourceRef::Buffer(d.id)),d.text.split('\n').count()));
             (d.text.clone(),Path::new(&d.name()).file_stem().unwrap_or_default().to_string_lossy().into_owned(),self.selected_target.clone(),rustpic::CLOCK_HZ,None)
         };
         self.log(format!("{} {name} | {target} | 4 MHz | RustPIC {}",loc(self.settings.turkish,"Building","Derleniyor"),rustpic::VERSION),false);
@@ -287,7 +321,14 @@ impl Ide {
         let project_path=project.as_ref().map(|p|p.path.clone());
         if let Some(b)=&hw{for f in b.findings(&target){self.log(format!("Hardware {}: {}",f.code,f.detail),false);}self.log("Saved hardware model and source passed modeled checks (not physical validation)",false);}
         let now=Instant::now();
-        let build=rustpic::build(&source,&target,clock)?;
+        let build=match rustpic::build(&source,&target,clock) {
+            Ok(build)=>build,
+            Err(error)=>{
+                self.build_error_location=build_location(&origins,&error);
+                self.settings.show_console=true;
+                return Err(error);
+            }
+        };
         let elapsed_ms=now.elapsed().as_millis();
         let output=if let Some(p)=project{
             let output=p.output()?;io(safe_io::write(&output,build.hex.as_bytes(),None,1_000_000))?;Some(output)
@@ -383,7 +424,12 @@ impl Ide {
             Action::Check=>{self.update_check(true);if let Some(c)=self.check.clone(){self.log(c.message,!c.ok);}Ok(())}
             Action::Format=>{if let Some(d)=self.docs.get_mut(self.active){let f=d.text.lines().map(|l|l.trim_end()).collect::<Vec<_>>().join("\n")+"\n";d.text=f;self.invalidate();}Ok(())}
         };
-        if let Err(e)=result{self.log(format!("{}: {e}",loc(tr,"ERROR","HATA")),true);}
+        if let Err(e)=result{
+            self.log(format!("{}: {e}",loc(tr,"ERROR","HATA")),true);
+            if matches!(a,Action::Build|Action::BuildProject){
+                self.logs.last_mut().unwrap().2=self.build_error_location.take();
+            }
+        }
     }
 }
 fn main()->eframe::Result<()>{
@@ -414,4 +460,19 @@ fn show_program_diagnostics(ui:&mut egui::Ui,log:&str,tr:bool){
    ui.label(localization::message(&f.detail,tr));ui.label(localization::message(&f.action,tr));
   }
  });
+}
+
+#[cfg(test)]
+mod workspace_navigation_tests {
+    use super::*;
+    #[test]
+    fn joined_source_diagnostics_resolve_after_blank_and_trailing_lines() {
+        let parts=[(SourceRef::Buffer(1), "fn first() {}\n".split('\n').count()),
+                   (SourceRef::Buffer(2), "// ç\r\nbad".split('\n').count())];
+        let loc=build_location(&parts,"[line 4, col 2] error").unwrap();
+        assert!(matches!(loc.source,SourceRef::Buffer(2)));
+        assert_eq!((loc.line,loc.column),(2,2));
+        assert!(build_location(&parts,"[line 5, col 1] unknown").is_none());
+        assert!(build_location(&parts,"No source position").is_none());
+    }
 }

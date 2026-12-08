@@ -237,6 +237,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
   let findings=b.findings(&p.manifest.target);let errors=findings.iter().filter(|x|x.error).count();
   ui.horizontal_wrapped(|ui|{ui.group(|ui|{ui.small(t("Connected pins","Bağlı pinler"));ui.heading(b.pins.values().filter(|n|!n.is_empty()).count().to_string());});ui.group(|ui|{ui.small(t("ERC errors","ERC hataları"));ui.colored_label(if errors==0{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},errors.to_string());});ui.group(|ui|{ui.small(t("Load estimate","Yük tahmini"));ui.heading(b.total_ma().map(|v|format!("{v:.1} mA")).unwrap_or_else(||t("Unknown","Bilinmiyor").into()));});});
   ui.horizontal_wrapped(|ui|{ui.selectable_value(&mut view.scene_tab,0,t("3D assembly","3D montaj"));ui.selectable_value(&mut view.scene_tab,1,t("Pin diagram","Pin şeması"));});
+  if view.scene_tab==0{if let Some(edit)=view.scene.show(ui,b,None,true,tr){use crate::assembly_scene::Edit;match edit{Edit::Move(id,xy)=>{b.layout.insert(id,xy);},Edit::Connect(a,z)=>{view.status=match crate::custom_circuit::connect(b,&a,&z){Ok(net)=>format!("{}: {net}",t("Connected","Bağlandı")),Err(e)=>e};},Edit::Disconnect(a)=>{view.status=match crate::custom_circuit::disconnect(b,&a){Ok(())=>t("Terminal disconnected","Terminal bağlantısı kaldırıldı").into(),Err(e)=>e};}}}if ui.button(t("Reset component positions","Bileşen konumlarını sıfırla")).clicked(){b.layout.clear();}}else{diagram(ui,b);}
   if b.profile==Profile::Custom{
    ui.group(|ui|{ui.strong(t("Component library","Bileşen kütüphanesi"));ui.add(egui::TextEdit::singleline(&mut view.component_query).hint_text(t("Search components","Bileşen ara")));let q=view.component_query.to_lowercase();
     egui::ComboBox::from_id_salt("custom_component_kind").selected_text(view.new_kind.label(tr)).show_ui(ui,|ui|{for k in crate::custom_circuit::Kind::ALL{if k.label(true).to_lowercase().contains(&q)||k.label(false).to_lowercase().contains(&q){ui.selectable_value(&mut view.new_kind,k,k.label(tr));}}});
@@ -247,7 +248,7 @@ pub fn window(ctx:&egui::Context,view:&mut View,p:&Project,tr:bool)->Effect{
     if let Some(id)=remove{view.status=match crate::custom_circuit::remove(b,&id){Ok(())=>t("Component and its terminal assignments removed","Bileşen ve uç eşlemeleri kaldırıldı").into(),Err(e)=>e};view.scene.clear_wire();}
    });
   }else{ui.small(t("Use Custom profile for free component placement and wiring. Managed profiles preserve generated firmware mapping.","Serbest bileşen ekleme ve kablolama için Özel profil kullan. Yönetilen şablonlar üretilen firmware eşlemesini korur."));}
-  if view.scene_tab==0{if let Some(edit)=view.scene.show(ui,b,None,true,tr){use crate::assembly_scene::Edit;match edit{Edit::Move(id,xy)=>{b.layout.insert(id,xy);},Edit::Connect(a,z)=>{view.status=match crate::custom_circuit::connect(b,&a,&z){Ok(net)=>format!("{}: {net}",t("Connected","Bağlandı")),Err(e)=>e};},Edit::Disconnect(a)=>{view.status=match crate::custom_circuit::disconnect(b,&a){Ok(())=>t("Terminal disconnected","Terminal bağlantısı kaldırıldı").into(),Err(e)=>e};}}}if ui.button(t("Reset component positions","Bileşen konumlarını sıfırla")).clicked(){b.layout.clear();}}else{diagram(ui,b);}
+
   if b.profile==Profile::Calculator{
    ui.collapsing(t("Keypad & LCD mapping","Keypad ve LCD eşleme"),|ui|{
     let mut changed=false;

@@ -42,8 +42,20 @@ impl View {
         });
         let i=self.selected;let lab=&labs[i];let p=&mut self.progress[i];
         ui.separator();ui.heading(&lab.name[lang]);ui.label(&lab.goal[lang]);
+        ui.horizontal_wrapped(|ui|{
+            if ui.button(t("Build sample","Örneği derle")).clicked(){
+                p.result=Some(rustpic::build(SOURCES[i],TARGET,rustpic::CLOCK_HZ).map(|b|BuildInfo{words:b.words,flash_words:b.flash_words}));
+            }
+            if ui.button(t("Copy code","Kodu kopyala")).clicked(){ui.ctx().copy_text(SOURCES[i].to_owned());}
+        });
+        match &p.result{
+            Some(Ok(b))=>{ui.label(format!("{} · {}/{} {}",t("Built · Device not written","Derlendi · Cihaza yazılmadı"),b.words,b.flash_words,t("words","sözcük")));}
+            Some(Err(e))=>{ui.colored_label(ui.visuals().error_fg_color,e);}
+            None=>{ui.weak(t("Build not attempted","Derleme denenmedi"));}
+        }
         ui.strong(t("Materials","Malzemeler"));ui.label(&lab.parts[lang]);
-        egui::CollapsingHeader::new(t("Shared power and clock review","Ortak besleme ve saat incelemesi")).default_open(true).show(ui,|ui|{
+        ui.strong(t("Check wiring with power off","Bağlantıları enerji kesikken kontrol et"));
+        egui::CollapsingHeader::new(t("Shared power and clock review","Ortak besleme ve saat incelemesi")).default_open(false).show(ui,|ui|{
             ui.label(t("Verify exact PDIP package against DS40001291H. VDD 11 and 32; VSS 12 and 31; MCLR 1; OSC1/OSC2 13/14. Use compatible regulated 5 V, 100 nF decoupling near each supply pair, datasheet-appropriate 4 MHz XT crystal/capacitors and MCLR pull-up. Review ICSP and wiring with power off. One isolated low-current supply only; no motors or mains.","Kesin PDIP paketini DS40001291H ile karşılaştır. VDD 11 ve 32; VSS 12 ve 31; MCLR 1; OSC1/OSC2 13/14. Uyumlu regüle 5 V, her besleme çiftine yakın 100 nF bypass, veri sayfasına uygun 4 MHz XT kristal/kondansatör ve MCLR pull-up kullan. ICSP ve bağlantıları enerjisizken incele. Yalnız tek izole düşük akımlı besleme; motor veya şebeke yok."));
             ui.hyperlink_to("Microchip PIC16F887 datasheet","https://ww1.microchip.com/downloads/aemDocuments/documents/OTH/ProductDocuments/DataSheets/40001291H.pdf");
         });
@@ -57,17 +69,6 @@ impl View {
         ui.checkbox(&mut p.checks[0],t("Reviewed target, power and wiring with power off","Hedef, besleme ve bağlantıları enerjisizken inceledim"));
         ui.checkbox(&mut p.checks[1],t("Reviewed source and expected behavior","Kaynak kodu ve beklenen davranışı inceledim"));
         ui.checkbox(&mut p.checks[2],&lab.task[lang]);
-        ui.horizontal_wrapped(|ui|{
-            if ui.button(t("Build sample in memory","Örneği bellekte derle")).clicked(){
-                p.result=Some(rustpic::build(SOURCES[i],TARGET,rustpic::CLOCK_HZ).map(|b|BuildInfo{words:b.words,flash_words:b.flash_words}));
-            }
-            if ui.button(t("Copy Rust source","Rust kaynak kodunu kopyala")).clicked(){ui.ctx().copy_text(SOURCES[i].to_owned());}
-        });
-        match &p.result{
-            Some(Ok(b))=>{ui.label(format!("{}: {}/{} words",t("Build succeeded","Derleme başarılı"),b.words,b.flash_words));}
-            Some(Err(e))=>{ui.colored_label(ui.visuals().error_fg_color,e);}
-            None=>{ui.weak(t("Build not attempted","Derleme denenmedi"));}
-        }
         egui::CollapsingHeader::new(t("Reference source","Referans kaynak")).id_salt(("guided_source",i)).show(ui,|ui|{ui.monospace(SOURCES[i]);});
         ui.label(t("Observations / values and units","Gözlemler / değerler ve birimler"));
         ui.add(egui::TextEdit::multiline(&mut p.observation).char_limit(2000).desired_rows(4).desired_width(f32::INFINITY));

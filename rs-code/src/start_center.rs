@@ -1,8 +1,8 @@
 use crate::{loc, Action, Ide, ACCENT, IDE_VERSION};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
 #[derive(Default,PartialEq,Clone,Copy)]
-pub(super) enum Page { #[default] Projects, Welcome, Account, Notes }
+pub(super) enum Page { #[default] Projects, Welcome, Notes }
 
 #[derive(Default)]
 pub(super) struct Start {
@@ -31,14 +31,9 @@ impl Ide {
                 ui.add_space(22.);
                 ui.selectable_value(&mut self.start.page, Page::Projects, t("Projects", "Projeler"));
                 ui.selectable_value(&mut self.start.page, Page::Welcome, t("Getting started","İlk kullanım"));
-                ui.selectable_value(
-                    &mut self.start.page,
-                    Page::Account,
-                    t("YTÜ CORE account", "YTÜ CORE hesabı"),
-                );
                 ui.selectable_value(&mut self.start.page,Page::Notes,t("Release archive","Sürüm arşivi"));
-                crate::workbench_style::section(ui,t("WORKBENCH","ÇALIŞMA ALANI"));
-                egui::ScrollArea::vertical().id_salt("start_tools").max_height(230.).show(ui,|ui|{
+                ui.collapsing(t("Tools","Araçlar"), |ui| {
+                    egui::ScrollArea::vertical().max_height(230.).show(ui, |ui| {
                 for (label, a) in [
                     (t("Learning center", "Eğitim merkezi"), Action::Guide),
                     (t("Guided Lab Pack", "Rehberli deney paketi"), Action::GuidedLab),
@@ -56,6 +51,7 @@ impl Ide {
                         action = Some(a);
                     }
                 }
+                    });
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.small(format!("RS Code  {IDE_VERSION}"));
@@ -67,11 +63,10 @@ impl Ide {
             ui.add_space(12.);
             if self.start.page==Page::Welcome {
                 ui.label(RichText::new(t("Welcome to Tunix RS Code","Tunix RS Code'a hoş geldin")).size(28.).strong());
-                ui.label(t("Embedded development, experiments and device tools in one local workspace.","Gömülü geliştirme, deneyler ve cihaz araçları tek yerel çalışma alanında."));
                 ui.label(format!("RS Code {IDE_VERSION} · RustPIC {}",rustpic::VERSION));
                 ui.add_space(12.);
                 ui.group(|ui|{
-                    ui.heading(t("1. Make it yours","1. Çalışma alanını kişiselleştir"));
+                    ui.heading(t("Appearance","Görünüm"));
                     ui.horizontal_wrapped(|ui|{ui.radio_value(&mut self.settings.turkish,true,"Türkçe");ui.radio_value(&mut self.settings.turkish,false,"English");});
                     ui.horizontal_wrapped(|ui|{
                         for theme in [crate::Theme::Tunix,crate::Theme::Light,crate::Theme::Dark,crate::Theme::HighContrast]{
@@ -82,7 +77,7 @@ impl Ide {
                 });
                 ui.add_space(8.);
                 ui.group(|ui|{
-                    ui.heading(t("2. Try a safe offline build","2. Güvenli çevrimdışı derlemeyi dene"));
+                    ui.heading(t("Compiler check","Derleyici kontrolü"));
                     ui.label(t("Compile bundled PIC16F887 blink in memory. No project, device, disk write or external compiler.","Gömülü PIC16F887 LED örneğini bellekte derle. Proje, cihaz, diske yazma veya harici derleyici yok."));
                     if ui.button(t("Compile blink sample","LED örneğini derle")).clicked(){
                         self.start.sample_result=Some(rustpic::build(crate::BLINK,rustpic::TARGET,rustpic::CLOCK_HZ).map(|b|b.words));
@@ -96,15 +91,14 @@ impl Ide {
                 });
                 ui.add_space(8.);
                 ui.group(|ui|{
-                    ui.heading(t("3. Choose your next step","3. Sonraki adımını seç"));
+                    ui.heading(t("Tools","Araçlar"));
                     ui.horizontal_wrapped(|ui|{
                         for (label,a) in [(t("New project","Yeni proje"),Action::NewProject),(t("Guided labs","Rehberli deneyler"),Action::GuidedLab),(t("Product Doctor","Teşhis merkezi"),Action::Doctor)]{
                             if ui.button(label).clicked(){action=Some(a);}
                         }
                     });
-                    ui.label(t("Ctrl+Shift+P commands · Ctrl+G line/column · F7 file build · F5 project build · Ctrl+S save","Ctrl+Shift+P komutlar · Ctrl+G satır/sütun · F7 dosya derle · F5 proje derle · Ctrl+S kaydet"));
                 });
-                if ui.button(t("Continue to projects / recovery","Projelere / kurtarmaya devam et")).clicked(){self.start.page=Page::Projects;}
+                if ui.button(t("Projects","Projelere dön")).clicked(){self.start.page=Page::Projects;}
                 return;
             }
             if self.start.page==Page::Notes {
@@ -120,30 +114,10 @@ impl Ide {
                 self.shell.archive.ui(ui,tr);
                 return
             }
-            if self.start.page==Page::Account {
-                ui.label(RichText::new(t("Account","Hesap")).size(32.).strong());
-                ui.add_space(20.);
-                egui::Frame::group(ui.style()).inner_margin(20).show(ui,|ui|{
-                    ui.set_max_width(400.);
-                    ui.heading("YTÜ CORE");
-                    ui.label(t("Portal email and password sign-in is planned.","Portal e-postası ve şifresiyle giriş henüz kullanıma açılmadı."));
-                    ui.add_space(12.);
-                    ui.add_enabled_ui(false,|ui|{
-                        for label in [t("Portal email","Portal e-postası"),t("Password","Şifre")] {
-                            ui.label(label);ui.add(egui::TextEdit::singleline(&mut String::new()).desired_width(310.));
-                        }
-                        ui.button(t("Sign in","Giriş yap")).on_disabled_hover_text(t("Integration pending","Entegrasyon bekleniyor"));
-                    });
-                });
-                ui.add_space(16.);
-                if ui.button(t("Continue as guest","Misafir olarak devam et")).clicked(){self.start.page=Page::Projects;}
-                return
-            }
             ui.label(RichText::new(t("Projects","Projeler")).size(28.).strong());
-            ui.weak(t("Create a workspace or continue your work.","Yeni çalışma alanı oluştur veya kaldığın yerden devam et."));
             ui.add_space(18.);
             ui.horizontal_wrapped(|ui|{
-                if ui.add(egui::Button::new(RichText::new(t("+  New project","+  Yeni proje")).strong().color(Color32::WHITE)).fill(Color32::from_rgb(28,96,112)).min_size([142.,38.].into())).clicked(){action=Some(Action::NewProject);}
+                if ui.add(egui::Button::new(RichText::new(t("New project","Yeni proje")).strong()).min_size([142.,38.].into())).clicked(){action=Some(Action::NewProject);}
                 if ui.add(egui::Button::new(t("Open project…","Proje aç…")).min_size([132.,38.].into())).clicked(){action=Some(Action::OpenProject);}
                 ui.menu_button(t("Source file","Kaynak dosyası"),|ui|{for (label,a) in [(t("New file","Yeni dosya"),Action::NewFile),(t("Open file…","Dosya aç…"),Action::OpenFile)]{if ui.button(label).clicked(){action=Some(a);ui.close_menu();}}});
                 if !self.docs.is_empty() && ui.button(t("Resume editing","Editöre dön")).clicked(){self.home=false;}
@@ -152,7 +126,7 @@ impl Ide {
                 ui.add_space(18.);ui.heading(t("Recover unsaved work","Kaydedilmemiş çalışmayı kurtar"));
                 for (i,path) in self.recovery_choices.iter().enumerate(){if ui.button(format!("{} {}",t("Restore session","Oturumu geri yükle"),i+1)).clicked(){recover=Some(path.clone());}}
             }
-            ui.add_space(32.);ui.heading(t("Recent projects","Son projeler"));
+            ui.add_space(20.);ui.heading(t("Recent projects","Son projeler"));
             if self.settings.recent.is_empty(){ui.add_space(10.);ui.weak(t("Projects you open will appear here.","Açtığın projeler burada listelenecek."));}
             else{
                 ui.add_space(8.);ui.add(egui::TextEdit::singleline(&mut self.start.filter).hint_text(t("Filter by name or folder","Ad veya klasöre göre filtrele")).desired_width(320.));ui.add_space(8.);

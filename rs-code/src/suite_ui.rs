@@ -18,12 +18,12 @@ impl Ide{
             egui::Window::new(t("RS Simulator Studio","RS Simülasyon Stüdyosu")).open(&mut open).default_width(920.0).default_height(570.0).max_size(ctx.screen_rect().size()-egui::vec2(32.,70.)).show(ctx,|ui|{
                 ui.horizontal_wrapped(|ui|{
                     let ready=self.suite.machine.is_some();
-                    if ui.button("Proteus").clicked(){proteus=true;}
-                    load=tool(ui,Icon::Load,t("Load latest build","Son derlemeyi yükle"),self.artifact.is_some());
-                    if tool(ui,if self.suite.running{Icon::Pause}else{Icon::Run},if self.suite.running{t("Pause","Duraklat")}else{t("Run","Çalıştır")},ready){self.suite.running=!self.suite.running;}
+                    load=ui.add_enabled(self.artifact.is_some(),egui::Button::new(t("Load build","Derlemeyi yükle"))).clicked();
+                    if ui.add_enabled(ready,egui::Button::new(if self.suite.running{t("Pause","Duraklat")}else{t("Run","Çalıştır")})).clicked(){self.suite.running=!self.suite.running;}
                     step=tool(ui,Icon::Step,t("Step one instruction","Bir komut ilerle"),ready);
                     reset=tool(ui,Icon::Reset,t("Reset simulated CPU","Sanal işlemciyi sıfırla"),ready);
                     if let Some(m)=&self.suite.machine{ui.separator();ui.monospace(format!("PC {:04X}   W {:02X}   STATUS {:02X}",m.pc,m.w,m.status()));}
+                    if ui.button("Proteus").clicked(){proteus=true;}
                     ui.add(egui::Slider::new(&mut self.suite.sim_budget,100..=50000).logarithmic(true).text(t("Instructions/frame","Komut/kare")));
                 });
                 if self.suite.machine.is_none(){ui.label(if self.artifact.is_some(){t("Load the latest build to begin.","Başlamak için son derlemeyi yükle.")}else{t("Build the firmware first.","Önce yazılımı derle.")});}
@@ -123,6 +123,7 @@ impl Ide{
             let mut assembly_ready=true;
             let ready=hardware_ready&&output.as_ref().is_some_and(|(target,path,hex)|target==&self.selected_target&&fs::read_to_string(path).ok().as_deref()==Some(hex.as_str())&&programmer::validate_hex(hex,target).is_ok());
             egui::Window::new(t("RS Hardware Diagnostics / Programmer","RS Donanım Teşhisi / Programlayıcı")).open(&mut open).default_width(720.0).max_height((ctx.screen_rect().height()-80.).max(160.)).vscroll(true).show(ctx,|ui|{
+                ui.horizontal_wrapped(|ui|{ui.heading(self.selected_target.to_uppercase());ui.separator();ui.label(&self.suite.tool);});
                 if (busy||self.suite.program_report.is_some())&&self.suite.program_dashboard.is_some(){
                     if let Some(s)=&self.suite.program_dashboard{programmer_dashboard::show(ui,s,self.suite.program_report.as_ref(),self.suite.program_runtime,tr);}
                     if let Some(report)=&self.suite.program_report{
@@ -147,7 +148,7 @@ impl Ide{
                 ui.label(t("External 5 V recommended. PICkit 3 power for isolated low-current target only. Never power from two sources. Close MPLAB IPE/IDE before connecting. Tool firmware may be updated by Microchip during connection; no automatic RS Code retry.","Harici 5 V önerilir. PICkit 3 beslemesi yalnız izole düşük akımlı hedef içindir. İki kaynaktan besleme yapma. MPLAB IPE/IDE'yi kapat. Microchip bağlantıda programlayıcı firmware'ini güncelleyebilir; RS Code otomatik tekrar denemez."));
                 ui.add_enabled_ui(!busy,|ui|{
                     ui.label(t("1 / Installed IPECMD","1 / Kurulu IPECMD"));
-                    ui.small(t("PICkit 3: MPLAB X IPE 3.10–6.20; capabilities detected from installed help. Standalone PICkit 3 Programmer v3.10 is a different application.","PICkit 3: MPLAB X IPE 3.10–6.20; yetenekler kurulu CLI yardımından belirlenir. Bağımsız PICkit 3 Programmer v3.10 farklı bir uygulamadır."));
+                    ui.collapsing(t("Tool compatibility","Araç uyumluluğu"), |ui| {ui.small(t("PICkit 3: MPLAB X IPE 3.10–6.20; capabilities detected from installed help. Standalone PICkit 3 Programmer v3.10 is a different application.","PICkit 3: MPLAB X IPE 3.10–6.20; yetenekler kurulu CLI yardımından belirlenir. Bağımsız PICkit 3 Programmer v3.10 farklı bir uygulamadır."));});
                     ui.horizontal(|ui|{if ui.text_edit_singleline(&mut self.suite.ipe_path).changed(){self.suite.confirm_program=false;self.suite.experimental_id=false;self.lab.erase_confirm=false;self.suite.program_report=None;}if ui.button(t("Choose","Seç")).clicked(){choose=true;}if ui.button(t("Find installations","Kurulumları bul")).clicked(){scan=true;}});
                     for p in &self.suite.program_paths{if ui.selectable_label(self.suite.ipe_path==p.to_string_lossy(),p.display().to_string()).clicked(){self.suite.ipe_path=p.display().to_string();self.suite.confirm_program=false;self.suite.experimental_id=false;self.lab.erase_confirm=false;self.suite.program_report=None;}}
                     egui::ComboBox::from_id_salt("programmer_tool").selected_text(&self.suite.tool).show_ui(ui,|ui|{for tool in ["PK3","PK4","PK5"]{if ui.selectable_value(&mut self.suite.tool,tool.into(),tool).changed(){self.suite.confirm_program=false;self.suite.experimental_id=false;self.lab.erase_confirm=false;self.suite.program_report=None;}}});

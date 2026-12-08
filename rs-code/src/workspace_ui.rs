@@ -77,13 +77,17 @@ impl Ide{
                 }
                 ui.separator();
                 let project=self.project.is_some();
-                let build=if project {t("Build   F5","Derle   F5")} else {t("Build   F7","Derle   F7")};
-                if tool(ui,Icon::Build,build,true){action=Some(if project{Action::BuildProject}else{Action::Build});}
-                if tool(ui,Icon::Run,t("Simulate","Simüle et"),true){action=Some(Action::Debug);}
-                ui.menu_button(t("Device","Cihaz"),|ui|{
-                    if ui.button(t("Program device","Karta yükle")).clicked(){action=Some(Action::Programmer);ui.close_menu();}
-                    if ui.button(t("Serial monitor","Seri monitör")).clicked(){self.lab.open=true;ui.close_menu();}
-                });
+                if ui.button(t("Build","Derle")).on_hover_text(if project {"F5"} else {"F7"}).clicked(){
+                    action=Some(if project{Action::BuildProject}else{Action::Build});
+                }
+                if ui.button(t("Simulate","Simüle et")).clicked(){action=Some(Action::Debug);}
+                let circuit_available=self.project.as_ref().is_some_and(|p|p.manifest.target=="pic16f887");
+                if ui.add_enabled(circuit_available, egui::Button::new(t("Circuit","Devre")))
+                    .on_disabled_hover_text(t("Open a PIC16F887 project","Bir PIC16F887 projesi aç")).clicked(){
+                    action=Some(Action::Hardware);
+                }
+                if ui.button(t("Program device","Cihaza yükle")).clicked(){action=Some(Action::Programmer);}
+                if tool(ui,Icon::Monitor,t("Serial monitor","Seri monitör"),true){self.lab.open=true;}
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                     if tool(ui,Icon::Search,t("Find command · Ctrl+Shift+P","Komut ara · Ctrl+Shift+P"),true){self.palette=true;self.command_query.clear();}
                 });
@@ -106,20 +110,6 @@ impl Ide{
                         if ui.button(t("Refresh files","Dosyaları yenile")).clicked(){action=Some(Action::Refresh);ui.close_menu();}
                     });
                 });
-                ui.weak(format!("v{}",p.manifest.version));
-                ui.collapsing(t("Engineering tools","Mühendislik araçları"),|ui|{
-                    for (label,a) in [(t("Hardware designer","Donanım tasarımcısı"),Action::Hardware),("Proteus",Action::Proteus),(t("Simulation","Simülasyon"),Action::Debug),(t("Programmer","Programlayıcı"),Action::Programmer),(t("Extensions","Eklentiler"),Action::Market)]{
-                        if workbench_style::row(ui,label).clicked(){action=Some(a);}
-                    }
-                });
-                if let Some(a)=&self.artifact{ui.small(format!("{} · {} / {}",a.build.target.to_uppercase(),a.build.words,a.build.flash_words));ui.add(egui::ProgressBar::new(a.build.words as f32/a.build.flash_words as f32).show_percentage());}else{ui.small(t("No current native build","Güncel yerel derleme yok"));}
-                ui.collapsing(t("Project structure","Proje yapısı"),|ui|{
-                    let manifest=p.path.file_name().unwrap_or_default().to_string_lossy();
-                    if ui.small_button(format!("{manifest} · {}",t("settings","ayarlar"))).clicked(){action=Some(Action::ProjectSettings);}
-                    for dir in ["src","build","docs","hardware","proteus",".cargo"]{if p.root().join(dir).is_dir(){ui.monospace(format!("{dir}/"));}}
-                    for file in ["README.md",".gitignore","Cargo.toml",".cargo/config.toml","docs/README.md","hardware/README.md","hardware/schematic.json","proteus/README.md","proteus/link.json"]{if p.root().join(file).is_file(){ui.small(file);}}
-                    if p.root().join(&p.manifest.output).is_file(){ui.small(&p.manifest.output);if ui.small_button(t("Open output folder","Çıktı klasörünü aç")).clicked(){action=Some(Action::OpenOutput);}}else{ui.small(t("HEX generated after F5","HEX, F5 sonrası oluşturulur"));}
-                });
                 workbench_style::section(ui,t("SOURCE FILES","KAYNAKLAR"));
                 egui::ScrollArea::vertical().max_height(280.0).show(ui,|ui|{
                     for path in &self.files{
@@ -127,6 +117,13 @@ impl Ide{
                         let entry=relative.replace('\\',"/")==p.manifest.entry;
                         if ui.selectable_label(self.active_doc().and_then(|d|d.path.as_ref())==Some(path),format!("{}{}",if entry{"[entry] "}else{"    "},relative)).clicked(){open=Some(path.clone());}
                     }
+                });
+                ui.collapsing(t("Project structure","Proje yapısı"),|ui|{
+                    let manifest=p.path.file_name().unwrap_or_default().to_string_lossy();
+                    if ui.small_button(format!("{manifest} · {}",t("settings","ayarlar"))).clicked(){action=Some(Action::ProjectSettings);}
+                    for dir in ["src","build","docs","hardware","proteus",".cargo"]{if p.root().join(dir).is_dir(){ui.monospace(format!("{dir}/"));}}
+                    for file in ["README.md",".gitignore","Cargo.toml",".cargo/config.toml","docs/README.md","hardware/README.md","hardware/schematic.json","proteus/README.md","proteus/link.json"]{if p.root().join(file).is_file(){ui.small(file);}}
+                    if p.root().join(&p.manifest.output).is_file(){ui.small(&p.manifest.output);if ui.small_button(t("Open output folder","Çıktı klasörünü aç")).clicked(){action=Some(Action::OpenOutput);}}else{ui.small(t("HEX generated after F5","HEX, F5 sonrası oluşturulur"));}
                 });
             }else{
                 ui.label(t("No project open","Açık proje yok"));
@@ -152,10 +149,11 @@ impl Ide{
                 ui.separator();let message=localization::message(&self.last_status,tr);ui.label(RichText::new(workbench_style::short_path(&message)).small()).on_hover_text(message);
             });
         });
+        let mut reveal=None;
         egui::TopBottomPanel::bottom("console").resizable(true).default_height(140.0).min_height(70.0).show(ctx,|ui|{
             ui.horizontal(|ui|{
                 ui.selectable_value(&mut self.shell.errors_only,false,t("Output","Çıktı"));
-                ui.selectable_value(&mut self.shell.errors_only,true,format!("{} · {}",t("Errors","Hatalar"),self.logs.iter().filter(|(_,err)|*err).count()));
+                ui.selectable_value(&mut self.shell.errors_only,true,format!("{} · {}",t("Errors","Hatalar"),self.logs.iter().filter(|(_,err,_)|*err).count()));
                 ui.separator();
                 ui.menu_button("…",|ui|{
                     if ui.button(t("Clear output","Çıktıyı temizle")).clicked(){self.logs.clear();ui.close_menu();}
@@ -170,13 +168,18 @@ impl Ide{
                 ui.add(egui::ProgressBar::new(a.build.words as f32/a.build.page_limit as f32).text(format!("{}: {} / {} {}",t("Program page","Program sayfası"),a.build.words,a.build.page_limit,t("words","sözcük"))));
             }
             egui::ScrollArea::vertical().stick_to_bottom(true).show(ui,|ui|{
-                if self.shell.errors_only && !self.logs.iter().any(|(_,err)|*err){ui.weak(t("No errors recorded","Kayıtlı hata yok"));}
-                for (line,error) in self.logs.iter().filter(|(_,err)|!self.shell.errors_only || *err){
+                if self.shell.errors_only && !self.logs.iter().any(|(_,err,_)|*err){ui.weak(t("No errors recorded","Kayıtlı hata yok"));}
+                for (line,error,location) in self.logs.iter().filter(|(_,err,_)|!self.shell.errors_only || *err){
                     let text=RichText::new(localization::message(line,tr)).monospace().size(12.0);
+                    if let Some(location)=location {
+                        if ui.link(text).on_hover_text(t("Go to source","Kaynağa git")).clicked(){reveal=Some(location.clone());}
+                        continue;
+                    }
                     ui.label(if *error{text.color(if self.settings.theme.light(){Color32::DARK_RED}else{Color32::LIGHT_RED})}else{text});
                 }
             });
         });
+        if let Some(location)=reveal{if let Err(error)=self.reveal_source(location){self.log(error,true);}}
     }
     pub(super) fn center(&mut self,ctx:&egui::Context){
         if self.shell.panel!=Panel::Workspace{self.settings_center(ctx);return;}
@@ -225,11 +228,21 @@ impl Ide{
             let mut fix=None;
             if let Some(c)=check{
                 if !c.ok {ui.horizontal_wrapped(|ui|{
-                    let label=if c.ok{format!("{} · {}",t("Check passed","Kontrol başarılı"),localization::message(&c.message,tr))}else{format!("{} · {}",t("Problem","Sorun"),localization::message(&c.message,tr))};
-                    ui.label(RichText::new(label).color(if c.ok{Color32::from_rgb(55,175,116)}else{Color32::LIGHT_RED}).small());
-                    if !c.ok {if let Some((line,col))=intelligence::diagnostic_location(&c.message){if ui.button(t("Go to line","Satıra git")).clicked(){self.jump_line=Some(line);self.jump_col=col;}}}
-                    if !c.ok && ui.button(t("Find quick fix","Hızlı düzeltme bul")).clicked(){let source=&self.docs[self.active].text;fix=intelligence::quick_fix(source,&self.selected_target);self.fix_notice=if fix.is_none(){intelligence::fix_guidance(source,&self.selected_target,tr)}else{String::new()};}
-                });}
+                    let message=RichText::new(localization::message(&c.message,tr)).color(ui.visuals().error_fg_color);
+                    if let Some((line,col))=intelligence::diagnostic_location(&c.message){
+                        if ui.link(message).on_hover_text(t("Go to source","Kaynağa git")).clicked(){
+                            self.jump_line=Some(line);
+                            self.jump_col=col;
+                        }
+                    }else{
+                        ui.label(message);
+                    }
+                    if ui.button(t("Quick fix","Hızlı düzelt")).clicked(){let source=&self.docs[self.active].text;fix=intelligence::quick_fix(source,&self.selected_target);self.fix_notice=if fix.is_none(){intelligence::fix_guidance(source,&self.selected_target,tr)}else{String::new()};}
+                });
+                    ui.collapsing(t("Diagnostic details","Hata açıklaması"), |ui| {
+                        ui.label(intelligence::diagnostic_guidance(&c,&self.selected_target,tr));
+                    });
+                }
             }
             if !self.fix_notice.is_empty(){ui.label(&self.fix_notice);}
             if let Some((title,code))=fix{
