@@ -16,3 +16,5 @@ Static family claims: UART claims whole PORTC, conflicts with dual PWM and PORTC
 Independent oracle: tests/uart_observation.rs observes hand-encoded setup, two accepted bytes and one rejected third write; tests/verify_uart_timing.py compares waveform bits, flags, event counts, timestamps and diagnostic counters to closed-form expectations across eight BRG cases. 14,240 planned instruction-boundary observations. CI artifact uart-evidence.json marks physical_validation=false. Not a second simulator or hardware timing measurement. Candidate CI pending.
 
 TR: send tampon kabulü, flush gönderim boşalmasıdır. 0 zaman aşımı veya geçersiz mod, 1 ilgili başarı durumudur. Fiziksel teslim onayı değildir. RX ve gerçek seri port henüz yok.
+
+Beta.2.22 adds a simulator RX model only. Native UART HAL remains TX-only; use documented raw SFR polling for RX experiments. See [RX model](uart-rx-model.md).

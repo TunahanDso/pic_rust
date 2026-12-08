@@ -18,3 +18,5 @@ Six regression definitions: four BRG modes with seven configurations including f
 TR: F887 için ilk UART gönderim modeli. TXREG ve TSR ayrı; TXIF tampon, TRMT çerçeve durumudur. Sanal hat ve tamamlanan bayt olayları fiziksel seri haberleşme değildir. Gerçek donanım gecikmeleri, RX, kesme ve HAL sonraki aşamalardır.
 
 Beta.2.21 adds [UART TX HAL](uart-hal.md) and independent Python observation audit of eight BRG configurations. No model scope expansion to RX or physical pins.
+
+Beta.2.22 adds the [separate RX FIFO model](uart-rx-model.md) sharing the baud registers, independent of TXEN. TX scope otherwise unchanged.

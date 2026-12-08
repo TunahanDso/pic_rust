@@ -10,7 +10,7 @@ Experimental Rust-subset compiler targeting PIC16F887. Direct native PIC16 machi
 
 Examples: blink, arithmetic, keypad_scan, lcd, calculator. Explicit u8 locals, mutability, wrapping arithmetic, conditions, loops, nonrecursive native subroutines, selected SFR intrinsics, XT 4 MHz, paged program memory. Calculator follows the Experiment 4 addition protocol. GPIO blink and JHD software-I2C probe have been observed working in Proteus; full calculator and silicon validation remain separate. See docs/calculator.md, docs/functions.md, docs/language.md. Cargo examples are disabled because these inputs use compiler intrinsics.
 
-## Tunix RS Code desktop IDE (5.0.0-beta.2.21 candidate)
+## Tunix RS Code desktop IDE (5.0.0-beta.2.22 candidate)
 
 The IDE embeds RustPIC as a Rust library, while the original CLI remains available. Open/new .trs projects, edit source tabs, select the supported PIC target, build and export HEX. Windows-first native UI, no separate web runtime.
 
@@ -30,7 +30,7 @@ RS Code includes an experimental AVR Cargo adapter for Uno R3 and classic Nano; 
 
 ### Current development preview
 
-Beta.2.21 is a uniquely versioned development candidate, not a qualified release. [PIC Bench Studio](rs-code/docs/pic-bench-studio.md) records operator-entered observations and captured HEX digests for all nine native PIC profiles without interacting with devices. [Release archive](rs-code/docs/release-archive.md) keeps both languages and candidate labels. CI and physical acceptance remain separate.
+Beta.2.22 is a uniquely versioned development candidate, not a qualified release. [PIC Bench Studio](rs-code/docs/pic-bench-studio.md) records operator-entered observations and captured HEX digests for all nine native PIC profiles without interacting with devices. [Release archive](rs-code/docs/release-archive.md) keeps both languages and candidate labels. CI and physical acceptance remain separate.
 
 [Guided Lab Pack](docs/guided-labs/README.md): six offline F887 lessons with pin tables, source, in-memory build, self-reported checklist and JSON report. Physical acceptance remains pending.
 
@@ -75,3 +75,5 @@ CEP-06A2: [ADC Studio and independent observation oracle](docs/adc-studio.md), v
 CEP-06B1: [F887 asynchronous UART TX model](docs/uart-tx-model.md), 8N1, four BRG modes, separate TXREG/TSR state and bounded completed-byte history. No RX, UART HAL, serial port I/O or physical timing claim.
 
 CEP-05E/06B2: [bounded UART TX HAL](docs/uart-hal.md), six baud rates, separate buffer admission/flush status and independent waveform audit. F887 only, no RX or hardware qualification.
+
+CEP-06B3: [F887 UART RX FIFO and error model](docs/uart-rx-model.md), explicit timed incoming frames, CPU-only RCREG consumption, RCIF/FERR/OERR and CREN recovery. No RX HAL or GUI terminal yet.

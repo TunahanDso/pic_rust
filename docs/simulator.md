@@ -34,3 +34,7 @@ Beta.2.17 adds explicit quantized AN0–AN3 inputs, Fosc/8 and Fosc/32 conversio
 ## CEP-06B1 — limited UART TX model
 
 Beta.2.20 adds F887 asynchronous 8N1 TX at instruction boundaries only; separate virtual line and completed frame events, no physical serial or PORTC mux. See [UART TX model](uart-tx-model.md). RX, UART HAL, interrupt dispatch and exact silicon timing remain excluded.
+
+## CEP-06B3 — limited UART RX model
+
+Beta.2.22 adds host-scheduled explicit RX frames, two-entry FIFO, RCIF/FERR/OERR and CPU RCREG read side effects on F887 only. Memory inspector reads are non-consuming. See [UART RX model](uart-rx-model.md). No sampled RX waveform, real serial transport, RX HAL or automatic UART interrupts.

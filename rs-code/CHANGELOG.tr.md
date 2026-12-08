@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.22 [candidate]
+
+- CEP-06B3: F887 asenkron sürekli 8 bit alıcı; host tarafından açık zamanlanan bayt/çerçeve hata durumu, on bit periyodu sonunda tamamlanma, iki bayt FIFO, RCIF, ilk bayta ait FERR, kalıcı OERR ve CREN/SPEN kurtarma. TXEN'den bağımsız, ortak baud register'ları.
+- CPU RCREG okuması bir FIFO girdisi tüketir; debugger bellek/peek okumaları tüketmez. RCREG yazımı yok sayılır; RX flag'leri normalize edilir, reddedilen/kaybolan/iptal edilen çerçeve ve boş CPU okuma tanıları tutulur.
+- Beş regresyon tanımı: dört baud yapılandırması, FIFO/flag/taşma, kurtarma/reset, host peek, TX bağımsızlığı ve üretilmiş ham SFR polling. RustPIC 0.2.0-beta.18. Beta.2.21 dört CI başarılı; yeni aday bekliyor. Elektriksel bit örnekleme, RX HAL, terminal veya fiziksel yeterlilik yok.
+
 ## 5.0.0-beta.2.21 [candidate]
 
 - CEP-05E: dört F887 native polling TX HAL intrinsic'i, altı denetimli baud, dinamik byte, 1..255 polling sınırı, ayrı tampon kabulü/flush durumu ve stop. UART PORTC kaynağını alır; PWM/PORTC GPIO HAL çakışmaları reddedilir.

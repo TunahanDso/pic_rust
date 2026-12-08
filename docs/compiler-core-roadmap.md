@@ -127,3 +127,7 @@ F887 UART asynchronous TX-only 8N1 model with four BRG combinations, separate ho
 ## CEP-05E/06B2 — beta.2.21 candidate
 
 F887 polling UART TX HAL with configure/send/flush/stop, six baud rates and bounded poll limits, dynamic byte and separate queue admission vs drain result. UART claims PORTC, conflicts with PWM and GPIO C; raw SFR outside checker. Independent Python observation audit eight BRG configurations and 14,240 planned samples. Five HAL tests and one observation adapter. Beta.2.20 compiler/AVR green, desktop in progress at inspection. Candidate pending. Next: RX FIFO and framing/overrun, then UART terminal. No physical qualification.
+
+## CEP-06B3 — beta.2.22 candidate
+
+F887 continuous asynchronous RX boundary model with host-scheduled explicit byte/FERR, shared BRG timing independent of TXEN, two-entry FIFO and overrun lockout. CPU RCREG reads pop; debugger observations do not. CREN clears overrun with unread FIFO retained in model; SPEN resets receiver. Five regression definitions, generated polling and raw opcode fixtures. Beta.2.21 all four CI green; candidate pending. Next: bounded RX HAL with distinct timeout/framing/overrun status and explicit recovery, independent RX observation oracle, then terminal. No pin sampling or silicon qualification.

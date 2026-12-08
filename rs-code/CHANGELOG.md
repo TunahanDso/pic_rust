@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.22 [candidate]
+
+- CEP-06B3: F887 asynchronous continuous 8-bit receiver, explicit host-scheduled byte/framing status and ten-bit-period boundary completion, two-byte FIFO, RCIF, per-head FERR, sticky OERR and CREN/SPEN recovery. Independent of TXEN; shared baud registers.
+- CPU reads of RCREG consume exactly one FIFO entry; debugger memory/peek reads do not consume. Ignore RCREG writes; normalize RX status bits and record diagnostics for rejected frames, lost overrun data, aborted frames and empty CPU reads.
+- Five regression definitions: four baud configurations, FIFO/flag/overrun, recovery/reset, host peek, TX independence and generated raw-SFR polling. RustPIC 0.2.0-beta.18. Beta.2.21 all four CI green; exact candidate validation pending. No electrical bit sampling, RX HAL, terminal or hardware qualification.
+
 ## 5.0.0-beta.2.21 [candidate]
 
 - CEP-05E: four F887 native polling TX HAL intrinsics, six checked baud rates, dynamic byte argument, bounded 1..255 poll budget, separate buffer admission and flush status, stop. UART claims PORTC and rejects PWM/PORTC GPIO HAL conflicts.
