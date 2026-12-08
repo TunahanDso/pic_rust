@@ -18,3 +18,5 @@ Independent oracle: tests/uart_observation.rs observes hand-encoded setup, two a
 TR: send tampon kabulü, flush gönderim boşalmasıdır. 0 zaman aşımı veya geçersiz mod, 1 ilgili başarı durumudur. Fiziksel teslim onayı değildir. RX ve gerçek seri port henüz yok.
 
 Beta.2.22 adds a simulator RX model only. Native UART HAL remains TX-only; use documented raw SFR polling for RX experiments. See [RX model](uart-rx-model.md).
+
+Beta.2.23 extends the UART family with [RX HAL](uart-rx-hal.md). Existing configure remains TX-only until explicit RX enable; stop disables both directions. Raw register and hardware limitations remain.

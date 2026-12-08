@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.23 [candidate]
+
+- CEP-05F: F887 RX etkinleştirme, mutable byte değişkenine sınırlı alım ve açık CREN kurtarma. Ayrı durum: 0 timeout, 1 başarı, 2 framing/atılan bayt, 3 overrun, 4 geçersiz mod. Hatada eski hedef veri yok. TX ayarı ve statik PORTC sahipliği korunur.
+- CEP-06B4: dört BRG ayarı, her ayarda üç gelen çerçeve, komut sınırı, FIFO, flag, overrun, CPU okuması ve kurtarma için bağımsız Python denetimi; CI JSON kanıtı. Dört HAL regresyonu, gözlem adaptörü ve echo örneği.
+- RustPIC 0.2.0-beta.19. Beta.2.22 dört CI başarılı. Yeni aday bekliyor. Fiziksel yeterlilik, örneklenen RX hattı veya GUI terminal yok.
+
 ## 5.0.0-beta.2.22 [candidate]
 
 - CEP-06B3: F887 asenkron sürekli 8 bit alıcı; host tarafından açık zamanlanan bayt/çerçeve hata durumu, on bit periyodu sonunda tamamlanma, iki bayt FIFO, RCIF, ilk bayta ait FERR, kalıcı OERR ve CREN/SPEN kurtarma. TXEN'den bağımsız, ortak baud register'ları.

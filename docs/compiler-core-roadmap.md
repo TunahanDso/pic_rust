@@ -131,3 +131,7 @@ F887 polling UART TX HAL with configure/send/flush/stop, six baud rates and boun
 ## CEP-06B3 — beta.2.22 candidate
 
 F887 continuous asynchronous RX boundary model with host-scheduled explicit byte/FERR, shared BRG timing independent of TXEN, two-entry FIFO and overrun lockout. CPU RCREG reads pop; debugger observations do not. CREN clears overrun with unread FIFO retained in model; SPEN resets receiver. Five regression definitions, generated polling and raw opcode fixtures. Beta.2.21 all four CI green; candidate pending. Next: bounded RX HAL with distinct timeout/framing/overrun status and explicit recovery, independent RX observation oracle, then terminal. No pin sampling or silicon qualification.
+
+## CEP-05F/06B4 — beta.2.23 candidate
+
+Native bounded RX enable/receive/recover, mutable u8 destination with separate status and explicit framing discard/overrun recovery. Independent four-mode FIFO observation oracle and echo example. Beta.2.22 all four CI green; new candidate pending. Next UART Terminal Studio and pin-granular claims, then MSSP. No physical qualification or actual serial transport.

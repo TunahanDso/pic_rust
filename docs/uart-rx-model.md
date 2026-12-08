@@ -21,3 +21,5 @@ Read-only flags normalized at instruction boundaries, including attempts to writ
 Five regression definitions include four baud modes, exact model completion, non-consuming peek, CPU pop, read-only flags, per-head FERR, overrun lockout/recovery, SPEN/CREN, reset, independent TX enable and compiled raw-SFR polling. Tests pending at introduction. No independent RX oracle, RX HAL, physical bench or electrical timing claim.
 
 TR: Sanal alıcıya host açık bayt ve FERR bilgisi verir; on bit süresinde tamamlanır. İki bayt FIFO doluyken üçüncü çerçeve kaybolur, OERR yeni alımı engeller. RCREG CPU okuması tüketir, IDE gözlemi tüketmez. CREN temizleme OERR'yi kaldırır; SPEN temizleme alıcıyı sıfırlar. Fiziksel dalga örnekleme yapılmaz.
+
+Beta.2.23 adds [native RX HAL and independent observation oracle](uart-rx-hal.md). Scope remains boundary-modeled virtual frames, not sampled RX wire.

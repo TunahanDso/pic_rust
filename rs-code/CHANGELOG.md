@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.23 [candidate]
+
+- CEP-05F: F887 RX enable, bounded receive into mutable byte variable and explicit CREN recovery. Separate status 0 timeout, 1 success, 2 framing/discard, 3 overrun, 4 invalid mode. No stale destination on failure. Existing TX configuration and static PORTC claims preserved.
+- CEP-06B4: independent Python audit of four BRG settings, three incoming frames per case, boundary timing, FIFO, flags, overrun, CPU pop and recovery; CI JSON evidence. Four HAL regression definitions plus observation adapter and echo example.
+- RustPIC 0.2.0-beta.19. Beta.2.22 all four CI passed. New candidate pending. No physical qualification, sampled RX or GUI terminal yet.
+
 ## 5.0.0-beta.2.22 [candidate]
 
 - CEP-06B3: F887 asynchronous continuous 8-bit receiver, explicit host-scheduled byte/framing status and ten-bit-period boundary completion, two-byte FIFO, RCIF, per-head FERR, sticky OERR and CREN/SPEN recovery. Independent of TXEN; shared baud registers.

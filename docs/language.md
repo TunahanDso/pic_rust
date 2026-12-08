@@ -23,3 +23,5 @@ CEP-05C: GPIO HAL (PORTC=2, PORTD=3) configure/read/write; write supports an ord
 CEP-05D adds native F887 ADC polling: hal_adc_sample(channel, clock_div, polls) -> u8 status; hal_adc_result_low/high() -> u8 guarded right-aligned result bytes. See [ADC HAL](adc-hal.md). No general u16 variable support, only two byte reads.
 
 CEP-05E adds F887 polling TX HAL: `hal_uart_configure(baud)`, `hal_uart_send(value, polls) -> u8`, `hal_uart_flush(polls) -> u8`, `hal_uart_stop()`. See [UART HAL](uart-hal.md).
+
+CEP-05F: `hal_uart_rx_enable() -> u8`, `hal_uart_receive(destination, polls) -> u8` and `hal_uart_rx_recover() -> u8`. Destination must be an existing mutable scalar u8; this special intrinsic writes it directly, not general references. See [UART RX HAL](uart-rx-hal.md).

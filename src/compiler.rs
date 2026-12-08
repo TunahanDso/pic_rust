@@ -78,6 +78,63 @@ impl Compiler{
             self.expr(&c.args[1])?;
             return self.write_reg(addr);
         }
+        if matches!(name,"hal_uart_rx_enable"|"hal_uart_rx_recover"|"hal_uart_receive"){
+            let receive=name=="hal_uart_receive";
+            if c.args.len()!=if receive{2}else{0}{return err("UART RX argument count mismatch");}
+            self.hal_claims.claim(name,&[])?;
+            let base=self.next;
+            let dest=if receive{
+                let v=self.var(&ident(&c.args[0])?)?;
+                if !v.mutable||!matches!(v.layout,Layout::Byte){return err("UART receive destination must be a mutable u8 variable");}
+                self.emit(I::Clrf(v.addr));Some(v.addr)
+            }else{None};
+            let mut invalid=Vec::new();
+            // Require configure's normal 8N1 BRG16/BRGH mode. RXEN may
+            // initially be clear for rx_enable. Ignore read-only status bits.
+            self.read_reg(0x18)?;
+            self.emit(I::Literal(L::Andlw,if name=="hal_uart_rx_enable"{0xe8}else{0xf8}));
+            self.emit(I::Literal(L::Xorlw,if name=="hal_uart_rx_enable"{0x80}else{0x90}));
+            self.emit(I::Bit(B::Btfss,d::STATUS,2));invalid.push(self.jump());
+            self.read_reg(0x98)?;
+            self.emit(I::Literal(L::Andlw,0x7c));self.emit(I::Literal(L::Xorlw,0x24));
+            self.emit(I::Bit(B::Btfss,d::STATUS,2));invalid.push(self.jump());
+            self.read_reg(0x187)?;
+            self.emit(I::Literal(L::Andlw,0x1b));self.emit(I::Literal(L::Xorlw,8));
+            self.emit(I::Bit(B::Btfss,d::STATUS,2));invalid.push(self.jump());
+            if let Some(dest)=dest{
+                let polls=number(&c.args[1])?;
+                if !(1..=255).contains(&polls){return err("UART RX poll limit must be 1..255");}
+                let counter=self.alloc()?;
+                self.byte(polls)?;self.emit(I::Movwf(counter));
+                let poll=self.pos();
+                self.emit(I::Bit(B::Btfsc,0x18,1));let overrun=self.jump();
+                self.emit(I::Bit(B::Btfss,0x0c,5));let not_ready=self.jump();
+                self.emit(I::Bit(B::Btfsc,0x18,1));let late_overrun=self.jump();
+                // FERR refers to FIFO head before the consuming RCREG read.
+                self.emit(I::Bit(B::Btfsc,0x18,2));let framing=self.jump();
+                self.emit(I::Byte(O::Movf,0x1a,Dest::W));self.emit(I::Movwf(dest));
+                self.byte(1)?;let ok=self.jump();
+                self.patch(framing,self.pos())?;
+                self.emit(I::Byte(O::Movf,0x1a,Dest::W)); // discard bad byte
+                self.byte(2)?;let bad=self.jump();
+                self.patch(overrun,self.pos())?;self.patch(late_overrun,self.pos())?;
+                self.byte(3)?;let lost=self.jump();
+                self.patch(not_ready,self.pos())?;
+                self.emit(I::Byte(O::Decfsz,counter,Dest::F));self.back(poll)?;
+                self.byte(0)?;let timeout=self.jump();
+                let fail=self.pos();for p in invalid{self.patch(p,fail)?;}
+                self.byte(4)?;
+                let end=self.pos();for p in [ok,bad,lost,timeout]{self.patch(p,end)?;}
+            }else{
+                // Recovery cancels a pending frame; application must account
+                // for data loss. Never silently read or drain RCREG.
+                if name=="hal_uart_rx_recover"{self.emit(I::Bit(B::Bcf,0x18,4));}
+                self.emit(I::Bit(B::Bsf,0x18,4));self.byte(1)?;let end=self.jump();
+                let fail=self.pos();for p in invalid{self.patch(p,fail)?;}
+                self.byte(0)?;self.patch(end,self.pos())?;
+            }
+            self.next=base;return Ok(())
+        }
         if matches!(name,"hal_uart_send"|"hal_uart_flush"){
             let send=name=="hal_uart_send";
             if c.args.len()!=if send{2}else{1}{return err("UART send/flush argument count mismatch");}

@@ -24,6 +24,7 @@ jobs:
       - run: python3 tests/verify_timer_timing.py firmware/timer-evidence.json
       - run: python3 tests/verify_adc_timing.py firmware/adc-evidence.json
       - run: python3 tests/verify_uart_timing.py firmware/uart-evidence.json
+      - run: python3 tests/verify_uart_rx.py firmware/uart-rx-evidence.json
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-hex
@@ -36,3 +37,4 @@ jobs:
             firmware/timer-evidence.json
             firmware/adc-evidence.json
             firmware/uart-evidence.json
+            firmware/uart-rx-evidence.json
