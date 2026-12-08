@@ -9,3 +9,5 @@ On completion: ADRESH/ADRESL packed right (code) or left (code << 6), GO cleared
 Regression: 4 channels × 2 clocks × 2 formats × 7 codes = 112 combinations; exact modeled cycle boundary and sticky flag. Also missing stimulus, invalid mode, cancel/retry generated HEX, reset, range/target validation and external reference rejection. Candidate CI pending. ADC HAL timeout and explicit success API, independent ADC observation oracle and IDE stimulus controls follow separately. No physical validation.
 
 TR: Yalnız F887 AN0–AN3 için açık 0..1023 koduyla sanal giriş verilir. GO yükselen kenarında örnek alınır, 22/88 model çevriminde sonuç ve ADIF oluşur. Tanımsız giriş veya desteklenmeyen ayar başarılı dönüşüm üretmez. Analog gerilim, acquisition, fiziksel zamanlama veya kesme doğrulanmamıştır.
+
+Beta.2.18 introduces [bounded ADC HAL](adc-hal.md) for generated firmware. The missing-stimulus behavior exercises software timeout and retry; it is not a prediction that unconnected real ADC inputs time out. GUI input controls and independent ADC model oracle remain deferred.

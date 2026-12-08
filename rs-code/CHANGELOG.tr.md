@@ -1,5 +1,12 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.18 [candidate]
+
+- CEP-05D: F887 native sınırlı ADC polling HAL, üç intrinsic, literal AN0..3/Fosc bölücü 8 veya 32/1..255 polling bütçesi. Sağa hizalı sonuç, 32 NOP edinim beklemesi, açık 0/1 başarı; hatada GO/ADIF temizliği, meşgul/geçersiz durumda sıfır döndüren korumalı alt/üst bayt okuma.
+- Derleyici bir geçici bank-zero slotu ve sayfa taşınabilir polling dalları kullanır; yeni çağrı yığını girişi yok. ADC kurulumu comparator ve ADIE kapatır; ADC/pin sahipliği ve ham SFR çakışmaları kullanıcı önkoşuludur.
+- Altı regresyon tanımı: 56 dönüşüm, eski sonuç/süre aşımı/tekrar, kısa bütçe, sayfa ve scratch, geçersiz giriş ve birleşik örnek. Ortak IDE kataloğu; GUI analog giriş kontrolü henüz yok.
+- RustPIC 0.2.0-beta.14. Beta.2.17 dört CI başarılı; yeni aday testleri bekleniyor. Genel u16, fiziksel edinim garantisi veya ADC kesmesi yok.
+
 ## 5.0.0-beta.2.17 [candidate]
 
 - CEP-06A: sınırlı F887 ADC modeli; açık AN0–AN3 10 bit sanal giriş, Fosc/8 ve Fosc/32 dönüşüm süresi, GO tamamlanması, kalıcı ADIF, sağ/sol sonuç hizalama. Desteklenmeyen ayar veya tanımsız giriş tamamlanmaz. Reset girişleri ve bekleyen dönüşümü temizler.

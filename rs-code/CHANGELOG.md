@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0-beta.2.18 [candidate]
+
+- CEP-05D: native F887 bounded ADC polling HAL, three intrinsics, literal AN0..3/Fosc divisor 8 or 32/poll budget 1..255. Right-aligned result, 32 NOP acquisition wait, explicit 0/1 status, clear GO/ADIF on failure; guarded low/high reads return zero when busy or invalid.
+- Compiler uses one temporary bank-zero slot and relocatable polling branches, no new call-stack entry. ADC setup disables comparators and ADIE; caller must own ADC/pins and avoid conflicting raw SFR access.
+- Six regression definitions including 56 conversion cases, stale-result timeout/retry, short poll budget, paged branches and scratch, invalid inputs and combined example. Shared IDE signature catalog; no GUI stimulus control yet.
+- RustPIC 0.2.0-beta.14. Beta.2.17 four CI green; exact new candidate tests pending. No general u16, physical acquisition guarantee or ADC IRQ.
+
 ## 5.0.0-beta.2.17 [candidate]
 
 - CEP-06A: limited F887 ADC model, explicit AN0–AN3 quantized 10-bit stimulus, Fosc/8 and Fosc/32 conversion durations, GO completion, sticky ADIF, left/right result packing. Unsupported configuration or missing stimulus does not complete. Reset clears stimulus and pending conversion.

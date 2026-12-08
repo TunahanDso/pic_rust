@@ -19,3 +19,5 @@ See [timer HAL](timer-hal.md): 11 compiler intrinsics for internal-clock Timer0/
 CEP-05B adds three checked F887 dual PWM intrinsics; see [PWM HAL](pwm-hal.md). Literal duty codes may exceed 255 (up to 1023), not general u16 values. Polling non-interrupt mode only.
 
 CEP-05C: GPIO HAL (PORTC=2, PORTD=3) configure/read/write; write supports an ordinary byte expression. Static HAL-family resource conflicts rejected across all functions. See [GPIO HAL](gpio-hal.md). Raw SFR writes remain outside the checker.
+
+CEP-05D adds native F887 ADC polling: hal_adc_sample(channel, clock_div, polls) -> u8 status; hal_adc_result_low/high() -> u8 guarded right-aligned result bytes. See [ADC HAL](adc-hal.md). No general u16 variable support, only two byte reads.

@@ -21,9 +21,12 @@ pub const INTRINSICS:&[(&str,&str)]=&[
  ("hal_gpio_configure","(port, input_mask, initial_latch: literal) — C=2, D=3"),
  ("hal_gpio_read","(port: literal) -> u8 — sampled digital port C=2, D=3"),
  ("hal_gpio_write","(port: literal, value: u8 expression) — whole latch C=2, D=3"),
+ ("hal_adc_sample","(channel, clock_div, polls: literal) -> u8 — AN0..3, 8/32, 1..255; 1=success"),
+ ("hal_adc_result_low","() -> u8 — low byte, zero when not ready"),
+ ("hal_adc_result_high","() -> u8 — high two bits, zero when not ready"),
 ];
 pub(crate) fn known(name:&str)->bool{INTRINSICS.iter().any(|(n,_)|*n==name)}
-pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")||name=="hal_pwm_dual_connect"||name=="hal_gpio_read"}
+pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")||name=="hal_pwm_dual_connect"||name=="hal_gpio_read"||matches!(name,"hal_adc_sample"|"hal_adc_result_low"|"hal_adc_result_high")}
 fn bank(out:&mut Vec<I>,addr:u16){out.extend(d::bank_select(addr).expect("fixed HAL address"));}
 fn bit(out:&mut Vec<I>,addr:u16,bit:u8,on:bool){
  bank(out,addr);out.push(I::Bit(if on{B::Bsf}else{B::Bcf},d::file(addr),bit));bank(out,0);
@@ -59,6 +62,27 @@ fn flag(name:&str)->Option<(u16,u8)>{
  else if name.starts_with("hal_timer1_"){Some((0x0c,0))}
  else if name.starts_with("hal_timer2_"){Some((0x0c,1))}
  else{None}
+}
+/// Set up a single right-aligned conversion; caller owns ADC and RA0..3.
+/// The 32 NOP acquisition delay is a conservative fixed software delay,
+/// not a guarantee for arbitrary source impedance or supply conditions.
+pub(crate) fn adc_prepare(args:&[u16])->Result<(Vec<I>,u8),String>{
+ let [channel,clock,polls]=args else{return Err("ADC sample expects channel, clock divisor and poll limit".into())};
+ if *channel>3{return Err("ADC channel must be AN0..AN3 (0..3)".into());}
+ let clock_bits=match clock{8=>0x40,32=>0x80,_=>return Err("ADC clock divisor must be 8 or 32".into())};
+ if !(1..=255).contains(polls){return Err("ADC poll limit must be 1..255".into());}
+ let mut out=Vec::new();
+ write(&mut out,0x1f,0); // Abort any previous conversion.
+ bit(&mut out,0x8c,6,false); // ADIE off; polling only.
+ bit(&mut out,0x85,*channel as u8,true);
+ // Comparators share analog input pins; ADC HAL takes exclusive ownership.
+ write(&mut out,0x107,0);write(&mut out,0x108,0);
+ bit(&mut out,0x188,*channel as u8,true);
+ write(&mut out,0x9f,0x80); // Right aligned, VDD/VSS.
+ write(&mut out,0x1f,clock_bits|((*channel as u8)<<2)|1);
+ out.extend([I::Nop;32]);
+ bit(&mut out,0x0c,6,false);
+ Ok((out,*polls as u8))
 }
 pub(crate) fn plan(name:&str,args:&[u16])->Result<Vec<I>,String>{
  let mut out=Vec::new();

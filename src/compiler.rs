@@ -79,6 +79,36 @@ impl Compiler{
             return self.write_reg(addr);
         }
         let args=c.args.iter().map(|a|number(a).map_err(|e|located(e,a.span()))).collect::<R<Vec<_>>>()?;
+        if name=="hal_adc_sample"{
+            let (setup,polls)=crate::hal::adc_prepare(&args)?;
+            let base=self.next;
+            let counter=self.alloc()?;
+            self.code.extend(setup);
+            self.byte(u16::from(polls))?;self.emit(I::Movwf(counter));
+            self.emit(I::Bit(B::Bsf,0x1f,1)); // GO
+            let poll=self.pos();
+            self.emit(I::Bit(B::Btfss,0x1f,1));let completed=self.jump();
+            self.emit(I::Byte(O::Decfsz,counter,Dest::F));self.back(poll)?;
+            // Timeout path and failed completion both invalidate ADIF.
+            let failure=self.pos();
+            self.emit(I::Clrf(0x1f));self.emit(I::Bit(B::Bcf,0x0c,6));
+            self.byte(0)?;let end=self.jump();
+            self.patch(completed,self.pos())?;
+            self.emit(I::Bit(B::Btfss,0x0c,6));self.back(failure)?;
+            self.byte(1)?;
+            self.patch(end,self.pos())?;
+            self.next=base;
+            return Ok(())
+        }
+        if matches!(name,"hal_adc_result_low"|"hal_adc_result_high"){
+            if !args.is_empty(){return err("ADC result read expects no arguments");}
+            self.byte(0)?;
+            self.emit(I::Bit(B::Btfsc,0x1f,1));let busy=self.jump();
+            self.emit(I::Bit(B::Btfss,0x0c,6));let invalid=self.jump();
+            self.read_reg(if name=="hal_adc_result_low"{0x9e}else{0x1e})?;
+            self.patch(busy,self.pos())?;self.patch(invalid,self.pos())?;
+            return Ok(())
+        }
         let code=crate::hal::plan(name,&args)?;
         self.hal_claims.claim(name,&args)?;
         self.code.extend(code);Ok(())

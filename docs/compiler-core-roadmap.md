@@ -111,3 +111,7 @@ F887 GPIO whole-port configure/read/write for C/D; runtime byte-expression write
 ## CEP-06A — beta.2.17 candidate (ADC model prerequisite for CEP-05D)
 
 Limited F887 ADC instruction-boundary model with explicit AN0–AN3 quantized stimuli, two supported clocks, GO/ADIF and result alignment. Five regression definitions including 112 combinations and generated raw SFR abort/retry. Unsupported or missing stimulus stalls rather than faking a result. No acquisition/electrical model or ADC IRQ dispatch. Next CEP-05D: checked ADC HAL with bounded polling, explicit success/timeout and IDE stimulus UI; then UART. Beta.2.16 compiler/AVR/Linux CI passed; Windows running at inspection. Candidate pending.
+
+## CEP-05D — beta.2.18 candidate
+
+F887 bounded native ADC polling: sample returns 0/1, guarded low/high result bytes, explicit acquisition delay, bounded counter and relocatable branches. Failure disables ADC and clears ADIF, so HAL result reads do not return previous raw data. Setup uses VDD/VSS reference, disables comparators and ADIE. Six regression definitions including 56 conversion cases and retry/paged paths. Beta.2.17 four CI green; new candidate pending. Next: independent ADC observation oracle and IDE stimulus controls, then UART. No silicon acquisition guarantee or general u16.
