@@ -16,9 +16,12 @@ jobs:
       - run: python3 tests/verify_profiles.py --self-test
       - run: cargo build --bin rustpic
       - run: python3 tests/verify_profiles.py --binary target/debug/rustpic --report firmware/profile-evidence.json
+      - run: python3 tests/verify_expressions.py --self-test
+      - run: python3 tests/verify_expressions.py --binary target/debug/rustpic --report firmware/expression-evidence.json
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-hex
           path: |
             firmware/*.hex
             firmware/profile-evidence.json
+            firmware/expression-evidence.json

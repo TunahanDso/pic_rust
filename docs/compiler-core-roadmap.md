@@ -54,3 +54,7 @@ Before a user call inside an expression, spill each active common byte (0x73..0x
 ## Documentation discipline
 
 Language/architecture/simulator docs are current capability contracts; master roadmap is planned capability. Update both changelogs with every implementation. No automatic commercial publication. Prioritize defect fixes before milestone promotion. No payment or license decision made here.
+
+## CEP-02 implementation: beta.2.5 candidate
+
+Independent Python instruction decoder consumes validated HEX, not Rust IR/simulator. Fixed seed 0x545253, 12 generated and three fixed common cases per target plus one paged case for each of eight larger flash profiles (143 total planned executions). Golden decoder tests use explicit words. Observed PORTC write sequence checks expression order, wrap and nested calls; stack depth/balance and terminal loop checked. CI pending. This is limited digital execution evidence, not complete instruction coverage, hardware timing or peripheral verification. CEP-03 interrupt context remains the next design stage.

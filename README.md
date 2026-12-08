@@ -10,7 +10,7 @@ Experimental Rust-subset compiler targeting PIC16F887. Direct native PIC16 machi
 
 Examples: blink, arithmetic, keypad_scan, lcd, calculator. Explicit u8 locals, mutability, wrapping arithmetic, conditions, loops, nonrecursive native subroutines, selected SFR intrinsics, XT 4 MHz, paged program memory. Calculator follows the Experiment 4 addition protocol. GPIO blink and JHD software-I2C probe have been observed working in Proteus; full calculator and silicon validation remain separate. See docs/calculator.md, docs/functions.md, docs/language.md. Cargo examples are disabled because these inputs use compiler intrinsics.
 
-## Tunix RS Code desktop IDE (5.0.0-beta.2.4 candidate)
+## Tunix RS Code desktop IDE (5.0.0-beta.2.5 candidate)
 
 The IDE embeds RustPIC as a Rust library, while the original CLI remains available. Open/new .trs projects, edit source tabs, select the supported PIC target, build and export HEX. Windows-first native UI, no separate web runtime.
 
@@ -49,3 +49,5 @@ Beta.2.4 is a uniquely versioned development candidate, not a qualified release.
 [Offline package audit](rs-code/docs/distribution-trust.md#independent-package-audit): verify a downloaded inner archive against an independently obtained SHA-256, exact commit, version and platform before opening it. No signature or release approval implied.
 
 [Compiler core engineering program](docs/compiler-core-roadmap.md): external review triage, staged compiler/interrupt/peripheral/simulator roadmap and first caller scratch-spill candidate. Full Rust, interrupts and hardware qualification are not claimed.
+
+CEP-02: [independent expression oracle](docs/firmware-evidence.md#cep-02-expression-semantics) executes compiled HEX on a limited Python instruction model, not the Rust simulator. Exact candidate CI pending.

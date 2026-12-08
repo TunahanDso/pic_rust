@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0-beta.2.5 [candidate]
+
+- CEP-02: independent Python PIC16 instruction decoder and deterministic expression corpus, consuming actual compiler HEX with independently calculated byte results and ordered PORTC writes.
+- 143 planned positive target/case executions (15 common cases × 9 profiles plus 8 paged cases); checks return-stack balance and terminal loops, rejects unsupported opcodes. Four oracle self-test definitions with hand-encoded golden words.
+- RustPIC CI runs the oracle and uploads per-case JSON with expected/observed writes, image hash, words and stack high-water mark. No Rust simulator dependency.
+- Beta.2.4 RustPIC and AVR CI passed before this change; desktop CI pending at inspection. No ISR/peripheral/silicon qualification or optimizer introduced. Compiler version unchanged.
+
 ## 5.0.0-beta.2.4 [candidate]
 
 - RustPIC 0.2.0-beta.3 candidate: supported nested byte-expression calls spill live common scratch into statically disjoint caller slots before argument evaluation, restore after return, and preserve the W result. Existing recursion, depth and RAM guards retained.

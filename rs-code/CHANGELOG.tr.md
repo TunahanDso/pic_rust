@@ -1,5 +1,12 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.5 [candidate]
+
+- CEP-02: gerçek derleyici HEX çıktısını bağımsız Python PIC16 komut çözücüsünde çalıştıran deterministik ifade korpusu; bağımsız hesaplanan byte sonuçları ve PORTC yazma sırası.
+- Planlanan 143 hedef/senaryo yürütmesi (15 ortak × 9 profil ve 8 sayfalı senaryo); dönüş yığını dengesi ve son döngü kontrolü; desteklenmeyen komutlar reddedilir. Elle kodlanmış golden komutlarla dört oracle öz testi.
+- RustPIC CI oracle çalıştırır; beklenen/gözlenen yazmalar, HEX özeti, sözcük sayısı ve maksimum yığın derinliği JSON olarak saklanır. Rust simülatörü bağımlılığı yoktur.
+- Değişiklik öncesi beta.2.4 RustPIC ve AVR CI başarılıydı; masaüstü CI sürüyordu. ISR/peripheral/fiziksel yeterlilik veya optimizer eklenmedi. Derleyici sürümü değişmedi.
+
 ## 5.0.0-beta.2.4 [candidate]
 
 - RustPIC 0.2.0-beta.3 adayı: desteklenen iç içe byte ifade çağrılarında ortak scratch verileri argüman değerlendirmesinden önce çağıranın ayrı statik RAM alanına alınır, dönüşte W sonucu korunarak geri yüklenir. Recursion, derinlik ve RAM sınırları korunur.
