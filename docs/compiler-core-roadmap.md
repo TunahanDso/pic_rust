@@ -107,3 +107,7 @@ Checked F887 dual PWM HAL (prepare/connect/stop), shared Timer2 and independent 
 ## CEP-05C — beta.2.16 candidate
 
 F887 GPIO whole-port configure/read/write for C/D; runtime byte-expression write, no PORT bit read-modify-write. Static HAL-family claims reject Timer2/PWM and PORTC/PWM conflicts throughout lowered functions. Conservative, no release/reacquire, raw SFR or electrical analysis. Six regressions and combined PWM/GPIO example. Previous beta.2.15 RustPIC and AVR CI green at inspection; desktop CI running. New candidate pending. Next: ADC model and bounded polling HAL, then UART. No physical qualification.
+
+## CEP-06A — beta.2.17 candidate (ADC model prerequisite for CEP-05D)
+
+Limited F887 ADC instruction-boundary model with explicit AN0–AN3 quantized stimuli, two supported clocks, GO/ADIF and result alignment. Five regression definitions including 112 combinations and generated raw SFR abort/retry. Unsupported or missing stimulus stalls rather than faking a result. No acquisition/electrical model or ADC IRQ dispatch. Next CEP-05D: checked ADC HAL with bounded polling, explicit success/timeout and IDE stimulus UI; then UART. Beta.2.16 compiler/AVR/Linux CI passed; Windows running at inspection. Candidate pending.

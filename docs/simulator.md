@@ -26,3 +26,7 @@ PIC16F887 internal instruction-clock Timer0 only: OPTION_REG reset 0xff, bank 0/
 ## CEP-04D — independent Timer0/Timer1 observation
 
 Run `python3 tests/verify_timer_timing.py firmware/timer-evidence.json` after creating the firmware directory. Hand-encoded setup and bounded NOP streams produce public simulator observations; independent closed-form arithmetic checks each cycle, rollover and sticky overflow flag across nine Timer0 and four Timer1 configurations. Write-cycle semantics reflect the documented boundary model, not silicon timing. CI pending for the integrated beta.2.13 candidate.
+
+## CEP-06A — limited ADC model
+
+Beta.2.17 adds explicit quantized AN0–AN3 inputs, Fosc/8 and Fosc/32 conversion completion, ADIF and result packing on F887 only. The earlier blanket ADC exclusion is superseded only for this scope. No analog electrical behavior, acquisition timing, ADC interrupt dispatch or IDE stimulus controls. See [ADC model](adc-model.md).

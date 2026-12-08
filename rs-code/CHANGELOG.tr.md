@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.17 [candidate]
+
+- CEP-06A: sınırlı F887 ADC modeli; açık AN0–AN3 10 bit sanal giriş, Fosc/8 ve Fosc/32 dönüşüm süresi, GO tamamlanması, kalıcı ADIF, sağ/sol sonuç hizalama. Desteklenmeyen ayar veya tanımsız giriş tamamlanmaz. Reset girişleri ve bekleyen dönüşümü temizler.
+- Beş regresyon tanımı; 112 dönüşüm kombinasyonu, sınır zamanlaması, geçersiz/tanımsız giriş, reset, iptal/tekrar ve harici referans. Üretilmiş firmware ham SFR erişimini kullanır.
+- RustPIC 0.2.0-beta.13 adayı. Beta.2.16 derleyici, AVR ve Linux CI başarılı; incelemede Windows sürüyordu. ADC HAL, IDE giriş paneli, acquisition/elektriksel doğruluk, kesme tetikleme veya fiziksel yeterlilik yok. Yeni CI bekliyor.
+
 ## 5.0.0-beta.2.16 [candidate]
 
 - CEP-05C: F887 PORTC/PORTD tam port GPIO yapılandırma/okuma/yazma; literal maske/ilk değer, örneklenen byte okuma, dinamik byte ifade ile latch yazımı. Önce giriş yönü, sonra latch ve nihai TRIS; PORT bit read-modify-write yok.

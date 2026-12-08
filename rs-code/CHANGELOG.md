@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.17 [candidate]
+
+- CEP-06A: limited F887 ADC model, explicit AN0–AN3 quantized 10-bit stimulus, Fosc/8 and Fosc/32 conversion durations, GO completion, sticky ADIF, left/right result packing. Unsupported configuration or missing stimulus does not complete. Reset clears stimulus and pending conversion.
+- Five regression definitions including 112 conversion combinations, boundary timing, missing/invalid inputs, reset, abort/retry and external references. Generated firmware tests use existing raw SFR access.
+- RustPIC 0.2.0-beta.13 candidate. Beta.2.16 compiler, AVR and Linux CI passed; Windows still running at inspection. No ADC HAL, IDE input panel, acquisition/electrical fidelity, interrupt dispatch or silicon validation. New CI pending.
+
 ## 5.0.0-beta.2.16 [candidate]
 
 - CEP-05C: F887 whole-port GPIO configure/read/write for PORTC/PORTD; literal masks/initial values, sampled byte read, dynamic byte-expression latch write. Configure sets inputs before loading latch and final TRIS; no PORT bit read-modify-write.
