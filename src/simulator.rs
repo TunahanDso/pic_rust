@@ -9,7 +9,7 @@ pub struct Machine {
  pub device:Device,pub program:Vec<u16>,pub pc:u16,pub w:u8,pub cycles:u64,pub stack:Vec<u16>,
  pub breakpoints:BTreeSet<u16>,pub halted:Option<String>,pub trace:Vec<(u64,u16,u16)>,
  interrupt_active:bool,
- prescale_phase:u8, timer_post:u8, duty_latch:u16, duty1_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
+ timer1_phase:u8, prescale_phase:u8, timer_post:u8, duty_latch:u16, duty1_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
  pub signals:VecDeque<SignalSample>,capture_signals:bool,pub signal_dropped:u64,
 }
 impl Machine {
@@ -17,9 +17,9 @@ impl Machine {
  pub fn new(target:&str,program:Vec<u16>)->Result<Self,String>{
   let device=*device_info(target).ok_or("Unsupported simulator target")?;
   if program.is_empty()||program.len()>device.flash_words||program.iter().any(|w|*w>0x3fff){return Err("Invalid program image".into());}
-  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,prescale_phase:0,timer_post:0,duty_latch:0,duty1_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
+  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,timer1_phase:0,prescale_phase:0,timer_post:0,duty_latch:0,duty1_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
  }
- pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.ram=[0;512];self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.duty1_latch=0;self.ram[0x92]=255;self.ram[0x19d]=1;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
+ pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.ram=[0;512];self.timer1_phase=0;self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.duty1_latch=0;self.ram[0x92]=255;self.ram[0x19d]=1;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
  fn canonical(a:usize)->usize{let f=a&127;if [2,3,4,10,11].contains(&f)||f>=0x70{f}else{a&511}}
  pub fn memory(&self,address:u16)->u8{
   let a=Self::canonical(address as usize);
@@ -55,7 +55,7 @@ impl Machine {
  fn write_file(&mut self,f:u16,v:u8){
   let a=Self::canonical(self.file_addr(f)as usize);
   if a==2{self.pc=((self.ram[10]as u16&31)<<8)|v as u16;self.cycles+=1;}
-  else {self.ram[a]=v;if a==0x11||a==0x12{self.prescale_phase=0;self.timer_post=0;}}
+  else {self.ram[a]=v;if a==0x11||a==0x12{self.prescale_phase=0;self.timer_post=0;}if a==0x0e||a==0x0f{self.timer1_phase=0;}}
  }
  fn timer_divisor(&self)->u8{match self.ram[0x12]&3{0=>1,1=>4,_=>16}}
  /// RC1 PWM timing in instruction cycles (one microsecond at the supported 4 MHz).
@@ -77,6 +77,21 @@ impl Machine {
     let high_quarters=(self.duty1_latch as u32*scale).min(period*4);
     let phase=self.ram[0x11] as u32*scale+self.prescale_phase as u32;
     Some((period,high_quarters as f32/4.,phase*4<high_quarters))
+ }
+ // F887 internal-clock Timer1 only. External clock, oscillator and gate
+ // are deliberately not modeled. Flags are sticky until firmware clears them.
+ fn tick_timer1(&mut self,cycles:u64){
+    if self.device.id!="pic16f887"||self.ram[0x10]&0x43!=1{return}
+    let divisor=1u8<<((self.ram[0x10]>>4)&3);
+    for _ in 0..cycles{
+        self.timer1_phase+=1;
+        if self.timer1_phase<divisor{continue}
+        self.timer1_phase=0;
+        let old=u16::from_le_bytes([self.ram[0x0e],self.ram[0x0f]]);
+        let [lo,hi]=old.wrapping_add(1).to_le_bytes();
+        self.ram[0x0e]=lo;self.ram[0x0f]=hi;
+        if old==u16::MAX{self.ram[0x0c]|=1;}
+    }
  }
  fn tick_timer2(&mut self,cycles:u64){
     if self.ram[0x12]&4==0{return}
@@ -134,6 +149,7 @@ impl Machine {
    },
    _=>return Err(format!("Unsupported instruction {word:04X} at {address:04X}")),
   }
+  self.tick_timer1(self.cycles-start_cycles);
   self.tick_timer2(self.cycles-start_cycles);
   let after=self.memory(self.device.gpio_port());if before!=after{self.gpio_events.push((self.cycles,after));if self.gpio_events.len()>512{self.gpio_events.drain(..256);}}
   self.sample_signals();Ok(())
@@ -280,5 +296,36 @@ mod dual_pwm_tests{
         assert_eq!(m.ccp2_pwm().unwrap().0,period as u32);
       }
     }
+ }
+}
+
+#[cfg(test)]
+mod timer1_tests{
+ use super::*;
+ fn fixture()->Machine{Machine::new("pic16f887",vec![0;32]).unwrap()}
+ #[test]fn internal_prescale_and_sticky_overflow(){
+    for bits in 0..4u8{
+        let mut m=fixture();m.ram[0x10]=1|(bits<<4);
+        m.ram[0x0e]=0xfe;m.ram[0x0f]=0xff;
+        let scale=1u64<<bits;
+        m.tick_timer1(scale*2-1);
+        assert_eq!((m.latch(0x0e),m.latch(0x0f),m.latch(0x0c)&1),(255,255,0));
+        m.tick_timer1(1);
+        assert_eq!((m.latch(0x0e),m.latch(0x0f),m.latch(0x0c)&1),(0,0,1));
+        m.tick_timer1(scale);assert_eq!(m.latch(0x0e),1);assert_eq!(m.latch(0x0c)&1,1);
+    }
+ }
+ #[test]fn unsupported_modes_and_reset(){
+    let mut m=fixture();
+    for mode in [0,3,0x41]{m.ram[0x10]=mode;m.tick_timer1(32);assert_eq!(m.latch(0x0e),0);}
+    m.ram[0x10]=0x31;m.tick_timer1(7);m.reset();m.ram[0x10]=0x31;
+    m.tick_timer1(1);assert_eq!(m.latch(0x0e),0);
+    let mut other=Machine::new("pic16f877a",vec![0;32]).unwrap();other.ram[0x10]=1;other.tick_timer1(32);assert_eq!(other.latch(0x0e),0);
+ }
+ #[test]fn instruction_cycles_and_counter_write(){
+    let mut m=Machine::new("pic16f887",vec![0x2801,0x008e,0,0]).unwrap();
+    m.ram[0x10]=0x11;m.step().unwrap();assert_eq!(m.latch(0x0e),1);
+    m.tick_timer1(1);m.w=10;m.step().unwrap();assert_eq!(m.latch(0x0e),10);
+    m.step().unwrap();assert_eq!(m.latch(0x0e),11);
  }
 }

@@ -13,3 +13,7 @@ F887 RC2 CCP1 single-output mode (CCP1CON mode 12, P1M=0, PSTRCON low five bits=
 CEP-04B: `python3 tests/verify_pwm_timing.py firmware/pwm-evidence.json` compares observed Timer2/CCP1/CCP2 values with independent closed-form arithmetic across 48 configurations. Requires existing output directory and Cargo. NOP instruction boundaries only; not an electrical or silicon oracle.
 
 CEP-04B fixture repair: the observation adapter repositions only its test PC to reuse a 256-word NOP window, retaining cycle/peripheral state and the full matrix without oversized firmware. This is not a control-flow or physical timing test.
+
+## CEP-04C1 — beta.2.11 candidate
+
+F887 internal-clock Timer1 advances by executed instruction cycles, with 1/2/4/8 prescaler, 16-bit wrap and sticky PIR1.TMR1IF. Counter writes clear prescaler; instruction effects precede cycle accounting as in existing Timer2 model. External clock and gate modes freeze this limited model; oscillator, exact write timing, automatic Timer1 interrupt dispatch and physical validation excluded. Three regression definitions cover overflow/prescale, reset/unsupported modes and instruction/write behavior. Timer0 is deferred to CEP-04C2. Beta.2.10 repair all four CI green; new CI pending.

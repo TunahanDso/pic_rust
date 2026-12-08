@@ -1,5 +1,10 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.11 [candidate]
+
+- CEP-04C1: F887 dahili saatli Timer1 komut çevrimi sayacı, 1/2/4/8 prescaler, 16 bit taşma ve kalıcı TMR1IF. Sayaç yazımı prescaler sıfırlar. Üç regresyon tanımı; harici saat/gate, Timer1 kesme tetikleme ve fiziksel zamanlama kapsam dışı. Timer0 ayrı adıma bırakıldı.
+- Beta.2.10 düzeltmesi dört CI akışından geçti. RustPIC 0.2.0-beta.8 adayı; yeni CI bekleniyor.
+
 ## 5.0.0-beta.2.10 [candidate]
 
 - CI düzeltmesi: uzun yapılandırmalarda gözlem firmware'i 8192 sözcük flash sınırını aşıyordu (9216 gözleme kadar). 256 sözcüklük NOP penceresi test düzeyinde PC yeniden konumlandırılarak kullanılır; çevrim ve çevre birimi durumu korunur. Matris küçültülmedi, çalışma zamanı ve imaj doğrulaması değiştirilmedi. İlk RustPIC/Linux/Windows CI başarısız; düzeltme CI bekliyor.

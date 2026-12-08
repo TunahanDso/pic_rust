@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.0.0-beta.2.11 [candidate]
+
+- CEP-04C1: F887 internal-clock Timer1 instruction-cycle counter, 1/2/4/8 prescale, 16-bit wrap and sticky TMR1IF. Counter writes reset prescaler. Three regression definitions; no external clock/gate, Timer1 interrupt dispatch or silicon timing claims. Timer0 deferred to a separate increment.
+- Beta.2.10 repair passed all four CI workflows. RustPIC 0.2.0-beta.8 candidate; new CI pending.
+
 ## 5.0.0-beta.2.10 [candidate]
 
 - CI repair: the original observation fixture exceeded 8192 flash words in long configurations (up to 9216 observations). Reuse a 256-word NOP window with test-only PC repositioning, preserving cycles and peripheral state. No reduced matrix, runtime changes or relaxed image validation. Original RustPIC/Linux/Windows runs failed; repair CI pending.

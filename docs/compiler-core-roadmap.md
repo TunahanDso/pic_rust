@@ -82,3 +82,7 @@ Independent closed-form Python oracle compares actual simulator observations fro
 ### CEP-04B CI repair
 
 The initial observation test failed with Invalid program image: the longest 9216-cycle fixture exceeded 8192 words. The adapter now reuses a 256-word NOP window by repositioning only the public test PC at the window boundary. This is a peripheral steady-state test, not a firmware control-flow test. Full sample matrix and image-size guard retained. Repair CI pending; CEP-04C deferred.
+
+## CEP-04C1 — beta.2.11 candidate
+
+F887 internal-clock Timer1 advances by executed instruction cycles, with 1/2/4/8 prescaler, 16-bit wrap and sticky PIR1.TMR1IF. Counter writes clear prescaler; instruction effects precede cycle accounting as in existing Timer2 model. External clock and gate modes freeze this limited model; oscillator, exact write timing, automatic Timer1 interrupt dispatch and physical validation excluded. Three regression definitions cover overflow/prescale, reset/unsupported modes and instruction/write behavior. Timer0 is deferred to CEP-04C2. Beta.2.10 repair all four CI green; new CI pending.
