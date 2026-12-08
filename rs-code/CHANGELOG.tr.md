@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.24 [candidate]
+
+- CEP-06B5: F887 UART Terminal Stüdyosu. Tek bayt HEX/ASCII RX zamanlama, isteğe bağlı FERR, alıcı modu/overrun/bekleyen çerçeve denetimi, tüketmeyen FIFO/register görünümü, nominal baud ve TX hattı/flag, RX/TX tanıları. Kurtarma firmware'e ait.
+- Tamamlanan TX geçmişinde en yeni 64 zaman damgalı satır, son 128 kaçışlı bayt, tutulan tüm geçmişi ASCII gösterimi veya HEX kopyalama. Reset/yeni imaj/geçersizleşmede terminal oturumu temizlenir. İşletim sistemi seri portu, otomatik toplu kuyruk veya fiziksel I/O yok.
+- Üç IDE mantık regresyonu: ikili veri biçimleme, echo, hata enjeksiyonu, FIFO taşması ve reset. RustPIC 0.2.0-beta.19 değişmedi. Beta.2.23 main derleyici/AVR ve geliştirme Linux CI başarılı, diğer masaüstü sonuçları incelemede bekliyordu. Yeni aday bekliyor; manuel GUI/fiziksel kabul yok.
+
 ## 5.0.0-beta.2.23 [candidate]
 
 - CEP-05F: F887 RX etkinleştirme, mutable byte değişkenine sınırlı alım ve açık CREN kurtarma. Ayrı durum: 0 timeout, 1 başarı, 2 framing/atılan bayt, 3 overrun, 4 geçersiz mod. Hatada eski hedef veri yok. TX ayarı ve statik PORTC sahipliği korunur.

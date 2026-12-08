@@ -20,3 +20,5 @@ TR: F887 için ilk UART gönderim modeli. TXREG ve TSR ayrı; TXIF tampon, TRMT 
 Beta.2.21 adds [UART TX HAL](uart-hal.md) and independent Python observation audit of eight BRG configurations. No model scope expansion to RX or physical pins.
 
 Beta.2.22 adds the [separate RX FIFO model](uart-rx-model.md) sharing the baud registers, independent of TXEN. TX scope otherwise unchanged.
+
+Beta.2.24 adds [UART Terminal Studio](uart-studio.md) completed frame history, escaped ASCII and HEX copying. Virtual-only; no physical serial transport.

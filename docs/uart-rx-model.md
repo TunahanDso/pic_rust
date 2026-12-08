@@ -23,3 +23,5 @@ Five regression definitions include four baud modes, exact model completion, non
 TR: Sanal alıcıya host açık bayt ve FERR bilgisi verir; on bit süresinde tamamlanır. İki bayt FIFO doluyken üçüncü çerçeve kaybolur, OERR yeni alımı engeller. RCREG CPU okuması tüketir, IDE gözlemi tüketmez. CREN temizleme OERR'yi kaldırır; SPEN temizleme alıcıyı sıfırlar. Fiziksel dalga örnekleme yapılmaz.
 
 Beta.2.23 adds [native RX HAL and independent observation oracle](uart-rx-hal.md). Scope remains boundary-modeled virtual frames, not sampled RX wire.
+
+Beta.2.24 adds [UART Terminal Studio](uart-studio.md) with explicit single-frame scheduling and non-consuming FIFO/flag view. No physical serial transport or automated batch queue.

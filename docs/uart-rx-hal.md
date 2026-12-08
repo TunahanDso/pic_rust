@@ -13,3 +13,5 @@ Receive status: 0 timeout, 1 success, 2 framing error (consume and discard bad h
 Example examples/hal_uart_echo/main.rs receives explicit virtual data, echoes via TX, indicates timeout/framing/overrun through status logic. Tests exercise valid zero, timeout, FERR, OERR, recovery, invalid destinations and modes, paged branches and echo. Independent raw-opcode observation adapter + Python oracle check four BRG modes, three scheduled frames, FIFO/RCIF/FERR/OERR and recovery/CPU pop. CI uart-rx-evidence.json marks physical_validation=false. No independent silicon or electrical model. Candidate CI pending.
 
 TR: Alınan bayt ile dönüş durumu ayrı. Mutable u8 hedefi 0 ile temizlenir; yalnız başarı durumunda gelen veri yazılır. FERR hatalı baytı tüketir, OERR kurtarma gerektirir. CREN kayıp veriyi geri getirmez. Fiziksel yeterlilik yok.
+
+Beta.2.24 adds [UART Terminal Studio](uart-studio.md) for virtual echo experiments; HAL and compiler unchanged.

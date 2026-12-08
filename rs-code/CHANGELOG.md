@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.24 [candidate]
+
+- CEP-06B5: F887 UART Terminal Studio in native Simulator Studio. Explicit single-byte HEX/ASCII RX scheduling, optional FERR, receiver-mode/overrun/pending gating, non-consuming FIFO/register view, nominal baud and TX line/status, RX/TX diagnostics. Firmware owns recovery.
+- Completed TX history: newest 64 timestamped rows, last 128 escaped bytes preview, copy all retained bytes as escaped ASCII or HEX. Reset/new image/invalidation clears terminal session. No OS serial transport, automatic batch queue or hardware I/O.
+- Three IDE logic regressions including binary-safe formatting, echo, error injection, FIFO overrun and reset. RustPIC 0.2.0-beta.19 unchanged. Beta.2.23 main RustPIC/AVR and development Linux CI green at inspection; other desktop runs pending. New candidate pending; no manual GUI or physical acceptance.
+
 ## 5.0.0-beta.2.23 [candidate]
 
 - CEP-05F: F887 RX enable, bounded receive into mutable byte variable and explicit CREN recovery. Separate status 0 timeout, 1 success, 2 framing/discard, 3 overrun, 4 invalid mode. No stale destination on failure. Existing TX configuration and static PORTC claims preserved.

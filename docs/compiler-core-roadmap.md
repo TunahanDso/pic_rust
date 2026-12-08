@@ -135,3 +135,7 @@ F887 continuous asynchronous RX boundary model with host-scheduled explicit byte
 ## CEP-05F/06B4 — beta.2.23 candidate
 
 Native bounded RX enable/receive/recover, mutable u8 destination with separate status and explicit framing discard/overrun recovery. Independent four-mode FIFO observation oracle and echo example. Beta.2.22 all four CI green; new candidate pending. Next UART Terminal Studio and pin-granular claims, then MSSP. No physical qualification or actual serial transport.
+
+## CEP-06B5 — beta.2.24 candidate
+
+Native simulator UART Terminal Studio: explicit single-byte RX injection, ASCII/HEX parsing, optional FERR, mode and pending/overrun gate, non-consuming FIFO/register inspection, completed TX history and copy. Three IDE logic regressions; no OS serial or automatic batch scheduling. Compiler unchanged. Beta.2.23 main compiler/AVR and development Linux CI green at inspection, remaining desktop results pending. Next: pin-granular claims (preserve whole-port GPIO conflict) and MSSP SPI model. Candidate CI/manual GUI/physical acceptance pending.
