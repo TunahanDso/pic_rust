@@ -1,5 +1,7 @@
 //! Instruction-level classic PIC16 model. Not a cycle-accurate peripheral simulator.
 use std::collections::{BTreeSet,VecDeque};
+mod uart_tx;
+pub use uart_tx::UartTxFrame;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct SignalSample{pub cycle:u64,pub levels:[u8;4],pub directions:[u8;4]}
 const SIGNAL_LIMIT:usize=8192;
@@ -13,6 +15,7 @@ pub struct Machine {
  pub breakpoints:BTreeSet<u16>,pub halted:Option<String>,pub trace:Vec<(u64,u16,u16)>,
  interrupt_active:bool,
  analog_inputs:[Option<u16>;4], adc_pending:Option<AdcConversion>,
+ uart_tx:uart_tx::Tx,
  timer0_phase:u16, timer0_inhibit:u8, timer1_phase:u8, prescale_phase:u8, timer_post:u8, duty_latch:u16, duty1_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
  pub signals:VecDeque<SignalSample>,capture_signals:bool,pub signal_dropped:u64,
 }
@@ -21,9 +24,9 @@ impl Machine {
  pub fn new(target:&str,program:Vec<u16>)->Result<Self,String>{
   let device=*device_info(target).ok_or("Unsupported simulator target")?;
   if program.is_empty()||program.len()>device.flash_words||program.iter().any(|w|*w>0x3fff){return Err("Invalid program image".into());}
-  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,analog_inputs:[None;4],adc_pending:None,timer0_phase:0,timer0_inhibit:0,timer1_phase:0,prescale_phase:0,timer_post:0,duty_latch:0,duty1_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
+  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,analog_inputs:[None;4],adc_pending:None,uart_tx:Default::default(),timer0_phase:0,timer0_inhibit:0,timer1_phase:0,prescale_phase:0,timer_post:0,duty_latch:0,duty1_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
  }
- pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.analog_inputs=[None;4];self.adc_pending=None;self.ram=[0;512];self.timer0_phase=0;self.timer0_inhibit=0;if self.device.id=="pic16f887"{self.ram[0x81]=255;self.ram[0x188]=255;self.ram[0x189]=63;}self.timer1_phase=0;self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.duty1_latch=0;self.ram[0x92]=255;self.ram[0x19d]=1;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
+ pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.analog_inputs=[None;4];self.adc_pending=None;self.uart_tx=Default::default();self.ram=[0;512];self.timer0_phase=0;self.timer0_inhibit=0;if self.device.id=="pic16f887"{self.ram[0x81]=255;self.ram[0x188]=255;self.ram[0x189]=63;self.ram[0x98]=2;}self.timer1_phase=0;self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.duty1_latch=0;self.ram[0x92]=255;self.ram[0x19d]=1;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
  fn canonical(&self,a:usize)->usize{let f=a&127;if self.device.id=="pic16f887"&&a&511==0x101{return 1;}if self.device.id=="pic16f887"&&a&511==0x181{return 0x81;}if [2,3,4,10,11].contains(&f)||f>=0x70{f}else{a&511}}
  pub fn memory(&self,address:u16)->u8{
   let a=self.canonical(address as usize);
@@ -82,6 +85,36 @@ impl Machine {
         self.ram[0x1f]&=!2;self.ram[0x0c]|=0x40;
     }
  }
+ /// F887 normal-polarity asynchronous 8N1 TX configuration, in instruction cycles.
+ pub fn uart_bit_cycles(&self)->Option<u32>{
+    if self.device.id!="pic16f887"{return None}
+    uart_tx::bit_cycles(self.ram[0x98],self.ram[0x18],self.ram[0x187],self.ram[0x99],self.ram[0x9a])
+ }
+ /// Separate virtual TX line, not a PORTC pin/electrical mux.
+ pub fn uart_tx_level(&self)->Option<bool>{self.uart_bit_cycles().map(|_|self.uart_tx.level(self.cycles))}
+ pub fn uart_tx_events(&self)->&VecDeque<UartTxFrame>{self.uart_tx.events()}
+ /// (rejected writes, aborted bytes, dropped history entries), model diagnostics.
+ pub fn uart_tx_diagnostics(&self)->(u64,u64,u64){self.uart_tx.counts()}
+ fn uart_write(&mut self,a:usize,old:u8,new:u8){
+    if self.device.id!="pic16f887"{return}
+    match a{
+        0x19=>{let enabled=self.uart_bit_cycles().is_some();self.uart_tx.enqueue(new,enabled);}
+        0x98 if (old^new)&0x7c!=0=>self.uart_tx.abort(),
+        0x18 if (old^new)&0x80!=0=>self.uart_tx.abort(),
+        0x187 if (old^new)&0x1b!=0=>self.uart_tx.abort(),
+        0x99|0x9a if old!=new=>self.uart_tx.abort(),
+        _=>{}
+    }
+ }
+ fn tick_uart(&mut self,start:u64){
+    if self.device.id!="pic16f887"{return}
+    let mode=self.uart_bit_cycles();
+    if let Some(bit_cycles)=mode{self.uart_tx.tick(start,self.cycles,bit_cycles);}
+    else{self.uart_tx.abort();}
+    // Read-only hardware flags, normalized at instruction boundaries.
+    self.ram[0x0c]=(self.ram[0x0c]&!0x10)|if mode.is_some()&&self.uart_tx.empty(){0x10}else{0};
+    self.ram[0x98]=(self.ram[0x98]&!2)|if self.uart_tx.idle(){2}else{0};
+ }
  pub fn capture_signals(&mut self,enabled:bool){if enabled!=self.capture_signals{self.capture_signals=enabled;if enabled{self.clear_signals();}}}
  pub fn clear_signals(&mut self){self.signals.clear();self.signal_dropped=0;self.sample_signals();}
  fn sample_signals(&mut self){if !self.capture_signals{return;}let mut levels=[0;4];let mut directions=[0;4];for i in 0..if self.device.port_d{4}else{3}{levels[i]=self.memory(5+i as u16);directions[i]=self.memory(0x85+i as u16);}let sample=SignalSample{cycle:self.cycles,levels,directions};if self.signals.back().is_some_and(|p|p.levels==levels&&p.directions==directions){return;}if self.signals.len()>=SIGNAL_LIMIT{self.signals.pop_front();self.signal_dropped+=1;}self.signals.push_back(sample);}
@@ -106,7 +139,7 @@ impl Machine {
  fn write_file(&mut self,f:u16,v:u8){
   let a=self.canonical(self.file_addr(f)as usize);
   if a==2{self.pc=((self.ram[10]as u16&31)<<8)|v as u16;self.cycles+=1;}
-  else {let old=self.ram[a];self.ram[a]=v;self.adc_control_write(a,old,v);if self.device.id=="pic16f887"{if a==1{self.timer0_inhibit=3;if self.ram[0x81]&8==0{self.timer0_phase=0;}}if a==0x81{self.timer0_phase=0;}}if a==0x11||a==0x12{self.prescale_phase=0;self.timer_post=0;}if a==0x0e||a==0x0f{self.timer1_phase=0;}}
+  else {let old=self.ram[a];self.ram[a]=v;self.adc_control_write(a,old,v);self.uart_write(a,old,v);if self.device.id=="pic16f887"{if a==1{self.timer0_inhibit=3;if self.ram[0x81]&8==0{self.timer0_phase=0;}}if a==0x81{self.timer0_phase=0;}}if a==0x11||a==0x12{self.prescale_phase=0;self.timer_post=0;}if a==0x0e||a==0x0f{self.timer1_phase=0;}}
  }
  fn timer_divisor(&self)->u8{match self.ram[0x12]&3{0=>1,1=>4,_=>16}}
  /// RC1 PWM timing in instruction cycles (one microsecond at the supported 4 MHz).
@@ -219,6 +252,7 @@ impl Machine {
   self.tick_timer1(self.cycles-start_cycles);
   self.tick_timer2(self.cycles-start_cycles);
   self.tick_adc(self.cycles-start_cycles);
+  self.tick_uart(start_cycles);
   let after=self.memory(self.device.gpio_port());if before!=after{self.gpio_events.push((self.cycles,after));if self.gpio_events.len()>512{self.gpio_events.drain(..256);}}
   self.sample_signals();Ok(())
  }

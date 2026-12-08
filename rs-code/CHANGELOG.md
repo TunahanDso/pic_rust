@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.20 [candidate]
+
+- CEP-06B1: limited F887 asynchronous normal-polarity 8N1 TX model, all four BRGH/BRG16 modes, TXREG queue and shift frame, normalized read-only TXIF/TRMT at instruction boundaries. Separate virtual TX line and bounded 1024 completed-byte history with start/end cycles.
+- Model diagnostics for rejected full/unsupported writes, aborted bytes on configuration changes and dropped history. Reset clears state. No hardware flag propagation delay, inter-frame gap, PORTC mux, RX or automatic UART interrupt.
+- Six regression definitions including seven baud configurations, waveform/queue/overflow/abort/flags and real compiled polling firmware. RustPIC 0.2.0-beta.16. Beta.2.19 compiler/AVR CI succeeded; desktop CI running at inspection. New candidate tests pending.
+
 ## 5.0.0-beta.2.19 [candidate]
 
 - CEP-06A2: native F887 ADC inspector in RS Simulator Studio, four explicit optional input codes, clear all, live GO/ADIF/config/register interpretation and visible stalled/invalid state. No physical I/O; reset/new image clears inputs. Added read-only simulator stimulus accessor.

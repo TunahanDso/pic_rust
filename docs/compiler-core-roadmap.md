@@ -119,3 +119,7 @@ F887 bounded native ADC polling: sample returns 0/1, guarded low/high result byt
 ## CEP-06A2 — beta.2.19 candidate
 
 ADC Studio tab in the native F887 simulator: explicit optional AN0–AN3 stimulus, register inspection and flag-derived states, no physical I/O. Independent Python observation oracle compares 128 raw-instruction configurations and 7,552 samples with closed-form boundary expectations. CI evidence artifact. Two inspector logic tests and one observation adapter. Beta.2.18 RustPIC and AVR CI passed; desktop running at inspection. New candidate pending. Next: UART asynchronous TX model and bounded HAL; no electrical or manual GUI acceptance.
+
+## CEP-06B1 — beta.2.20 candidate
+
+F887 UART asynchronous TX-only 8N1 model with four BRG combinations, separate holding queue/active frame, TXIF/TRMT boundary flags, virtual line, 1024 completed-frame history and diagnostics. Six regression definitions including seven baud configurations and generated polling firmware. Beta.2.19 RustPIC/AVR CI green; desktop running at inspection. New candidate pending. Next: independent UART timing oracle, bounded native TX HAL and resource claims, then RX FIFO/framing/overrun. No electrical/PORTC mux, flag latency, UART ISR or physical qualification.

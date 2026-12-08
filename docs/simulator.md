@@ -30,3 +30,7 @@ Run `python3 tests/verify_timer_timing.py firmware/timer-evidence.json` after cr
 ## CEP-06A — limited ADC model
 
 Beta.2.17 adds explicit quantized AN0–AN3 inputs, Fosc/8 and Fosc/32 conversion completion, ADIF and result packing on F887 only. The earlier blanket ADC exclusion is superseded only for this scope. No analog electrical behavior, acquisition timing, ADC interrupt dispatch or IDE stimulus controls. See [ADC model](adc-model.md).
+
+## CEP-06B1 — limited UART TX model
+
+Beta.2.20 adds F887 asynchronous 8N1 TX at instruction boundaries only; separate virtual line and completed frame events, no physical serial or PORTC mux. See [UART TX model](uart-tx-model.md). RX, UART HAL, interrupt dispatch and exact silicon timing remain excluded.

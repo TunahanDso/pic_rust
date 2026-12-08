@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.20 [candidate]
+
+- CEP-06B1: sınırlı F887 asenkron normal polariteli 8N1 TX modeli, dört BRGH/BRG16 modu, TXREG kuyruğu ve kaydırma çerçevesi, komut sınırında salt okunur TXIF/TRMT. Ayrı sanal TX hattı ve başlangıç/bitiş çevrimli 1024 tamamlanmış bayt geçmişi.
+- Dolu/desteklenmeyen yazma, ayar değişiminde iptal edilen bayt ve geçmiş kaybı için model tanıları. Reset durumu temizler. Fiziksel flag gecikmesi, çerçeveler arası boşluk, PORTC mux, RX veya otomatik UART kesmesi yok.
+- Altı regresyon tanımı: yedi baud yapılandırması, dalga biçimi/kuyruk/taşma/iptal/flag ve üretilmiş polling firmware. RustPIC 0.2.0-beta.16. Beta.2.19 derleyici/AVR CI başarılı; masaüstü incelemede sürüyordu. Yeni aday bekliyor.
+
 ## 5.0.0-beta.2.19 [candidate]
 
 - CEP-06A2: RS Simülasyon Stüdyosu F887 ADC sekmesi; dört isteğe bağlı giriş kodu, tümünü temizleme, canlı GO/ADIF/ayar/register yorumlama ve görünür takılmış/geçersiz durum. Fiziksel I/O yok; reset/yeni imaj girişleri temizler. Salt okunur sanal giriş erişimi eklendi.
