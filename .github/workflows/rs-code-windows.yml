@@ -16,7 +16,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Package tests
-        run: python scripts/test_package_preview.py
+        run: |
+          python scripts/test_package_preview.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/test_verify_preview.py
       - name: Package portable application
         shell: pwsh
         run: |
@@ -31,6 +34,9 @@ jobs:
           cargo metadata --format-version 1 --manifest-path rs-code/Cargo.toml | Set-Content -Encoding utf8 metadata.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/package_preview.py --stage dist --metadata metadata.json --lock rs-code/Cargo.lock --version "$version" --commit "$env:GITHUB_SHA" --platform windows-x86_64 --output "RSCode-v$version-windows.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $digest = (Get-Content "RSCode-v$version-windows.zip.sha256" -Raw).Trim().Split(" ")[0]
+          python scripts/verify_preview.py --archive "RSCode-v$version-windows.zip" --sha256 "$digest" --commit "$env:GITHUB_SHA" --version "$version" --platform windows-x86_64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:

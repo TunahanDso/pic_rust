@@ -1,5 +1,12 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.2 [candidate]
+
+- Bağımsız çevrimdışı paket doğrulama komutu: güvenilir beklenen SHA-256, kesin aday commit/sürüm/platform ve dosya bazlı manifest bütünlüğü; arşiv üyeleri çıkarılmaz veya çalıştırılmaz.
+- Sınırlı geçici arşiv kopyası aynı baytların özetlenip ayrıştırılmasını sağlar; yinelenen manifest anahtarları ve yaygın Windows dosya adı çakışmaları reddedilir.
+- Beş regresyon testi, Windows/Linux CI'da test ve kesin paket doğrulaması eklendi. İki sürüm arşivi ve dağıtım belgesi güncellendi.
+- Yayıncı imzası, yayın onayı, manuel kurulum veya fiziksel yeterlilik iddiası yoktur. İlk incelemede beta.2.1 masaüstü CI sürüyordu; bu bağımsız denetim IDE mantığını veya programlayıcı kilitlerini değiştirmez.
+
 ## 5.0.0-beta.2.1 [candidate]
 
 - RC.1 hazırlığı: dokuz kapılı, kesin commit'e bağlı yayın kanıt defteri, bekleyen şablon ve katı şemalı çevrimdışı yapısal denetim komutu eklendi.

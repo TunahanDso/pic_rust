@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0-beta.2.2 [candidate]
+
+- Added independent offline package verification CLI: trusted expected SHA-256, exact candidate commit/version/platform and per-file manifest integrity; no execution or extraction of members.
+- Bounded private archive snapshot ensures the same bytes are hashed and parsed; rejects duplicate manifest keys and common Windows filename aliases/collisions.
+- Added five regression tests and wired them plus exact-package verification into Windows/Linux CI. Both changelogs and distribution documentation updated.
+- No publisher signature, release approval, manual installation or hardware qualification claimed. Prior beta.2.1 desktop CI was still running at initial inspection; this independent audit does not modify IDE logic or programmer interlocks.
+
 ## 5.0.0-beta.2.1 [candidate]
 
 - RC.1 preparation: added nine-gate exact-commit release evidence ledger, pending template and offline structural validation CLI with strict schema and optional incomplete-gate exit status.

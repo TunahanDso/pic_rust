@@ -13,6 +13,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/test_package_preview.py
+      - run: python scripts/test_verify_preview.py
       - run: python scripts/test_release_readiness.py
       - name: Package application
         run: |
@@ -25,6 +26,8 @@ jobs:
           cp rs-code/CHANGELOG*.md dist/
           cargo metadata --format-version 1 --manifest-path rs-code/Cargo.toml > metadata.json
           python scripts/package_preview.py --stage dist --metadata metadata.json --lock rs-code/Cargo.lock --version "$version" --commit "$GITHUB_SHA" --platform linux-x86_64 --output "RSCode-v${version}-linux-x86_64.tar.gz"
+          digest=$(cut -d " " -f 1 "RSCode-v${version}-linux-x86_64.tar.gz.sha256")
+          python scripts/verify_preview.py --archive "RSCode-v${version}-linux-x86_64.tar.gz" --sha256 "$digest" --commit "$GITHUB_SHA" --version "$version" --platform linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: RSCode-linux-x86_64
