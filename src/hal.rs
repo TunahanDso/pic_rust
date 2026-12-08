@@ -1,0 +1,90 @@
+//! CEP-05A: checked compile-time HAL plans for F887 internal-clock timers.
+//! No runtime Rust library, ownership model, or hardware qualification implied.
+use crate::pic16::{Instruction as I,BitOp as B,LiteralOp as L};
+use crate::device as d;
+/// Canonical signatures used by the compiler and IDE.
+pub const INTRINSICS:&[(&str,&str)]=&[
+ ("hal_timer0_configure","(prescale, preload: literal) — 1/2/4/8/16/32/64/128/256, 0..255"),
+ ("hal_timer1_configure","(prescale, preload: literal) — 1/2/4/8, 0..65535"),
+ ("hal_timer2_configure","(prescale, postscale, pr2: literal) — 1/4/16, 1..16, 0..255"),
+ ("hal_timer0_elapsed","() -> u8 (0/1) — sticky T0IF"),
+ ("hal_timer1_elapsed","() -> u8 (0/1) — sticky TMR1IF"),
+ ("hal_timer2_elapsed","() -> u8 (0/1) — sticky TMR2IF"),
+ ("hal_timer0_clear","() — clear T0IF"),
+ ("hal_timer1_clear","() — clear TMR1IF"),
+ ("hal_timer2_clear","() — clear TMR2IF"),
+ ("hal_timer1_stop","() — stop internal Timer1"),
+ ("hal_timer2_stop","() — stop Timer2 and shared PWM time base"),
+];
+pub(crate) fn known(name:&str)->bool{INTRINSICS.iter().any(|(n,_)|*n==name)}
+pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")}
+fn bank(out:&mut Vec<I>,addr:u16){out.extend(d::bank_select(addr).expect("fixed HAL address"));}
+fn bit(out:&mut Vec<I>,addr:u16,bit:u8,on:bool){
+ bank(out,addr);out.push(I::Bit(if on{B::Bsf}else{B::Bcf},d::file(addr),bit));bank(out,0);
+}
+fn write(out:&mut Vec<I>,addr:u16,v:u8){
+ bank(out,addr);out.push(I::Literal(L::Movlw,v));out.push(I::Movwf(d::file(addr)));bank(out,0);
+}
+fn flag(name:&str)->Option<(u16,u8)>{
+ if name.starts_with("hal_timer0_"){Some((0x0b,2))}
+ else if name.starts_with("hal_timer1_"){Some((0x0c,0))}
+ else if name.starts_with("hal_timer2_"){Some((0x0c,1))}
+ else{None}
+}
+pub(crate) fn plan(name:&str,args:&[u16])->Result<Vec<I>,String>{
+ let mut out=Vec::new();
+ match (name,args){
+  ("hal_timer0_configure",[prescale,preload])=>{
+   let bits=match prescale{1=>8,2=>0,4=>1,8=>2,16=>3,32=>4,64=>5,128=>6,256=>7,_=>return Err("Timer0 prescale must be 1, 2, 4, 8, 16, 32, 64, 128 or 256".into())};
+   let preload=u8::try_from(*preload).map_err(|_|"Timer0 preload must be 0..255")?;
+   // Preserve OPTION_REG upper two bits (RBPU/INTEDG); internal clock,
+   // clear edge-select, and configure prescaler assignment/bits.
+   bank(&mut out,0x81);
+   for n in 0..6{out.push(I::Bit(if bits&(1<<n)!=0{B::Bsf}else{B::Bcf},1,n));}
+   bank(&mut out,0);write(&mut out,1,preload);bit(&mut out,0x0b,2,false);
+  }
+  ("hal_timer1_configure",[prescale,preload])=>{
+   let bits=match prescale{1=>0,2=>0x10,4=>0x20,8=>0x30,_=>return Err("Timer1 prescale must be 1, 2, 4 or 8".into())};
+   // Stop before changing either byte. Internal clock, no gate/oscillator.
+   write(&mut out,0x10,0);
+   write(&mut out,0x0f,(*preload>>8)as u8);
+   write(&mut out,0x0e,*preload as u8);
+   bit(&mut out,0x0c,0,false);write(&mut out,0x10,bits|1);
+  }
+  ("hal_timer2_configure",[prescale,postscale,pr2])=>{
+   let bits=match prescale{1=>0,4=>1,16=>2,_=>return Err("Timer2 prescale must be 1, 4 or 16".into())};
+   if !(1..=16).contains(postscale){return Err("Timer2 postscale must be 1..16".into());}
+   let pr2=u8::try_from(*pr2).map_err(|_|"Timer2 PR2 must be 0..255")?;
+   write(&mut out,0x12,0);write(&mut out,0x11,0);
+   write(&mut out,0x92,pr2);bit(&mut out,0x0c,1,false);
+   write(&mut out,0x12,4|bits|((*postscale as u8-1)<<3));
+  }
+  ("hal_timer1_stop",[])=>bit(&mut out,0x10,0,false),
+  ("hal_timer2_stop",[])=>bit(&mut out,0x12,2,false),
+  (name,[]) if known(name)&&name.ends_with("_clear")=>{
+   let (addr,n)=flag(name).unwrap();bit(&mut out,addr,n,false);
+  }
+  (name,[]) if known(name)&&value(name)=>{
+   let (addr,n)=flag(name).unwrap();
+   bank(&mut out,addr);out.push(I::Literal(L::Movlw,0));
+   out.push(I::Bit(B::Btfsc,d::file(addr),n));
+   out.push(I::Literal(L::Movlw,1));bank(&mut out,0);
+  }
+  _=>return Err(format!("Invalid HAL arguments: {name}; see timer HAL signatures")),
+ }
+ Ok(out)
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]fn register_plans_are_exact(){
+   let p=plan("hal_timer1_configure",&[8,0x1234]).unwrap();
+   let words=p.iter().map(|i|i.encode().unwrap()).collect::<Vec<_>>();
+   assert!(words.windows(2).any(|w|w==[0x3012,0x008f]));
+   assert!(words.windows(2).any(|w|w==[0x3034,0x008e]));
+   assert!(words.windows(2).any(|w|w==[0x3031,0x0090]));
+   assert!(words.contains(&0x100c));
+   let p=plan("hal_timer2_configure",&[16,16,255]).unwrap();
+   assert!(p.iter().map(|i|i.encode().unwrap()).collect::<Vec<_>>().windows(2).any(|w|w==[0x307e,0x0092]));
+ }
+}

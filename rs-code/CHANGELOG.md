@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.14 [candidate]
+
+- CEP-05A: native checked PIC16F887 polling Timer HAL, 11 intrinsics for internal-clock configuration, normalized elapsed flag, flag clear and Timer1/2 stop. Literal prescale/preload/PR2/postscale validation; rejects other targets and ISR-enabled firmware. No change to normal non-HAL lowering.
+- Shared HAL signature catalog, target-filtered IDE completion and syntax coloring. Added native polling example and six regression definitions covering exact opcodes, 82 valid configurations, invalid arguments, flag behavior and expression integration.
+- RustPIC 0.2.0-beta.10. Beta.2.13 main and development all four CI workflows passed; new candidate validation pending. No physical, interrupt HAL, general u16 type or electrical timing claim.
+
 ## 5.0.0-beta.2.13 [candidate]
 
 - CEP-04D: independent closed-form Python oracle for 13 internal-clock Timer0/Timer1 configurations, using hand-encoded firmware and actual simulator observations. Checks counters, wrap, sticky flags, write inhibition, prescale and exact model cycles; CI evidence JSON.

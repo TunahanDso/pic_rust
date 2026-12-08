@@ -66,6 +66,13 @@ impl Compiler{
     fn alloc(&mut self)->R<u8>{
         let a=self.memory.allocation(self.next)?;self.next+=1;self.high=self.high.max(self.next);Ok(a)
     }
+    fn hal_call(&mut self,c:&syn::ExprCall,name:&str,wants_value:bool)->R<()>{
+        if self.device.id!="pic16f887"{return err("Timer HAL currently supports PIC16F887 only");}
+        if self.memory.leaf||self.timer2_isr{return err("Timer HAL currently requires non-interrupt firmware");}
+        if !c.attrs.is_empty()||crate::hal::value(name)!=wants_value{return err("HAL call argument or return mismatch");}
+        let args=c.args.iter().map(|a|number(a).map_err(|e|located(e,a.span()))).collect::<R<Vec<_>>>()?;
+        self.code.extend(crate::hal::plan(name,&args)?);Ok(())
+    }
     fn user_call(&mut self,c:&syn::ExprCall,wants_value:bool)->R<()>{
         if !c.attrs.is_empty(){return err("call attributes unsupported");}
         if self.memory.leaf{return err("ISR leaf cannot call user functions");}
@@ -169,6 +176,7 @@ impl Compiler{
                 let f=self.operands(&m.receiver,&m.args[0])?;self.emit(I::Byte(op,f,Dest::W));Ok(())
             }
             Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(self.register(&c.args[0])?),
+            Expr::Call(c) if crate::hal::known(&ident(&c.func)?)=>self.hal_call(c,&ident(&c.func)?,true),
             Expr::Call(c)=>self.user_call(c,true),
             _=>err("unsupported u8 expression"),
         }
@@ -264,6 +272,7 @@ impl Compiler{
                         if self.timer2_isr&&matches!(a,0x0c|0x0d){return err("interrupt firmware reserves peripheral flag writes");}
                         self.expr(&c.args[1])?;self.write_reg(a)
                     }
+                    name if crate::hal::known(name)=>self.hal_call(c,name,false),
                     _=>self.user_call(c,false),
                 }
             }
@@ -357,7 +366,7 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
         }
         let Item::Fn(f)=item else{return err("only functions and literal u8 constants supported at module scope");};
         let name=f.sig.ident.to_string();
-        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt"].contains(&name.as_str()){return err("reserved intrinsic name");}
+        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt"].contains(&name.as_str())||crate::hal::known(&name){return err("reserved intrinsic name");}
         if f.attrs.iter().any(|a|a.path().is_ident("interrupt")){
             if device.id!="pic16f887"||memory!=MemoryLayout::interrupt_main(){return err("interrupt compiler supports PIC16F887 only");}
             if f.attrs.len()!=1||f.attrs[0].parse_args::<syn::Ident>().map(|x|x!="timer2").unwrap_or(true){

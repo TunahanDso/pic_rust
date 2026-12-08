@@ -95,3 +95,7 @@ PIC16F887 internal instruction-clock Timer0 only: OPTION_REG reset 0xff, bank 0/
 ## CEP-04D — beta.2.13 candidate
 
 Independent Python formulas audit Timer0 and Timer1 observed instruction-boundary counter/flag/cycle samples across nine Timer0 and four Timer1 internal-clock configurations. Hand-encoded setup and NOP streams, no private state mutation. CI produces timer-evidence.json. Reconciled main's separate alpha.23 guided ICSP changes with current programmer without dropping firmware-only and electrical checks. Beta.2.12 all four CI green; integrated exact commit validation pending. No external clock or Timer0/1 automatic ISR dispatch, physical qualification or formal release.
+
+## CEP-05A — beta.2.14 candidate
+
+F887 checked polling Timer HAL with 11 compiler intrinsics and a shared IDE signature catalog. Compile-time literal prescaler/preload/postscaler/PR2 checks, explicit flag reads/clears and Timer1/2 stop, bank restore. Other profiles, ISR firmware and handler use intentionally rejected; raw register API remains. Six regression definitions plus polling example. Beta.2.13 main and development all four CI green; new candidate pending. Next: checked PWM setup/duty and pin ownership constraints; then ADC/UART with explicit bounded timeouts and model evidence. No general ownership, physical qualification or automatic release.

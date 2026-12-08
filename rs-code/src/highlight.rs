@@ -25,7 +25,7 @@ pub fn highlight(source:&str, size:f32, dark:bool, normal:Color32)->LayoutJob {
             (n,colors[2])
         }else if c.is_alphabetic()||c=='_'{
             let n=rest.find(|x:char|!(x.is_alphanumeric()||x=='_')).unwrap_or(rest.len());
-            let w=&rest[..n];(n,if kw.contains(&w){colors[0]}else if intrinsic.contains(&w)||["u8","u16","u32","bool"].contains(&w){colors[3]}else{normal})
+            let w=&rest[..n];(n,if kw.contains(&w){colors[0]}else if intrinsic.contains(&w)||rustpic::HAL_INTRINSICS.iter().any(|(n,_)|*n==w)||["u8","u16","u32","bool"].contains(&w){colors[3]}else{normal})
         }else{(c.len_utf8(),normal)};
         job.append(&rest[..n],0.0,TextFormat{font_id:FontId::monospace(size),color,..Default::default()});
         i+=n;

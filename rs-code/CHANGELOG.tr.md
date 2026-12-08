@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.14 [candidate]
+
+- CEP-05A: PIC16F887 için native, denetimli polling Timer HAL; dahili saat yapılandırma, 0/1 flag okuma, flag temizleme ve Timer1/2 durdurma için 11 intrinsic. Literal prescaler/preload/PR2/postscaler sınırları; diğer hedefler ve kesmeli firmware reddedilir. Mevcut normal lowering korunur.
+- Ortak HAL imza kataloğu, hedefe göre IDE tamamlama ve sözdizimi renklendirme. Native polling örneği ve kesin opcode, 82 geçerli yapılandırma, geçersiz argüman, flag ve ifade entegrasyonu için altı regresyon tanımı.
+- RustPIC 0.2.0-beta.10. Beta.2.13 main ve geliştirme dalında dört CI başarılı; yeni aday bekliyor. Fiziksel, interrupt HAL, genel u16 tipi veya elektriksel zamanlama iddiası yok.
+
 ## 5.0.0-beta.2.13 [candidate]
 
 - CEP-04D: 13 dahili saatli Timer0/Timer1 yapılandırması için elle kodlanmış firmware ve gerçek simülatör gözlemleriyle bağımsız Python formül denetimi. Sayaç, taşma, kalıcı flag, yazım engeli, prescaler ve model çevrimleri; CI JSON kanıtı.

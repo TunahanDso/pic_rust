@@ -4,6 +4,8 @@ mod pic16;
 mod device;
 mod compiler;
 mod interrupt_abi;
+mod hal;
+pub use hal::INTRINSICS as HAL_INTRINSICS;
 pub mod simulator;
 
 pub use device::{Device, DEVICES, REGISTER_NAMES, lookup as device_info};
