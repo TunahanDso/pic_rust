@@ -1,5 +1,12 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.3 [candidate]
+
+- Hızlı düzeltme, derleyicinin konumunu bildirdiği en fazla sekiz kesin register harf düzeltmesini tek öneride işler; son kaynak seçili hedefte derlenmelidir. Değiştirilebilir değişken araması 32 adayla sınırlandı.
+- Öneri etkin belge kimliğine, kaynak içeriğine ve hedefe bağlandı; geçersiz öneri iptal edilir, uygulama öncesi yeniden derlenir.
+- Önizleme tüm kaynak yerine değişen satır aralığını, önce/sonra metnini, hedefi ve eklenen/çıkarılan satır sayısını gösterir. Dört regresyon testi eklendi.
+- Otomatik register değiştirme, anlamsal doğruluk veya manuel arayüz kabulü iddiası yoktur. İncelemede beta.2.2 RustPIC, AVR ve Linux başarılıydı; Windows sürüyordu. Aday doğrulaması bekliyor.
+
 ## 5.0.0-beta.2.2 [candidate]
 
 - Bağımsız çevrimdışı paket doğrulama komutu: güvenilir beklenen SHA-256, kesin aday commit/sürüm/platform ve dosya bazlı manifest bütünlüğü; arşiv üyeleri çıkarılmaz veya çalıştırılmaz.

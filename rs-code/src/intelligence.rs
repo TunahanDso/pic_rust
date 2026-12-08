@@ -67,22 +67,30 @@ pub fn check(source:&str,target:&str)->Check{
 // Fixes are conservative full-token edits and must pass the compiler before offered.
 pub fn quick_fix(source:&str,target:&str)->Option<(String,String)>{
  let diagnostic=check(source,target);if diagnostic.ok{return None;}
- if let Some(name)=register_error(&diagnostic.message){
-  // Only exact case correction, on the actual diagnostic token; never guess a different peripheral.
+ if register_error(&diagnostic.message).is_some(){
+  // Correct only compiler-located exact case mismatches, never substitute peripherals.
+  // Keep work bounded and offer nothing unless the final source fully builds.
+  let mut candidate=source.to_owned();
+  let mut current=diagnostic;
   let device=rustpic::device_info(target)?;
-  let canonical=rustpic::REGISTER_NAMES.iter().copied().find(|n|n.eq_ignore_ascii_case(name)&&device.register(n).is_some())?;
-  let (line,col)=diagnostic_location(&diagnostic.message)?;
-  let start=byte_at(source,cursor_at(source,line,col));
-  let end=start.checked_add(name.len())?;
-  if source.get(start..end)!=Some(name)||canonical==name{return None;}
-  let mut candidate=source.to_owned();candidate.replace_range(start..end,canonical);
-  if check(&candidate,target).ok{return Some((format!("Register spelling / Register yazımı: {name} → {canonical}"),candidate));}
+  for count in 1..=8 {
+   let name=register_error(&current.message)?;
+   let canonical=rustpic::REGISTER_NAMES.iter().copied().find(|n|n.eq_ignore_ascii_case(name)&&device.register(n).is_some())?;
+   let (line,col)=diagnostic_location(&current.message)?;
+   let start=byte_at(&candidate,cursor_at(&candidate,line,col));
+   let end=start.checked_add(name.len())?;
+   if candidate.get(start..end)!=Some(name)||canonical==name{return None;}
+   if candidate[end..].chars().next().is_some_and(|c|c.is_alphanumeric()||c=='_'){return None;}
+   candidate.replace_range(start..end,canonical);
+   current=check(&candidate,target);
+   if current.ok{return Some((format!("Register spelling / Register yazımı ({count})"),candidate));}
+  }
   return None;
  }
  if diagnostic.message.contains("missing fn main") && source.trim().is_empty(){let x="fn main() {\n    loop {}\n}\n".to_owned();return Some(("Create main / main oluştur".into(),x));}
  if diagnostic.message.contains("assignment to immutable variable"){
   let bytes=source.as_bytes();
-  for (i,_) in source.match_indices("let "){
+  for (i,_) in source.match_indices("let ").take(32){
    if i>0&&(bytes[i-1].is_ascii_alphanumeric()||bytes[i-1]==b'_'){continue;}
    if source[i+4..].starts_with("mut "){continue;}
    let mut candidate=source.to_owned();candidate.insert_str(i+4,"mut ");
@@ -150,4 +158,43 @@ fn go_to_input_validation(){
  assert_eq!(parse_location("124:5"),Some((124,5)));
  assert_eq!(parse_location(" 124 "),Some((124,1)));
  for s in ["","0","3:0","-1","3:4:5","abc","99999999999999999999999999999999"]{assert_eq!(parse_location(s),None);}
+}
+
+/// Preview a contiguous changed line range. Exact bytes remain in the proposal.
+pub struct ChangePreview {pub first_line:usize,pub before:String,pub after:String,pub removed:usize,pub added:usize}
+pub fn change_preview(before:&str,after:&str)->ChangePreview{
+ let a:Vec<_>=before.split_inclusive('\n').collect();
+ let b:Vec<_>=after.split_inclusive('\n').collect();
+ let prefix=a.iter().zip(&b).take_while(|(x,y)|x==y).count();
+ let suffix=a[prefix..].iter().rev().zip(b[prefix..].iter().rev()).take_while(|(x,y)|x==y).count();
+ let old=&a[prefix..a.len()-suffix];let new=&b[prefix..b.len()-suffix];
+ ChangePreview{first_line:prefix+1,before:old.concat(),after:new.concat(),removed:old.len(),added:new.len()}
+}
+pub struct FixProposal{pub doc_id:u64,pub target:String,pub original:String,pub title:String,pub code:String}
+impl FixProposal{
+ pub fn matches(&self,id:u64,target:&str,source:&str)->bool{self.doc_id==id&&self.target==target&&self.original==source}
+}
+#[cfg(test)]
+mod fix_preview_tests{
+ use super::*;
+ #[test]fn multiple_register_cases(){
+  let s="fn main(){write_reg(cm1con0,0);write_reg(cm2con0,0);loop{}}";
+  let (_,f)=quick_fix(s,"pic16f887").unwrap();assert!(f.contains("CM1CON0")&&f.contains("CM2CON0"));assert!(check(&f,"pic16f887").ok);
+  assert!(quick_fix("fn main(){write_reg(cm1con0,0);write_reg(UNKNOWN,0);}", "pic16f887").is_none());
+ }
+ #[test]fn bounded_register_fixes(){
+  let s=format!("fn main(){{{}loop{{}}}}","write_reg(cm1con0,0);".repeat(9));
+  assert!(quick_fix(&s,"pic16f887").is_none());
+ }
+ #[test]fn preview_exact_line_range(){
+  let p=change_preview("// Türkçe\r\nold\r\nend\r\n","// Türkçe\r\nnew\r\nend\r\n");
+  assert_eq!((p.first_line,p.removed,p.added),(2,1,1));assert_eq!(p.before,"old\r\n");assert_eq!(p.after,"new\r\n");
+  let p=change_preview("a\n","a\nb\n");assert_eq!((p.first_line,p.removed,p.added),(2,0,1));
+  let p=change_preview("","x");assert_eq!(p.before,"");assert_eq!(p.after,"x");
+ }
+ #[test]fn proposal_requires_same_document_target_and_text(){
+  let p=FixProposal{doc_id:7,target:"pic16f887".into(),original:"old".into(),title:"test".into(),code:"new".into()};
+  assert!(p.matches(7,"pic16f887","old"));
+  assert!(!p.matches(8,"pic16f887","old"));assert!(!p.matches(7,"pic16f877a","old"));assert!(!p.matches(7,"pic16f887","edited"));
+ }
 }

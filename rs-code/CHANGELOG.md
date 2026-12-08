@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0-beta.2.3 [candidate]
+
+- Quick fix now handles up to eight compiler-located exact SFR case corrections in a single proposal, only if the final source compiles for the selected device. Immutable-binding search bounded to 32 candidates.
+- Fix proposals bind to exact active document ID, source and target; stale proposals are discarded and apply rechecks compilation.
+- Preview shows changed line range, before/after text, target and removed/added line counts instead of the entire source. Four regression tests added.
+- No automatic peripheral substitution, semantic correctness or manual GUI acceptance claim. Beta.2.2 RustPIC, AVR and Linux CI passed at inspection; Windows was running. Candidate validation pending.
+
 ## 5.0.0-beta.2.2 [candidate]
 
 - Added independent offline package verification CLI: trusted expected SHA-256, exact candidate commit/version/platform and per-file manifest integrity; no execution or extraction of members.

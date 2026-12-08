@@ -105,7 +105,7 @@ struct Ide {
     suite:Suite,
     hardware:hardware::View,
     shell:Shell,
-    outline:Vec<(String,usize)>, jump_line:Option<usize>, jump_col:usize, go_to:Option<String>, register_query:String, fix_notice:String, pending_fix:Option<(u64,String,String,String)>,extensions_open:bool, devices_open:bool, device_query:String, check:Option<Check>, check_key:Option<(u64,String,String)>, last_edit:Instant, caret:usize, complete:bool,
+    outline:Vec<(String,usize)>, jump_line:Option<usize>, jump_col:usize, go_to:Option<String>, register_query:String, fix_notice:String, pending_fix:Option<intelligence::FixProposal>,extensions_open:bool, devices_open:bool, device_query:String, check:Option<Check>, check_key:Option<(u64,String,String)>, last_edit:Instant, caret:usize, complete:bool,
     book:Option<Book>, lesson:usize, lesson_query:String, home:bool, palette:bool, command_query:String,
 }
 impl Ide {
@@ -169,7 +169,7 @@ impl Ide {
         let msg=msg.into();self.last_status=msg.clone();self.logs.push((msg,error));
         if self.logs.len()>300{self.logs.drain(..100);}
     }
-    fn invalidate(&mut self){self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.fix_notice.clear();self.jump_line=None;self.last_edit=Instant::now();}
+    fn invalidate(&mut self){self.suite.program_runtime=false;self.suite.program_report=None;self.lab.erase_confirm=false;self.shell.avr_content=None;self.shell.avr_hex=None;self.shell.avr_stale=true;self.shell.upload_confirm=false;self.suite.running=false;self.suite.machine=None;self.suite.confirm_program=false;self.suite.experimental_id=false;self.artifact=None;self.show_hex=false;self.show_listing=false;self.check=None;self.check_key=None;self.outline.clear();self.fix_notice.clear();self.pending_fix=None;self.jump_line=None;self.last_edit=Instant::now();}
     fn add_doc(&mut self,path:Option<PathBuf>,text:String,saved:String)->usize{
         let id=self.next_id;self.next_id+=1;
         self.shell.panel=Panel::Workspace;self.home=false;self.book=None;self.caret=0;self.complete=false;self.docs.push(Doc{id,path,text,saved,recovered:false});self.active=self.docs.len()-1;self.active
@@ -606,7 +606,7 @@ impl Ide {
             }
             if !self.fix_notice.is_empty(){ui.label(&self.fix_notice);}
             if let Some((title,code))=fix{
-                self.pending_fix=Some((self.docs[self.active].id,self.docs[self.active].text.clone(),title,code));
+                self.pending_fix=Some(intelligence::FixProposal{doc_id:self.docs[self.active].id,target:self.selected_target.clone(),original:self.docs[self.active].text.clone(),title,code});
             }
             let mut packs=intelligence::builtin();packs.extend(self.settings.extensions.clone());
             let d=&mut self.docs[self.active];
@@ -930,17 +930,32 @@ impl Ide {
                 match result{Ok(e)=>{self.settings.extensions.retain(|x|x.id!=e.id);self.settings.extensions.push(e);self.log(t("Extension imported","Eklenti içe aktarıldı"),false);},Err(e)=>self.log(e,true)}
             }}
         }
-        if let Some((id,original,title,code))=self.pending_fix.take(){
+        if let Some(proposal)=self.pending_fix.take(){
+            if !self.active_doc().is_some_and(|d|proposal.matches(d.id,&self.selected_target,&d.text)){
+                self.log(t("Source, tab or target changed; fix discarded","Kaynak, sekme veya hedef değişti; öneri iptal edildi"),true);
+                return;
+            }
             let mut open=true;let mut apply=false;
+            let diff=intelligence::change_preview(&proposal.original,&proposal.code);
             egui::Window::new(t("Quick fix preview","Hızlı düzeltme önizleme")).open(&mut open).default_width(530.0).show(ctx,|ui|{
-                ui.heading(&title);ui.label(t("Compiler accepted the proposed change. Review its meaning before applying.","Derleyici öneriyi kabul etti. Uygulamadan önce anlamını incele."));
-                egui::ScrollArea::vertical().max_height(260.0).show(ui,|ui|{ui.monospace(&code);});
+                ui.heading(&proposal.title);
+                ui.weak(format!("{} · {} {} · −{} / +{}",proposal.target,t("Line","Satır"),diff.first_line,diff.removed,diff.added));
+                ui.label(t("Compiler accepted the proposed change. Review its meaning before applying.","Derleyici öneriyi kabul etti. Uygulamadan önce anlamını incele."));
+                egui::ScrollArea::both().max_height(260.0).show(ui,|ui|{
+                    ui.strong(t("Before","Önce"));
+                    ui.monospace(&diff.before);
+                    ui.separator();
+                    ui.strong(t("After","Sonra"));
+                    ui.monospace(&diff.after);
+                });
                 apply=ui.button(t("Apply change","Değişikliği uygula")).clicked();
             });
             if apply{
-                if let Some(d)=self.docs.iter_mut().find(|d|d.id==id&&d.text==original){d.text=code;self.invalidate();}
-                else{self.log(t("Source changed; fix discarded","Kaynak değişti; öneri iptal edildi"),true);}
-            }else if open{self.pending_fix=Some((id,original,title,code));}
+                if self.active_doc().is_some_and(|d|proposal.matches(d.id,&self.selected_target,&d.text))&&intelligence::check(&proposal.code,&self.selected_target).ok{
+                    self.docs[self.active].text=proposal.code;
+                    self.invalidate();
+                }else{self.log(t("Fix no longer valid; discarded","Öneri artık geçerli değil; iptal edildi"),true);}
+            }else if open{self.pending_fix=Some(proposal);}
         }
     }
 
