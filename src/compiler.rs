@@ -20,7 +20,7 @@ struct Var { addr:u8, mutable:bool, layout:Layout }
 struct Function { ast:ItemFn, params:Vec<String>, returns:bool }
 #[derive(Default)]
 struct Compiler {
-    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout,
+    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<String>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
 }
@@ -47,7 +47,11 @@ fn number(e:&Expr)->R<u16>{
 }
 fn is_u8(t:&Type)->bool{matches!(t,Type::Path(p) if p.qself.is_none() && p.path.is_ident("u8"))}
 impl Compiler{
-    fn register(&self,e:&Expr)->R<u16>{let n=ident(e)?;self.device.register(&n).ok_or_else(||located(format!("Register {n} unavailable on {}",self.device.id),e.span()))}
+    fn register(&self,e:&Expr)->R<u16>{
+        let n=ident(e)?;
+        if self.memory.leaf&&n!="PORTD"{return Err(located("ISR leaf permits PORTD only".into(),e.span()));}
+        self.device.register(&n).ok_or_else(||located(format!("Register {n} unavailable on {}",self.device.id),e.span()))
+    }
     fn emit(&mut self,i:I){self.code.push(i)}
     fn pos(&self)->usize{self.code.len()}
     fn jump(&mut self)->usize{let p=self.pos();self.emit(I::Nop);p}
@@ -249,7 +253,17 @@ impl Compiler{
                         self.byte(if ident(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(self.device.gpio_port())
                     }
                     "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
-                    "write_reg" if c.args.len()==2=>{let a=self.register(&c.args[0])?;self.expr(&c.args[1])?;self.write_reg(a)}
+                    "enable_timer2_interrupt" if c.args.is_empty()=>{
+                        if !self.timer2_isr||self.memory.leaf{return err("enable_timer2_interrupt requires #[interrupt(timer2)] in foreground");}
+                        self.bank(0)?;self.emit(I::Bit(B::Bcf,0x0c,1));
+                        self.bank(0x8c)?;self.emit(I::Bit(B::Bsf,0x0c,1));
+                        self.bank(0)?;self.emit(I::Bit(B::Bsf,d::INTCON,6));self.emit(I::Bit(B::Bsf,d::INTCON,7));Ok(())
+                    }
+                    "write_reg" if c.args.len()==2=>{
+                        let a=self.register(&c.args[0])?;
+                        if self.timer2_isr&&matches!(a,0x0c|0x0d){return err("interrupt firmware reserves peripheral flag writes");}
+                        self.expr(&c.args[1])?;self.write_reg(a)
+                    }
                     _=>self.user_call(c,false),
                 }
             }
@@ -305,7 +319,9 @@ fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<Stri
 pub fn compile(source:&str)->R<Vec<u16>>{compile_for(source,d::Device::default())}
 pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{compile_image(source,device).map(|(words,_)|words)}
 pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
-    compile_with_layout(source,device,MemoryLayout::default())
+    let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
+    let irq=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt"))));
+    compile_with_layout(source,device,if irq{MemoryLayout::interrupt_main()}else{MemoryLayout::default()})
 }
 fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec<u16>,u8)>{
     if memory.leaf{return err("leaf layout is for isolated handler lowering only");}
@@ -313,6 +329,7 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
     if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
     let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
+    let mut handler:Option<Function>=None;
     for item in &ast.items{
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
@@ -340,8 +357,37 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
         }
         let Item::Fn(f)=item else{return err("only functions and literal u8 constants supported at module scope");};
         let name=f.sig.ident.to_string();
-        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg"].contains(&name.as_str()){return err("reserved intrinsic name");}
+        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt"].contains(&name.as_str()){return err("reserved intrinsic name");}
+        if f.attrs.iter().any(|a|a.path().is_ident("interrupt")){
+            if device.id!="pic16f887"||memory!=MemoryLayout::interrupt_main(){return err("interrupt compiler supports PIC16F887 only");}
+            if f.attrs.len()!=1||f.attrs[0].parse_args::<syn::Ident>().map(|x|x!="timer2").unwrap_or(true){
+                return Err(located("expected #[interrupt(timer2)]".into(),f.span()));
+            }
+            if handler.is_some()||name=="main"{return err("expected exactly one distinct Timer2 ISR");}
+            let mut bare=f.clone();bare.attrs.clear();
+            let fun=signature(&bare)?;
+            if fun.returns||!fun.params.is_empty(){return err("ISR must have no arguments or return");}
+            handler=Some(fun);continue;
+        }
         if c.functions.insert(name,signature(f)?).is_some(){return err("duplicate function");}
+    }
+    if let Some(handler)=handler{
+        if c.functions.contains_key(&handler.ast.sig.ident.to_string()){return err("duplicate ISR name");}
+        // Vector begins with context save, not a page-dependent branch.
+        // Handler is a separate compiler instance with private bank-zero scratch.
+        let leaf_memory=MemoryLayout::interrupt_leaf();
+        let mut leaf=Compiler{device,code:vec![I::Goto(0),I::Nop,I::Nop,I::Nop],
+            next:leaf_memory.vars_start,high:leaf_memory.vars_start,memory:leaf_memory,
+            constants:c.constants.clone(),current:"interrupt".into(),..Default::default()};
+        leaf.code.extend(crate::interrupt_abi::enter());
+        leaf.emit(I::Bit(B::Bcf,0x0c,1));
+        leaf.block(&handler.ast.block)?;
+        leaf.code.extend(crate::interrupt_abi::leave());
+        let reset=leaf.pos();
+        if reset>=2048{return err("interrupt handler exceeds page zero");}
+        leaf.code[0]=I::Goto(reset as u16);
+        leaf.code.extend(d::startup_for(device).into_iter().skip(5));
+        c.code=leaf.code;c.timer2_isr=true;
     }
     let main=c.functions.remove("main").ok_or("missing fn main()")?;
     if !main.params.is_empty() || main.returns{return err("main must have no arguments or return");}
@@ -381,6 +427,7 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
             I::Byte(O::Decfsz,d::DELAY_COUNTER,Dest::F),I::Goto((routine+2) as u16),
             I::Nop,I::Nop,I::Nop,I::Nop,I::Return]);
     }
+    if c.timer2_isr&&c.code.len()>2048{return err("interrupt firmware currently limited to 2048 program words");}
     let code=relocate_pages(c.code,device.flash_words)?;
     let words=code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect::<R<Vec<_>>>()?;
     Ok((words,c.high-c.memory.vars_start))

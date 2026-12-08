@@ -66,3 +66,7 @@ F887 leaf ISR context sequence and explicit simulator interrupt injection, isola
 ## CEP-03B implementation: beta.2.7 candidate
 
 Compiler allocation and scratch addressing now use a centralized policy. Normal public mode unchanged. Internal F887 foreground mode reserves 0x60–0x6F for leaf work, 0x7D–0x7F for context, limits user calls to six (one delay and one interrupt slot reserved). Isolated leaf lowering uses private 0x60–0x68 scratch/temporary and 0x69–0x6F locals, rejects calls, delay, loops, aggregates/indexes. Six regression definitions. Beta.2.6 all four CI passed. No vector linkage or ISR syntax yet. CEP-03C must connect these policies with explicit constrained handler source, relocation and source flag arbitration, and test generated firmware across interruption boundaries. See interrupt-abi.md.
+
+## CEP-03C implementation: beta.2.8 candidate
+
+Opt-in native F887 Timer2 leaf handler, reset relocation within page zero, real vector context sequences, automatic flag clear, explicit enable intrinsic and limited instruction-boundary Timer2 simulator dispatch. Normal mode retains trap vector. Three Rust regression definitions and independent generated HEX 64-boundary audit (including a call). Restricted to 2048 words and PORTD ISR access; no other sources, latency, nested ISR, shared memory or silicon qualification. Next: confirm exact candidate CI, measure/verify Timer2 behavior and broaden CEP-04 peripheral models. See interrupt-abi.md.

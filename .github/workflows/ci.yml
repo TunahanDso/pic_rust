@@ -18,6 +18,7 @@ jobs:
       - run: python3 tests/verify_profiles.py --binary target/debug/rustpic --report firmware/profile-evidence.json
       - run: python3 tests/verify_expressions.py --self-test
       - run: python3 tests/verify_interrupt_context.py
+      - run: python3 tests/verify_generated_interrupt.py --binary target/debug/rustpic --report firmware/interrupt-evidence.json
       - run: python3 tests/verify_expressions.py --binary target/debug/rustpic --report firmware/expression-evidence.json
       - uses: actions/upload-artifact@v4
         with:
@@ -26,3 +27,4 @@ jobs:
             firmware/*.hex
             firmware/profile-evidence.json
             firmware/expression-evidence.json
+            firmware/interrupt-evidence.json

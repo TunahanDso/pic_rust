@@ -25,7 +25,7 @@ def require(condition, message):
     if not condition:
         raise ValueError(message)
 
-def read_hex(raw, flash, legacy):
+def read_hex(raw, flash, legacy, interrupt=False):
     data, eof = {}, False
     for line in raw.decode("ascii").splitlines():
         require(not eof and line.startswith(":"), "invalid record or trailing record after EOF")
@@ -49,7 +49,11 @@ def read_hex(raw, flash, legacy):
     for a,expected in config.items():
         require(words.pop(a,None)==expected, "configuration mismatch")
     require(5<=len(words)<=flash and set(words)==set(range(len(words))),"sparse or overflowing flash")
-    require(words[0]==0x2805 and words[4]==0x2804,"reset/interrupt vector regression")
+    if interrupt:
+        require(not legacy and words[0]&0x3800==0x2800 and 5<=words[0]&0x7ff<len(words) and words[4]==0x00fd,
+                "interrupt image vector mismatch")
+    else:
+        require(words[0]==0x2805 and words[4]==0x2804,"reset/interrupt vector regression")
     return len(words), config
 
 def run(binary, source, output, target):

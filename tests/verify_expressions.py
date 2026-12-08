@@ -14,9 +14,9 @@ from verify_profiles import PROFILES, read_hex, run, require
 SEED = 0x545253
 BUDGET = 12000
 
-def load(raw, target):
+def load(raw, target, interrupt=False):
     flash, legacy, _ = PROFILES[target]
-    count, _ = read_hex(raw, flash, legacy)
+    count, _ = read_hex(raw, flash, legacy, interrupt=interrupt)
     data = {}
     for line in raw.decode("ascii").splitlines():
         record = bytes.fromhex(line[1:])

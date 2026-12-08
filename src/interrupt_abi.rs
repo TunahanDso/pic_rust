@@ -1,7 +1,6 @@
 //! CEP-03A: experimental F887 leaf ISR context sequences.
-//! Not linked into compiler output. Requires an ISR-aware allocator reserving
-//! 0x7d..0x7f across the entire image; internal CEP-03B policies reserve them,
-//! but the public compiler still uses its original normal layout.
+//! Used by the opt-in PIC16F887 Timer2 leaf compiler. Requires the CEP-03B
+//! layout reserving 0x7d..0x7f. Normal compiler output keeps its trap vector.
 use crate::{device::{STATUS,PCLATH},pic16::{Instruction as I,ByteOp as O,BitOp as B,Dest}};
 pub(crate) const SAVE_W:u8=0x7d;
 pub(crate) const SAVE_STATUS:u8=0x7e;

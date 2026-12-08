@@ -126,7 +126,15 @@ impl Machine {
   let after=self.memory(self.device.gpio_port());if before!=after{self.gpio_events.push((self.cycles,after));if self.gpio_events.len()>512{self.gpio_events.drain(..256);}}
   self.sample_signals();Ok(())
  }
- pub fn step(&mut self)->Result<(),String>{if let Some(e)=&self.halted{return Err(e.clone());}let r=self.execute();if let Err(e)=&r{self.halted=Some(e.clone());}r}
+ /// Limited Timer2 interrupt arbitration at instruction boundaries, F887 only.
+ fn timer2_pending(&self)->bool{
+    self.device.id=="pic16f887"&&!self.interrupt_active&&self.ram[11]&0xc0==0xc0&&self.ram[0x8c]&self.ram[0x0c]&2!=0
+ }
+ pub fn step(&mut self)->Result<(),String>{
+    if let Some(e)=&self.halted{return Err(e.clone());}
+    let r=(||{if self.timer2_pending(){self.inject_interrupt()?;}self.execute()})();
+    if let Err(e)=&r{self.halted=Some(e.clone());}r
+ }
  pub fn run(&mut self,budget:usize)->Result<usize,String>{
   let mut n=0;while n<budget.min(100_000)&&self.halted.is_none()&&!self.breakpoints.contains(&self.pc){self.step()?;n+=1;}Ok(n)
  }

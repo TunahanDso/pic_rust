@@ -7,3 +7,7 @@ The current compiler accepts up to three immutable u8 parameters. Calls with mul
 Literal constant byte tables support 1–64 elements, for example `const MAP: [u8; 3] = [1, 4, 7];`. Read with `MAP[index]`. Constant out-of-range indices fail compilation. A dynamic bounds violation stops firmware in a self-loop. Lookup uses a comparison chain, so flash cost grows with table size.
 
 Local fixed-size byte arrays support list and repeat initialization, indexing and mutable element assignment. A named struct may contain byte fields. Struct literals initialize those fields and mutable locals allow field assignment. Each byte occupies one bank-zero frame slot.
+
+## Experimental Timer2 interrupt subset (PIC16F887 only)
+
+`#[interrupt(timer2)] fn handler() { ... }` opts into the restricted leaf ISR mode; `enable_timer2_interrupt()` is foreground-only and explicitly enables Timer2 after configuration. One handler, unit/no arguments, seven local bytes, eight scratch bytes, PORTD only, no loops/calls/delay/aggregates/indexing; foreground max 64 variable bytes, six user calls plus delay and interrupt. Page-zero firmware max 2048 words. No other interrupts, nesting or physical qualification. See [ABI](interrupt-abi.md#cep-03c-native-timer2-candidate) and example.

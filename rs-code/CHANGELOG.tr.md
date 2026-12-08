@@ -1,5 +1,13 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.8 [candidate]
+
+- CEP-03C: PIC16F887 için isteğe bağlı native Timer2 yaprak ISR; #[interrupt(timer2)] ve enable_timer2_interrupt(), gerçek reset/kesme vektörleri, bağlam koruma, TMR2IF temizleme ve izole RAM. İlk flash sayfası 2048 sözcük sınırı, iç içe kesme yok.
+- ISR yalnız byte yereller, sınırlı ifadeler/koşullar ve PORTD işlemlerini destekler; çağrı, bekleme, döngü ve diğer SFR'ler reddedilir. Ana program flag yazamaz; GIE otomatik açılmaz.
+- F887 simülatöründe GIE/PEIE/TMR2IE/TMR2IF ile komut sınırında Timer2 kesme tetikleme. Giriş gecikmesi, başka kesme kaynakları veya fiziksel yeterlilik iddiası yoktur.
+- Örnek, üç Rust regresyon tanımı ve bağımsız üretilmiş HEX denetimi (kullanıcı çağrısı dahil 64 planlanan kesme sınırı). Normal vektör testleri korunur.
+- RustPIC 0.2.0-beta.6. Önceki beta.2.7 derleyici ve AVR CI başarılıydı; masaüstü CI sürüyordu. Aday testleri ve fiziksel kabul bekliyor.
+
 ## 5.0.0-beta.2.7 [candidate]
 
 - CEP-03B: merkezi statik RAM politikası; normal düzen 80 değişken baytı, 13 scratch ve yedi kullanıcı çağrısını korur. Dahili F887 kesmeli ana program düzeni bağlam/ISR alanlarını ayırır; 64 değişken, on scratch, altı kullanıcı çağrısı ile delay/kesme yığın girişleri.

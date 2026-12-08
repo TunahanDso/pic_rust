@@ -1,5 +1,5 @@
 //! Static data and hardware-return-stack budgets for classic PIC16.
-//! Interrupt policies are internal F887 experiments, not public compiler modes.
+//! Interrupt policies are selected by the experimental F887 Timer2 attribute.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) struct MemoryLayout {
  pub vars_start:u8,pub vars_end:u8, // exclusive
