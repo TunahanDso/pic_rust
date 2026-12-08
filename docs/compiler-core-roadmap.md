@@ -139,3 +139,7 @@ Native bounded RX enable/receive/recover, mutable u8 destination with separate s
 ## CEP-06B5 — beta.2.24 candidate
 
 Native simulator UART Terminal Studio: explicit single-byte RX injection, ASCII/HEX parsing, optional FERR, mode and pending/overrun gate, non-consuming FIFO/register inspection, completed TX history and copy. Three IDE logic regressions; no OS serial or automatic batch scheduling. Compiler unchanged. Beta.2.23 main compiler/AVR and development Linux CI green at inspection, remaining desktop results pending. Next: pin-granular claims (preserve whole-port GPIO conflict) and MSSP SPI model. Candidate CI/manual GUI/physical acceptance pending.
+
+## Architecture stabilization (ASP-01, beta.2.25)
+
+Second external review identified large-file and scope risks from metadata. Actual source inspection confirmed dense main.rs and monolithic methods, but four short handbook files are intentional links to existing canonical content. [Architecture stabilization](architecture-stabilization.md) adds incremental seams and a 5.x scope lock alongside CEP. First desktop mechanical extraction into workspace/dialogs/tools/suite/settings/runtime modules. Compiler and public HAL unchanged. Next: separate suite simulator/programmer/optional integrations with control-flow regression guards; decompose programmer transport/diagnostics without weakening interlocks; split compiler parsing/semantic/lowering responsibilities before introducing typed IR. Existing syntax uses syn, so no bespoke lexer rewrite is required. CI pending for new candidate.

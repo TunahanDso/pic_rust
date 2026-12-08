@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.25 [candidate]
+
+- ASP-01: behavior-preserving desktop module extraction into workspace_ui, dialogs_ui, tools_ui, suite_ui, settings_ui and app_runtime. main.rs 150384 → 32974 bytes (78.1% smaller); exact moved bodies preserved apart from parent-visible method visibility and module wrappers. No new feature, state schema, hardware authorization or execution-order changes intended.
+- Architecture stabilization and 5.x scope lock added to master/core roadmaps. Canonical handbook links verified; existing experimental integrations retained, new platform expansion deferred. RustPIC 0.2.0-beta.19 unchanged.
+- Beta.2.24 compiler/AVR/Linux CI succeeded at inspection, Windows running. New candidate CI pending; no manual GUI or hardware acceptance.
+
 ## 5.0.0-beta.2.24 [candidate]
 
 - CEP-06B5: F887 UART Terminal Studio in native Simulator Studio. Explicit single-byte HEX/ASCII RX scheduling, optional FERR, receiver-mode/overrun/pending gating, non-consuming FIFO/register view, nominal baud and TX line/status, RX/TX diagnostics. Firmware owns recovery.

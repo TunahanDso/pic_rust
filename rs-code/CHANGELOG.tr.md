@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.25 [candidate]
+
+- ASP-01: davranışı koruyan masaüstü modül ayrımı: workspace_ui, dialogs_ui, tools_ui, suite_ui, settings_ui, app_runtime. main.rs 150384 → 32974 bayt (%78.1 küçülme); taşınan gövdeler üst modül görünürlüğü ve sarmalayıcı dışında aynen korunur. Yeni özellik, state şeması, donanım yetkisi veya çalışma sırası değişikliği amaçlanmaz.
+- Mimari istikrar ve 5.x kapsam kilidi ana/çekirdek yol haritasına eklendi. Kanonik kılavuz bağlantıları doğrulandı; mevcut deneysel entegrasyonlar korunur, yeni platform genişlemesi ertelenir. RustPIC 0.2.0-beta.19 değişmedi.
+- Beta.2.24 derleyici/AVR/Linux CI başarılı, incelemede Windows sürüyordu. Yeni aday CI bekliyor; manuel GUI ve donanım kabulü yok.
+
 ## 5.0.0-beta.2.24 [candidate]
 
 - CEP-06B5: F887 UART Terminal Stüdyosu. Tek bayt HEX/ASCII RX zamanlama, isteğe bağlı FERR, alıcı modu/overrun/bekleyen çerçeve denetimi, tüketmeyen FIFO/register görünümü, nominal baud ve TX hattı/flag, RX/TX tanıları. Kurtarma firmware'e ait.
