@@ -13,3 +13,7 @@ Nominal frequency at 4 MHz: 1,000,000 / ((PR2+1)*prescale) Hz. Duty ratio = code
 Test scope: five Rust regression definitions cover compiled example, early/late connection, TRISC preservation, stop, 48 prescale/period/duty combinations, and invalid arguments/target/ISR. Previous independent PWM model oracle remains unchanged; new tests exercise generated firmware in that model, not physical timing. Candidate CI pending.
 
 TR: İlk aşamada RC1/RC2 giriş konumunda hazırlanır. İlk Timer2 periyodu görüldüğünde connect çıkış yönünü açar; stop önce pinleri girişe alır. Fiziksel güvenlik garantisi değildir. Timer2, CCP1/2 ve iki pin başka kodla paylaşılmamalı; derleyici bunu tüm programda denetlemez.
+
+## CEP-05C resource checker
+
+Beta.2.16 rejects mixing dual PWM HAL calls with Timer2 HAL or PORTC GPIO HAL in one source, including different functions, branches and unused helpers. PORTD GPIO HAL can coexist. This supersedes the earlier no-check statement for HAL-to-HAL conflicts only. Raw SFR writes, legacy intrinsics, pin loads, ownership lifetime and safe setup order remain caller responsibilities.

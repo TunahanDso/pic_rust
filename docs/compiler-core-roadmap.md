@@ -103,3 +103,7 @@ F887 checked polling Timer HAL with 11 compiler intrinsics and a shared IDE sign
 ## CEP-05B — beta.2.15 candidate
 
 Checked F887 dual PWM HAL (prepare/connect/stop), shared Timer2 and independent CCP1/CCP2 literal duties. Prepare disconnects RC1/RC2, configures single-output mode and starts Timer2 postscale 1; connect checks sticky TMR2IF and returns 0/1; stop disconnects before disabling. Five regression definitions including 48 generated firmware/model configurations. Raw SFR ownership is a caller precondition, not enforced. No live duty, ISR or physical qualification. Beta.2.14 four CI green; new candidate pending. Next: GPIO resource constraints and ADC model/polling HAL with bounded timeout.
+
+## CEP-05C — beta.2.16 candidate
+
+F887 GPIO whole-port configure/read/write for C/D; runtime byte-expression write, no PORT bit read-modify-write. Static HAL-family claims reject Timer2/PWM and PORTC/PWM conflicts throughout lowered functions. Conservative, no release/reacquire, raw SFR or electrical analysis. Six regressions and combined PWM/GPIO example. Previous beta.2.15 RustPIC and AVR CI green at inspection; desktop CI running. New candidate pending. Next: ADC model and bounded polling HAL, then UART. No physical qualification.

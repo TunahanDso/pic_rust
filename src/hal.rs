@@ -1,6 +1,6 @@
 //! CEP-05A/B: checked compile-time HAL plans for F887 internal-clock timers and dual PWM.
 //! No runtime Rust library, ownership model, or hardware qualification implied.
-use crate::pic16::{Instruction as I,BitOp as B,LiteralOp as L};
+use crate::pic16::{Instruction as I,BitOp as B,LiteralOp as L,ByteOp as O,Dest};
 use crate::device as d;
 /// Canonical signatures used by the compiler and IDE.
 pub const INTRINSICS:&[(&str,&str)]=&[
@@ -18,15 +18,41 @@ pub const INTRINSICS:&[(&str,&str)]=&[
  ("hal_pwm_dual_prepare","(prescale, pr2, duty1, duty2: literal) — configure RC2/RC1, outputs disconnected"),
  ("hal_pwm_dual_connect","() -> u8 (0/1) — connect RC2/RC1 after first period flag"),
  ("hal_pwm_dual_stop","() — disconnect both pins, disable CCP1/2 and Timer2"),
+ ("hal_gpio_configure","(port, input_mask, initial_latch: literal) — C=2, D=3"),
+ ("hal_gpio_read","(port: literal) -> u8 — sampled digital port C=2, D=3"),
+ ("hal_gpio_write","(port: literal, value: u8 expression) — whole latch C=2, D=3"),
 ];
 pub(crate) fn known(name:&str)->bool{INTRINSICS.iter().any(|(n,_)|*n==name)}
-pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")||name=="hal_pwm_dual_connect"}
+pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")||name=="hal_pwm_dual_connect"||name=="hal_gpio_read"}
 fn bank(out:&mut Vec<I>,addr:u16){out.extend(d::bank_select(addr).expect("fixed HAL address"));}
 fn bit(out:&mut Vec<I>,addr:u16,bit:u8,on:bool){
  bank(out,addr);out.push(I::Bit(if on{B::Bsf}else{B::Bcf},d::file(addr),bit));bank(out,0);
 }
 fn write(out:&mut Vec<I>,addr:u16,v:u8){
  bank(out,addr);out.push(I::Literal(L::Movlw,v));out.push(I::Movwf(d::file(addr)));bank(out,0);
+}
+pub(crate) fn gpio_port(port:u16)->Result<u16,String>{
+ match port{2=>Ok(7),3=>Ok(8),_=>Err("GPIO HAL port must be 2 (PORTC) or 3 (PORTD)".into())}
+}
+// Static HAL-family exclusivity, not runtime ownership.
+#[derive(Default)]
+pub(crate) struct Claims{timer2:Option<&'static str>,portc:Option<&'static str>}
+impl Claims{
+ fn take(slot:&mut Option<&'static str>,owner:&'static str,resource:&str)->Result<(),String>{
+  if let Some(previous)=*slot{if previous!=owner{return Err(format!("HAL resource conflict: {resource} claimed by {previous} and {owner}"));}}
+  *slot=Some(owner);Ok(())
+ }
+ pub fn claim(&mut self,name:&str,args:&[u16])->Result<(),String>{
+  if name.starts_with("hal_pwm_dual_"){
+   Self::take(&mut self.timer2,"PWM HAL","Timer2")?;
+   Self::take(&mut self.portc,"PWM HAL","PORTC (RC1/RC2)")?;
+  }else if name.starts_with("hal_timer2_"){
+   Self::take(&mut self.timer2,"Timer2 HAL","Timer2")?;
+  }else if name.starts_with("hal_gpio_")&&args.first()==Some(&2){
+   Self::take(&mut self.portc,"GPIO HAL","PORTC (RC1/RC2)")?;
+  }
+  Ok(())
+ }
 }
 fn flag(name:&str)->Option<(u16,u8)>{
  if name.starts_with("hal_timer0_"){Some((0x0b,2))}
@@ -94,12 +120,23 @@ pub(crate) fn plan(name:&str,args:&[u16])->Result<Vec<I>,String>{
    write(&mut out,0x17,0);write(&mut out,0x1d,0);
    bit(&mut out,0x12,2,false);
   }
+  ("hal_gpio_configure",[port,mask,initial])=>{
+   let addr=gpio_port(*port)?;
+   let mask=u8::try_from(*mask).map_err(|_|"GPIO input mask must be 0..255")?;
+   let initial=u8::try_from(*initial).map_err(|_|"GPIO initial latch must be 0..255")?;
+   // Whole-port write avoids the classic PORT bit read-modify-write problem.
+   write(&mut out,addr+0x80,255);write(&mut out,addr,initial);write(&mut out,addr+0x80,mask);
+  }
+  ("hal_gpio_read",[port])=>{
+   let addr=gpio_port(*port)?;bank(&mut out,addr);
+   out.push(I::Byte(O::Movf,d::file(addr),Dest::W));bank(&mut out,0);
+  }
   ("hal_timer1_stop",[])=>bit(&mut out,0x10,0,false),
   ("hal_timer2_stop",[])=>bit(&mut out,0x12,2,false),
   (name,[]) if known(name)&&name.ends_with("_clear")=>{
    let (addr,n)=flag(name).unwrap();bit(&mut out,addr,n,false);
   }
-  (name,[]) if known(name)&&value(name)=>{
+  (name,[]) if known(name)&&name.ends_with("_elapsed")=>{
    let (addr,n)=flag(name).unwrap();
    bank(&mut out,addr);out.push(I::Literal(L::Movlw,0));
    out.push(I::Bit(B::Btfsc,d::file(addr),n));

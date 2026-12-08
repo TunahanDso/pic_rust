@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.16 [candidate]
+
+- CEP-05C: F887 PORTC/PORTD tam port GPIO yapılandırma/okuma/yazma; literal maske/ilk değer, örneklenen byte okuma, dinamik byte ifade ile latch yazımı. Önce giriş yönü, sonra latch ve nihai TRIS; PORT bit read-modify-write yok.
+- Statik HAL ailesi kaynak denetimi çift PWM ile Timer2 HAL veya PORTC GPIO HAL kullanımını tüm derlenen fonksiyonlarda (kullanılmayan yardımcılar ve ayrı dallar dahil) reddeder. PORTD GPIO ve Timer0/1 birlikte kullanılabilir. Ham SFR ve çalışma zamanı sahipliği denetlenmez.
+- Altı regresyon tanımı, GPIO/PWM örneği, ortak IDE HAL kataloğu ve belge. RustPIC 0.2.0-beta.12; incelemede beta.2.15 derleyici ve AVR CI başarılı, masaüstü sürüyordu. Yeni aday doğrulaması bekliyor; fiziksel yeterlilik yok.
+
 ## 5.0.0-beta.2.15 [candidate]
 
 - CEP-05B: denetimli F887 çift PWM hazırlama/bağlama/durdurma intrinsic'leri; ortak dahili Timer2, bağımsız 10 bit duty kodları, PR2'ye bağlı literal sınırlar, CCP1 RC2 ve CCP2 RC1. Kurulumda pinler giriş; ilk periyot flag'ine göre 0/1 dönüşle çıkış bağlanır; durdurma önce pinleri ayırır.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.16 [candidate]
+
+- CEP-05C: F887 whole-port GPIO configure/read/write for PORTC/PORTD; literal masks/initial values, sampled byte read, dynamic byte-expression latch write. Configure sets inputs before loading latch and final TRIS; no PORT bit read-modify-write.
+- Static HAL-family resource checker rejects dual PWM with Timer2 HAL or PORTC GPIO HAL across all lowered functions, including unused helpers and mutually exclusive branches. Independent PORTD GPIO and Timer0/1 can coexist. Raw SFR and runtime lifetime enforcement excluded.
+- Six regression definitions, combined GPIO/PWM example, shared IDE HAL catalog and documentation. RustPIC 0.2.0-beta.12; beta.2.15 compiler and AVR CI passed at inspection, desktop CI running. Candidate tests pending; no physical qualification.
+
 ## 5.0.0-beta.2.15 [candidate]
 
 - CEP-05B: checked F887 dual PWM prepare/connect/stop intrinsics; shared internal Timer2, independent 10-bit duty codes, PR2-dependent literal limits, CCP1 RC2 and CCP2 RC1. Outputs disconnected during setup; connect returns 0/1 according to sticky first-period flag; stop disconnects before disabling.

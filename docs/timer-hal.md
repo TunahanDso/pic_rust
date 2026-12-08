@@ -20,3 +20,5 @@ TR: Timer HAL, register ayrıntılarını derleyicinin içine alır. Sadece F887
 ## Shared Timer2 ownership
 
 The dual PWM HAL introduced in beta.2.15 uses both CCP channels and Timer2, with postscale 1. Do not mix timer2 configure/clear/stop with the PWM sequence while active. These are documented exclusive-use preconditions, not a static ownership checker. See [PWM HAL](pwm-hal.md).
+
+Beta.2.16 now rejects mixing Timer2 HAL and dual PWM HAL anywhere in the source. Raw SFR access remains outside this static check. See [GPIO HAL and resource checks](gpio-hal.md).

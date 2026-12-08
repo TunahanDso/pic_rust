@@ -20,7 +20,7 @@ struct Var { addr:u8, mutable:bool, layout:Layout }
 struct Function { ast:ItemFn, params:Vec<String>, returns:bool }
 #[derive(Default)]
 struct Compiler {
-    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool,
+    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<String>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
 }
@@ -70,8 +70,18 @@ impl Compiler{
         if self.device.id!="pic16f887"{return err("HAL currently supports PIC16F887 only");}
         if self.memory.leaf||self.timer2_isr{return err("HAL currently requires non-interrupt firmware");}
         if !c.attrs.is_empty()||crate::hal::value(name)!=wants_value{return err("HAL call argument or return mismatch");}
+        if name=="hal_gpio_write"{
+            if c.args.len()!=2{return err("hal_gpio_write requires a literal port and a byte expression");}
+            let port=number(&c.args[0]).map_err(|e|located(e,c.args[0].span()))?;
+            let addr=crate::hal::gpio_port(port)?;
+            self.hal_claims.claim(name,&[port])?;
+            self.expr(&c.args[1])?;
+            return self.write_reg(addr);
+        }
         let args=c.args.iter().map(|a|number(a).map_err(|e|located(e,a.span()))).collect::<R<Vec<_>>>()?;
-        self.code.extend(crate::hal::plan(name,&args)?);Ok(())
+        let code=crate::hal::plan(name,&args)?;
+        self.hal_claims.claim(name,&args)?;
+        self.code.extend(code);Ok(())
     }
     fn user_call(&mut self,c:&syn::ExprCall,wants_value:bool)->R<()>{
         if !c.attrs.is_empty(){return err("call attributes unsupported");}

@@ -17,3 +17,5 @@ Local fixed-size byte arrays support list and repeat initialization, indexing an
 See [timer HAL](timer-hal.md): 11 compiler intrinsics for internal-clock Timer0/1/2 configuration, polling, flag clearing and Timer1/2 stop. Literal configuration only, non-interrupt firmware only, no ownership or general u16 type. Raw SFR API unchanged.
 
 CEP-05B adds three checked F887 dual PWM intrinsics; see [PWM HAL](pwm-hal.md). Literal duty codes may exceed 255 (up to 1023), not general u16 values. Polling non-interrupt mode only.
+
+CEP-05C: GPIO HAL (PORTC=2, PORTD=3) configure/read/write; write supports an ordinary byte expression. Static HAL-family resource conflicts rejected across all functions. See [GPIO HAL](gpio-hal.md). Raw SFR writes remain outside the checker.
