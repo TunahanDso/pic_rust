@@ -2,6 +2,8 @@
 
 ## 5.0.0-beta.2.10 [candidate]
 
+- CI repair: the original observation fixture exceeded 8192 flash words in long configurations (up to 9216 observations). Reuse a 256-word NOP window with test-only PC repositioning, preserving cycles and peripheral state. No reduced matrix, runtime changes or relaxed image validation. Original RustPIC/Linux/Windows runs failed; repair CI pending.
+
 - CEP-04B: independent Python closed-form Timer2/dual PWM oracle consumes actual simulator observations from hand-encoded firmware; 48 configurations, counter, sticky flag, fractional duty, pin levels and cycle checks. CI uploads JSON evidence. No runtime changes or silicon claims. Beta.2.9 exact commit passed all four workflows; new CI pending.
 
 ## 5.0.0-beta.2.9 [candidate]

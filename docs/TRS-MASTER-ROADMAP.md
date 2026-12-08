@@ -673,3 +673,5 @@ Before implementing an adapter pin exact supported versions, review licensing an
 
 ### CEP-04B doğrulama kaydı (2026-12-08)
 Beta.2.9 kesin commit dört CI akışından geçti. Beta.2.10 bağımsız Timer2/PWM model denetimi adaydır; fiziksel ve ticari kapılar açık kalır. Ayrıntılar compiler-core-roadmap.md.
+
+CEP-04B CI düzeltmesi: ilk aday RustPIC/Linux/Windows testleri flash sınırını aşan gözlem fixture'ı nedeniyle başarısız oldu; AVR başarılı. Test PC'siyle sınırlı NOP penceresi yeniden kullanılır, matris korunur. Yeni CI bekleniyor.

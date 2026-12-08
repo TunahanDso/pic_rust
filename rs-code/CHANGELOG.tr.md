@@ -2,6 +2,8 @@
 
 ## 5.0.0-beta.2.10 [candidate]
 
+- CI düzeltmesi: uzun yapılandırmalarda gözlem firmware'i 8192 sözcük flash sınırını aşıyordu (9216 gözleme kadar). 256 sözcüklük NOP penceresi test düzeyinde PC yeniden konumlandırılarak kullanılır; çevrim ve çevre birimi durumu korunur. Matris küçültülmedi, çalışma zamanı ve imaj doğrulaması değiştirilmedi. İlk RustPIC/Linux/Windows CI başarısız; düzeltme CI bekliyor.
+
 - CEP-04B: elle kodlanan firmware ile gerçek simülatör gözlemlerini bağımsız Python formülleriyle karşılaştıran Timer2/çift PWM denetimi; 48 yapılandırma, sayaç, kalıcı flag, kesirli duty, pin seviyeleri ve çevrim kontrolü. CI JSON kanıtı yükler. Çalışma zamanı değişmedi; fiziksel doğrulama yok. Beta.2.9 dört CI akışından geçti; yeni CI bekliyor.
 
 ## 5.0.0-beta.2.9 [candidate]

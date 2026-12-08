@@ -78,3 +78,7 @@ F887 single-output CCP1/RC2 added beside CCP2/RC1 with independent duty bufferin
 ## CEP-04B — beta.2.10 candidate
 
 Independent closed-form Python oracle compares actual simulator observations from hand-encoded NOP fixtures across 48 configurations. Checks completeness, counter, sticky flag, fractional duty, output and cycle count. CI evidence pending; no runtime change or physical qualification. Next: Timer0/Timer1 models.
+
+### CEP-04B CI repair
+
+The initial observation test failed with Invalid program image: the longest 9216-cycle fixture exceeded 8192 words. The adapter now reuses a 256-word NOP window by repositioning only the public test PC at the window boundary. This is a peripheral steady-state test, not a firmware control-flow test. Full sample matrix and image-size guard retained. Repair CI pending; CEP-04C deferred.

@@ -11,13 +11,20 @@ fn observations(){
       0x3000|(4|bits|((post-1)<<3)) as u16,0x0092];
     let period=(pr as u64+1)*scale;
     let count=period*(post as u64+2);
-    image.resize(image.len()+count as usize,0);
+    // Reuse a bounded NOP window rather than exceeding the F887 flash size.
+    // Reposition only the test harness PC; all peripheral and cycle state persists.
+    let start=image.len();
+    let window=256usize;
+    image.resize(start+window,0);
     let mut m=Machine::new("pic16f887",image).unwrap();
     for _ in 0..16{m.step().unwrap();}
     for t in 1..=count{
      let a=m.ccp1_pwm().unwrap();let b=m.ccp2_pwm().unwrap();
      println!("{bits},{pr},{post},{t},{},{},{},{},{},{},{}",m.latch(0x11),m.latch(0x0c)&2,a.0,a.1,b.1,m.memory(7)&6,m.cycles);
-     if t<count{m.step().unwrap();}
+     if t<count{
+      if m.pc as usize==start+window{m.pc=start as u16;}
+      m.step().unwrap();
+     }
     }
    }
   }
