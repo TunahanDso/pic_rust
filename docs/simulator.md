@@ -5,3 +5,7 @@ Classic PIC16 native instructions, W, STATUS, banked RAM, GPIO latch/TRIS/virtua
 CEP-03A adds explicit PIC16F887 test injection at instruction boundaries, with GIE masking, stack guard, non-nesting, vector/return PC checks and RETFIE state. No automatic flag dispatch, timing or native ISR compiler support. Only isolated golden fixtures reserve context RAM; ordinary builds still trap at vector 4. See [interrupt ABI](interrupt-abi.md).
 
 CEP-03C supersedes the earlier injection-only restriction for the experimental F887 Timer2 path: GIE/PEIE/TMR2IE/TMR2IF trigger at instruction boundaries. No other automatic interrupt sources, entry latency, sleep wake or precise peripheral timing. See interrupt-abi.md.
+
+## CEP-04A: dual PWM subset
+
+F887 RC2 CCP1 single-output mode (CCP1CON mode 12, P1M=0, PSTRCON low five bits=1, TRISC2 output) uses independent CCPR1L/DC1B duty buffering at Timer2 period boundaries, alongside existing RC1 CCP2. PSTRCON reset modeled as 1. Both channels share PR2 and prescaler; postscaler affects interrupt flag only. `ccp1_pwm()` returns period in instruction cycles, high duration in cycles and sampled level. Enhanced steering, shutdown, bridge modes and electrical/sub-instruction edge timing are not modeled; unsupported configurations return None where guarded. Four regression definitions including 64 prescale/postscale combinations; CI pending. No silicon validation.

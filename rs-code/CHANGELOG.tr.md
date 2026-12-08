@@ -1,5 +1,11 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.9 [candidate]
+
+- CEP-04A: F887 simülatöründe RC1 CCP2 yanında RC2 tek çıkışlı CCP1 PWM; ortak Timer2 periyodu, bağımsız duty latch, yön ve temel steering denetimleri.
+- Dört regresyon tanımı: bağımsız çıkışlar, periyot sınırında duty güncelleme, reset/mod denetimleri ve 64 prescaler/postscaler kombinasyonu. Yalnız komut sınırı modeli; enhanced PWM, shutdown, elektriksel zamanlama ve fiziksel doğrulama kapsam dışı.
+- RustPIC 0.2.0-beta.7; önceki beta.2.8 kesin commit dört CI akışından geçti. Yeni aday CI bekliyor.
+
 ## 5.0.0-beta.2.8 [candidate]
 
 - CEP-03C: PIC16F887 için isteğe bağlı native Timer2 yaprak ISR; #[interrupt(timer2)] ve enable_timer2_interrupt(), gerçek reset/kesme vektörleri, bağlam koruma, TMR2IF temizleme ve izole RAM. İlk flash sayfası 2048 sözcük sınırı, iç içe kesme yok.

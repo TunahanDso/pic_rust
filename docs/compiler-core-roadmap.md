@@ -70,3 +70,7 @@ Compiler allocation and scratch addressing now use a centralized policy. Normal 
 ## CEP-03C implementation: beta.2.8 candidate
 
 Opt-in native F887 Timer2 leaf handler, reset relocation within page zero, real vector context sequences, automatic flag clear, explicit enable intrinsic and limited instruction-boundary Timer2 simulator dispatch. Normal mode retains trap vector. Three Rust regression definitions and independent generated HEX 64-boundary audit (including a call). Restricted to 2048 words and PORTD ISR access; no other sources, latency, nested ISR, shared memory or silicon qualification. Next: confirm exact candidate CI, measure/verify Timer2 behavior and broaden CEP-04 peripheral models. See interrupt-abi.md.
+
+## CEP-04A — beta.2.9 candidate
+
+F887 single-output CCP1/RC2 added beside CCP2/RC1 with independent duty buffering and shared Timer2. Four regression definitions including 64 prescale/postscale combinations. No enhanced bridge/steering/shutdown or physical timing claims. Next: independent timing oracle and Timer0/Timer1 models. Previous beta.2.8 four CI workflows green; new candidate pending.

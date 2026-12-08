@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.2.9 [candidate]
+
+- CEP-04A: F887 simulator single-output CCP1 PWM on RC2 alongside existing CCP2 on RC1; independent duty latches on shared Timer2 period, direction and basic steering guards.
+- Four regression definitions cover independent outputs, buffered duty updates, reset/mode guards and 64 prescale/postscale combinations. Instruction-boundary model only; enhanced PWM, shutdown, electrical timing and physical validation excluded.
+- RustPIC 0.2.0-beta.7; previous beta.2.8 exact commit passed all four CI workflows. New candidate CI pending.
+
 ## 5.0.0-beta.2.8 [candidate]
 
 - CEP-03C: opt-in PIC16F887 native Timer2 leaf ISR via #[interrupt(timer2)] and enable_timer2_interrupt(); actual reset/interrupt vectors, context save/restore, TMR2IF clear and isolated memory layout. Page-zero-only 2048-word cap; no nested interrupts.

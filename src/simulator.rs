@@ -9,7 +9,7 @@ pub struct Machine {
  pub device:Device,pub program:Vec<u16>,pub pc:u16,pub w:u8,pub cycles:u64,pub stack:Vec<u16>,
  pub breakpoints:BTreeSet<u16>,pub halted:Option<String>,pub trace:Vec<(u64,u16,u16)>,
  interrupt_active:bool,
- prescale_phase:u8, timer_post:u8, duty_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
+ prescale_phase:u8, timer_post:u8, duty_latch:u16, duty1_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
  pub signals:VecDeque<SignalSample>,capture_signals:bool,pub signal_dropped:u64,
 }
 impl Machine {
@@ -17,14 +17,14 @@ impl Machine {
  pub fn new(target:&str,program:Vec<u16>)->Result<Self,String>{
   let device=*device_info(target).ok_or("Unsupported simulator target")?;
   if program.is_empty()||program.len()>device.flash_words||program.iter().any(|w|*w>0x3fff){return Err("Invalid program image".into());}
-  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,prescale_phase:0,timer_post:0,duty_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
+  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,prescale_phase:0,timer_post:0,duty_latch:0,duty1_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
  }
- pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.ram=[0;512];self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.ram[0x92]=255;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
+ pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.ram=[0;512];self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.duty1_latch=0;self.ram[0x92]=255;self.ram[0x19d]=1;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
  fn canonical(a:usize)->usize{let f=a&127;if [2,3,4,10,11].contains(&f)||f>=0x70{f}else{a&511}}
  pub fn memory(&self,address:u16)->u8{
   let a=Self::canonical(address as usize);
   if a==2{return self.pc as u8;}
-  if (5..=8).contains(&a){let i=a-5;let tris=self.ram[a+128];let mut value=(self.ram[a]&!tris)|(self.inputs[i]&tris);if a==7{if let Some((_,_,high))=self.ccp2_pwm(){value=(value&!2)|((high as u8)<<1);}}return value;}
+  if (5..=8).contains(&a){let i=a-5;let tris=self.ram[a+128];let mut value=(self.ram[a]&!tris)|(self.inputs[i]&tris);if a==7{if let Some((_,_,high))=self.ccp2_pwm(){value=(value&!2)|((high as u8)<<1);}if let Some((_,_,high))=self.ccp1_pwm(){value=(value&!4)|((high as u8)<<2);}}return value;}
   self.ram[a]
  }
  pub fn latch(&self,address:u16)->u8{self.ram[Self::canonical(address as usize)]}
@@ -67,6 +67,17 @@ impl Machine {
     let phase=self.ram[0x11] as u32*scale+self.prescale_phase as u32;
     Some((period,high_quarters as f32/4.,phase*4<high_quarters))
  }
+ /// F887 single-output CCP1 PWM on RC2; enhanced steering/bridge modes excluded.
+ pub fn ccp1_pwm(&self)->Option<(u32,f32,bool)>{
+    if self.device.id!="pic16f887" || self.ram[0x12]&4==0 || self.ram[0x17]&0xcf!=12 || self.ram[0x87]&4!=0{return None}
+    // PSTRCON: only P1A steering, no synchronized steering transition.
+    if self.ram[0x19d]&0x1f!=1{return None}
+    let scale=self.timer_divisor() as u32;
+    let period=(self.ram[0x92] as u32+1)*scale;
+    let high_quarters=(self.duty1_latch as u32*scale).min(period*4);
+    let phase=self.ram[0x11] as u32*scale+self.prescale_phase as u32;
+    Some((period,high_quarters as f32/4.,phase*4<high_quarters))
+ }
  fn tick_timer2(&mut self,cycles:u64){
     if self.ram[0x12]&4==0{return}
     for _ in 0..cycles{
@@ -76,6 +87,7 @@ impl Machine {
         if self.ram[0x11]==self.ram[0x92]{
             self.ram[0x11]=0;
             self.duty_latch=(self.ram[0x1b] as u16)*4+((self.ram[0x1d]>>4)&3) as u16;
+            self.duty1_latch=(self.ram[0x15] as u16)*4+((self.ram[0x17]>>4)&3) as u16;
             self.timer_post+=1;
             if self.timer_post>=1+((self.ram[0x12]>>3)&15){self.ram[0x0c]|=2;self.timer_post=0;}
         }else{self.ram[0x11]=self.ram[0x11].wrapping_add(1);}
@@ -222,5 +234,51 @@ mod interrupt_context_tests{
     let b=crate::build("fn main(){loop{}}",crate::TARGET,crate::CLOCK_HZ).unwrap();
     assert_eq!((b.image[0],b.image[4]),(0x2805,0x2804));
     assert!(crate::build("#[interrupt] fn handler(){} fn main(){loop{}}",crate::TARGET,crate::CLOCK_HZ).is_err());
+ }
+}
+
+#[cfg(test)]
+mod dual_pwm_tests{
+ use super::*;
+ fn fixture()->Machine{
+    let mut m=Machine::new("pic16f887",vec![0;32]).unwrap();
+    m.ram[0x87]=0xf9;m.ram[0x92]=9;m.ram[0x12]=5;
+    m.ram[0x17]=12;m.ram[0x1d]=12;m.ram[0x15]=3;m.ram[0x1b]=7;
+    m
+ }
+ #[test]fn independent_duties_shared_period(){
+    let mut m=fixture();m.tick_timer2(40);
+    assert_eq!(m.ccp1_pwm(),Some((40,12.,true)));
+    assert_eq!(m.ccp2_pwm(),Some((40,28.,true)));
+    assert_eq!(m.memory(7)&6,6);
+    m.tick_timer2(12);assert_eq!(m.memory(7)&6,2);
+    m.tick_timer2(16);assert_eq!(m.memory(7)&6,0);
+    m.tick_timer2(12);assert_eq!(m.memory(7)&6,6);
+ }
+ #[test]fn duty_updates_only_at_period_boundary(){
+    let mut m=fixture();m.tick_timer2(40);m.ram[0x15]=8;
+    m.tick_timer2(39);assert_eq!(m.ccp1_pwm().unwrap().1,12.);
+    m.tick_timer2(1);assert_eq!(m.ccp1_pwm().unwrap().1,32.);
+    assert_eq!(m.ccp2_pwm().unwrap().1,28.);
+ }
+ #[test]fn direction_mode_steering_and_reset(){
+    let mut m=fixture();m.tick_timer2(40);
+    m.ram[0x87]|=4;assert!(m.ccp1_pwm().is_none());m.ram[0x87]&=!4;
+    m.ram[0x17]=0x4c;assert!(m.ccp1_pwm().is_none());m.ram[0x17]=12;
+    m.ram[0x19d]=3;assert!(m.ccp1_pwm().is_none());m.ram[0x19d]=1;
+    m.ram[0x12]=0;assert!(m.ccp1_pwm().is_none());
+    m.reset();assert_eq!(m.latch(0x19d),1);assert!(m.ccp1_pwm().is_none());
+ }
+ #[test]fn prescale_postscale_matrix(){
+    for (bits,scale) in [(0,1u64),(1,4),(2,16),(3,16)]{
+      for post in 1..=16u8{
+        let mut m=fixture();m.ram[0x12]=4|bits|((post-1)<<3);
+        let period=10*scale;
+        m.tick_timer2(period*u64::from(post)-1);assert_eq!(m.ram[0x0c]&2,0);
+        m.tick_timer2(1);assert_eq!(m.ram[0x0c]&2,2);
+        assert_eq!(m.ccp1_pwm().unwrap().0,period as u32);
+        assert_eq!(m.ccp2_pwm().unwrap().0,period as u32);
+      }
+    }
  }
 }
