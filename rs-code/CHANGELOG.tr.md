@@ -1,5 +1,10 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.12 [candidate]
+
+- CEP-04C2: F887 dahili saatli Timer0, OPTION_REG ile 1:2–1:256 veya prescaler bypass, kalıcı T0IF, banka eşlemeleri, reset ve yazımdan sonra iki çevrim engeli. Dört regresyon tanımı. Komut sınırı yaklaşımı; harici saat, watchdog ve Timer0 kesme tetikleme kapsam dışı.
+- RustPIC 0.2.0-beta.9; beta.2.11 dört CI akışından geçti; yeni aday bekliyor.
+
 ## 5.0.0-beta.2.11 [candidate]
 
 - CEP-04C1: F887 dahili saatli Timer1 komut çevrimi sayacı, 1/2/4/8 prescaler, 16 bit taşma ve kalıcı TMR1IF. Sayaç yazımı prescaler sıfırlar. Üç regresyon tanımı; harici saat/gate, Timer1 kesme tetikleme ve fiziksel zamanlama kapsam dışı. Timer0 ayrı adıma bırakıldı.

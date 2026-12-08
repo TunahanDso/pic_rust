@@ -677,3 +677,8 @@ Beta.2.9 kesin commit dört CI akışından geçti. Beta.2.10 bağımsız Timer2
 CEP-04B CI düzeltmesi: ilk aday RustPIC/Linux/Windows testleri flash sınırını aşan gözlem fixture'ı nedeniyle başarısız oldu; AVR başarılı. Test PC'siyle sınırlı NOP penceresi yeniden kullanılır, matris korunur. Yeni CI bekleniyor.
 
 CEP-04C1 (2026-12-08): Beta.2.10 düzeltmesi dört CI akışından geçti. Dahili saatli F887 Timer1 modeli beta.2.11 adayı; Timer0 ayrı adım, fiziksel ve ticari kapılar açık. Ayrıntılar compiler-core-roadmap.md.
+
+
+## CEP-04C2 — Timer0 (beta.2.12 candidate)
+
+PIC16F887 internal instruction-clock Timer0 only: OPTION_REG reset 0xff, bank 0/2 TMR0 and bank 1/3 OPTION_REG aliases, prescale 2–256 or bypass, sticky T0IF, two cycles inhibited after counter write (plus write cycle in boundary model). OPTION_REG writes reset modeled prescaler phase. External T0CKI, WDT, interrupt dispatch and silicon timing excluded. Four regression definitions; exact candidate CI pending. Beta.2.11 all four CI passed.

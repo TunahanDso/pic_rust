@@ -86,3 +86,8 @@ The initial observation test failed with Invalid program image: the longest 9216
 ## CEP-04C1 — beta.2.11 candidate
 
 F887 internal-clock Timer1 advances by executed instruction cycles, with 1/2/4/8 prescaler, 16-bit wrap and sticky PIR1.TMR1IF. Counter writes clear prescaler; instruction effects precede cycle accounting as in existing Timer2 model. External clock and gate modes freeze this limited model; oscillator, exact write timing, automatic Timer1 interrupt dispatch and physical validation excluded. Three regression definitions cover overflow/prescale, reset/unsupported modes and instruction/write behavior. Timer0 is deferred to CEP-04C2. Beta.2.10 repair all four CI green; new CI pending.
+
+
+## CEP-04C2 — Timer0 (beta.2.12 candidate)
+
+PIC16F887 internal instruction-clock Timer0 only: OPTION_REG reset 0xff, bank 0/2 TMR0 and bank 1/3 OPTION_REG aliases, prescale 2–256 or bypass, sticky T0IF, two cycles inhibited after counter write (plus write cycle in boundary model). OPTION_REG writes reset modeled prescaler phase. External T0CKI, WDT, interrupt dispatch and silicon timing excluded. Four regression definitions; exact candidate CI pending. Beta.2.11 all four CI passed.

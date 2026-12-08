@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.0.0-beta.2.12 [candidate]
+
+- CEP-04C2: F887 internal-clock Timer0, OPTION_REG prescale 1:2–1:256 or bypass, sticky T0IF, bank aliases, reset and two-cycle post-write inhibition. Four regression definitions. Instruction-boundary approximation; external clock, watchdog and Timer0 interrupt dispatch excluded.
+- RustPIC 0.2.0-beta.9; beta.2.11 passed all four CI workflows; new candidate pending.
+
 ## 5.0.0-beta.2.11 [candidate]
 
 - CEP-04C1: F887 internal-clock Timer1 instruction-cycle counter, 1/2/4/8 prescale, 16-bit wrap and sticky TMR1IF. Counter writes reset prescaler. Three regression definitions; no external clock/gate, Timer1 interrupt dispatch or silicon timing claims. Timer0 deferred to a separate increment.
