@@ -1,6 +1,7 @@
 //! CEP-03A: experimental F887 leaf ISR context sequences.
 //! Not linked into compiler output. Requires an ISR-aware allocator reserving
-//! 0x7d..0x7f across the entire image; current compiler does NOT reserve these.
+//! 0x7d..0x7f across the entire image; internal CEP-03B policies reserve them,
+//! but the public compiler still uses its original normal layout.
 use crate::{device::{STATUS,PCLATH},pic16::{Instruction as I,ByteOp as O,BitOp as B,Dest}};
 pub(crate) const SAVE_W:u8=0x7d;
 pub(crate) const SAVE_STATUS:u8=0x7e;

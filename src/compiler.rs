@@ -9,7 +9,9 @@ fn located(message:String,span:proc_macro2::Span)->String{
 }
 
 mod aggregate;
+mod memory;
 use aggregate::Layout;
+use memory::MemoryLayout;
 
 type R<T> = Result<T,String>;
 #[derive(Clone)]
@@ -18,7 +20,7 @@ struct Var { addr:u8, mutable:bool, layout:Layout }
 struct Function { ast:ItemFn, params:Vec<String>, returns:bool }
 #[derive(Default)]
 struct Compiler {
-    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8,
+    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<String>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
 }
@@ -58,11 +60,11 @@ impl Compiler{
         self.scopes.iter().rev().find_map(|s|s.get(n).cloned()).ok_or_else(||format!("unknown variable {n}"))
     }
     fn alloc(&mut self)->R<u8>{
-        if self.next>=0x70{return err("bank-zero variable RAM exhausted");}
-        let a=self.next;self.next+=1;self.high=self.high.max(self.next);Ok(a)
+        let a=self.memory.allocation(self.next)?;self.next+=1;self.high=self.high.max(self.next);Ok(a)
     }
     fn user_call(&mut self,c:&syn::ExprCall,wants_value:bool)->R<()>{
         if !c.attrs.is_empty(){return err("call attributes unsupported");}
+        if self.memory.leaf{return err("ISR leaf cannot call user functions");}
         let name=ident(&c.func)?;
         let f=self.functions.get(&name).cloned().ok_or_else(||format!("unknown function {name}"))?;
         if f.returns!=wants_value || c.args.len()!=f.params.len(){return err("function argument or return mismatch");}
@@ -73,7 +75,7 @@ impl Compiler{
         let spill_base=self.next;
         for i in 0..live{
             let slot=self.alloc()?;
-            self.emit(I::Byte(O::Movf,0x73+i,Dest::W));self.emit(I::Movwf(slot));
+            self.emit(I::Byte(O::Movf,self.memory.scratch(i)?,Dest::W));self.emit(I::Movwf(slot));
         }
         self.depth=0;
         if c.args.len()<=1 {
@@ -83,7 +85,7 @@ impl Compiler{
             let base=self.next;
             for arg in &c.args {self.expr(arg)?;let slot=self.alloc()?;self.emit(I::Movwf(slot));}
             for index in 0..c.args.len() as u8 {
-                self.emit(I::Byte(O::Movf,base+index,Dest::W));self.emit(I::Movwf(0x73+index));
+                self.emit(I::Byte(O::Movf,base+index,Dest::W));self.emit(I::Movwf(self.memory.scratch(index)?));
             }
             self.next=base;
         }
@@ -92,11 +94,11 @@ impl Compiler{
         // Callee result in W. 0x72 is reserved common scratch; no calls or
         // conditional lowering intervene between the save and reload.
         if live>0{
-            self.emit(I::Movwf(0x72));
+            self.emit(I::Movwf(self.memory.temp));
             for i in 0..live{
-                self.emit(I::Byte(O::Movf,spill_base+i,Dest::W));self.emit(I::Movwf(0x73+i));
+                self.emit(I::Byte(O::Movf,spill_base+i,Dest::W));self.emit(I::Movwf(self.memory.scratch(i)?));
             }
-            self.emit(I::Byte(O::Movf,0x72,Dest::W));
+            self.emit(I::Byte(O::Movf,self.memory.temp,Dest::W));
         }
         self.next=spill_base;self.depth=live;Ok(())
     }
@@ -115,13 +117,13 @@ impl Compiler{
     // left operand saved in common RAM; right operand ends in W.
     fn operands(&mut self,a:&Expr,b:&Expr)->R<u8>{
         self.expr(a)?;
-        if self.depth>=13{return err("expression nesting exceeds scratch RAM");}
-        let slot=0x73+self.depth;
+        let slot=self.memory.scratch(self.depth)?;
         self.emit(I::Movwf(slot));self.depth+=1;
         self.expr(b)?;self.depth-=1;Ok(slot)
     }
     fn expr(&mut self,e:&Expr)->R<()>{self.expr_inner(e).map_err(|error|located(error,e.span()))}
     fn lookup_table(&mut self,index:&syn::ExprIndex)->R<()> {
+        if self.memory.leaf{return err("ISR leaf cannot index arrays or tables");}
         let name=ident(&index.expr)?;
         if let Ok(v)=self.var(&name){return self.array_access(v,&index.index,None)}
         let table=self.tables.get(&name).cloned().ok_or("expected a constant byte table")?;
@@ -188,13 +190,14 @@ impl Compiler{
             _=>return err("unsupported comparison; use == != < > <= >=")
         };
         let f=self.operands(&b.left,&b.right)?;
-        if matches!(b.op,BinOp::Gt(_)|BinOp::Le(_)){self.emit(I::Movwf(0x72));self.emit(I::Byte(O::Movf,f,Dest::W));self.emit(I::Byte(op,0x72,Dest::W));}else{self.emit(I::Byte(op,f,Dest::W));}
+        if matches!(b.op,BinOp::Gt(_)|BinOp::Le(_)){self.emit(I::Movwf(self.memory.temp));self.emit(I::Byte(O::Movf,f,Dest::W));self.emit(I::Byte(op,self.memory.temp,Dest::W));}else{self.emit(I::Byte(op,f,Dest::W));}
         self.emit(I::Bit(skip,d::STATUS,bit));Ok(self.jump())
     }
     fn block(&mut self,b:&syn::Block)->R<()>{
         self.enter();for s in &b.stmts{self.stmt(s)?;}self.leave();Ok(())
     }
     fn delay(&mut self,n:u16)->R<()>{
+        if self.memory.leaf{return err("ISR leaf cannot delay");}
         if n==0 || n>1000{return err("delay_ms requires 1..=1000");}
         let mut left=n;
         while left>0{
@@ -211,6 +214,7 @@ impl Compiler{
                 if !l.attrs.is_empty(){return err("local attributes unsupported");}
                 let (p,ty)=match &l.pat{Pat::Type(t)=>(&*t.pat,&*t.ty),_=>return err("declare variables with explicit u8 type")};
                 let layout=self.local_layout(ty)?;
+                if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
                 let Pat::Ident(p)=p else{return err("expected simple local binding");};
                 if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
                 let n=p.ident.to_string();
@@ -258,11 +262,13 @@ impl Compiler{
             }
             Expr::Block(b) if b.label.is_none() && b.attrs.is_empty()=>self.block(&b.block),
             Expr::Loop(l)=>{
+                if self.memory.leaf{return err("ISR leaf cannot loop");}
                 if l.label.is_some() || !l.attrs.is_empty(){return err("loop labels/attributes unsupported");}
                 let start=self.pos();self.breaks.push(Vec::new());self.loop_heads.push(start);self.block(&l.body)?;self.back(start)?;
                 self.loop_heads.pop();let end=self.pos();for p in self.breaks.pop().unwrap(){self.patch(p,end)?;}Ok(())
             }
             Expr::While(w)=>{
+                if self.memory.leaf{return err("ISR leaf cannot loop");}
                 if w.label.is_some() || !w.attrs.is_empty(){return err("while labels/attributes unsupported");}
                 let start=self.pos();let no=self.condition(&w.cond)?;self.breaks.push(Vec::new());self.loop_heads.push(start);self.block(&w.body)?;self.back(start)?;
                 self.loop_heads.pop();let end=self.pos();self.patch(no,end)?;for p in self.breaks.pop().unwrap(){self.patch(p,end)?;}Ok(())
@@ -288,20 +294,25 @@ fn signature(f:&ItemFn)->R<Function>{
     let returns=match &s.output{ReturnType::Default=>false,ReturnType::Type(_,t) if is_u8(t)=>true,_=>return err("expected unit or u8 return")};
     Ok(Function{ast:f.clone(),params,returns})
 }
-fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<String>)->R<()>{
+fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<String>,max_calls:usize)->R<()>{
     if stack.iter().any(|n|n==name){return err("recursive calls unsupported");}
     // Reserve one hardware stack level for the delay routine.
-    if stack.len()>=8{return err("call depth exceeds seven user calls");}
+    if stack.len()>max_calls{return Err(format!("call depth exceeds {max_calls} user calls"));}
     stack.push(name.into());
-    if let Some(next)=edges.get(name){for n in next{check_depth(n,edges,stack)?;}}
+    if let Some(next)=edges.get(name){for n in next{check_depth(n,edges,stack,max_calls)?;}}
     stack.pop();Ok(())
 }
 pub fn compile(source:&str)->R<Vec<u16>>{compile_for(source,d::Device::default())}
 pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{compile_image(source,device).map(|(words,_)|words)}
 pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
+    compile_with_layout(source,device,MemoryLayout::default())
+}
+fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec<u16>,u8)>{
+    if memory.leaf{return err("leaf layout is for isolated handler lowering only");}
+    if memory!=MemoryLayout::default()&&device.id!="pic16f887"{return err("experimental interrupt memory layout requires PIC16F887");}
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
     if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
-    let mut c=Compiler{device,code:d::startup_for(device),next:0x20,high:0x20,current:"main".into(),..Default::default()};
+    let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
     for item in &ast.items{
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
@@ -341,7 +352,7 @@ pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
         c.current=name.clone();c.addresses.insert(name,c.pos());c.next=c.high;c.enter();
         let multi=f.params.len()>1;
         for (index,p) in f.params.into_iter().enumerate(){
-            if multi{c.emit(I::Byte(O::Movf,0x73+index as u8,Dest::W));}
+            if multi{c.emit(I::Byte(O::Movf,c.memory.scratch(index as u8)?,Dest::W));}
             let addr=c.alloc()?;c.scopes.last_mut().unwrap().insert(p,Var{addr,mutable:false,layout:Layout::Byte});c.emit(I::Movwf(addr));
         }
         let stmts=&f.ast.block.stmts;
@@ -353,8 +364,8 @@ pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
         }else{for s in stmts{c.stmt(s)?;}}
         c.leave();c.emit(I::Return);
     }
-    check_depth("main",&c.edges,&mut Vec::new())?;
-    for name in c.functions.keys(){check_depth(name,&c.edges,&mut Vec::new())?;}
+    check_depth("main",&c.edges,&mut Vec::new(),c.memory.max_calls)?;
+    for name in c.functions.keys(){check_depth(name,&c.edges,&mut Vec::new(),c.memory.max_calls)?;}
     for (p,name) in &c.calls{
         let a=*c.addresses.get(name).ok_or("unresolved function")?;
         if a>=device.flash_words{return err("program exceeds target flash");}
@@ -372,7 +383,7 @@ pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
     }
     let code=relocate_pages(c.code,device.flash_words)?;
     let words=code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect::<R<Vec<_>>>()?;
-    Ok((words,c.high-0x20))
+    Ok((words,c.high-c.memory.vars_start))
 }
 // Keep the original compact page-zero layout when possible. For large images,
 // every branch has its PCLATH bits set before it executes. A skip+branch pair
@@ -416,4 +427,76 @@ mod tests{
         assert!(compile("fn f(a:u8){} fn main(){f();}").is_err());
     }
     #[test]fn compact_delay(){let w=compile("fn main(){loop{gpio_high();delay_ms(500);gpio_low();delay_ms(500);}}").unwrap();assert!(w.len()<100);assert_eq!(w[0],0x2805);}
+}
+
+#[cfg(test)]
+mod interrupt_memory_tests{
+ use super::*;
+ fn restricted(source:&str)->R<(Vec<u16>,u8)>{
+    compile_with_layout(source,d::Device::default(),MemoryLayout::interrupt_main())
+ }
+ fn nested(n:usize)->String{
+    let mut value="1u8".to_string();
+    for _ in 0..n{value=format!("1u8.wrapping_add({value})");}
+    format!("fn main(){{write_reg(PORTC,{value});loop{{}}}}")
+ }
+ #[test]fn legacy_and_interrupt_limits(){
+    assert!(compile(&nested(13)).is_ok());
+    assert!(compile(&nested(14)).is_err());
+    assert!(restricted(&nested(10)).is_ok());
+    assert!(restricted(&nested(11)).unwrap_err().contains("scratch RAM"));
+    let s="fn main(){let a:[u8;64]=[0;64];}";
+    assert_eq!(restricted(s).unwrap().1,64);
+    let s="fn main(){let a:[u8;64]=[0;64];let b:u8=0;}";
+    assert!(compile(s).is_ok());assert!(restricted(s).unwrap_err().contains("RAM exhausted"));
+ }
+ #[test]fn stack_budget_reserves_interrupt_and_delay(){
+    fn chain(n:usize)->String{
+        let mut s="fn main(){f0();}".to_string();
+        for i in 0..n{
+            if i+1<n{s+=&format!("fn f{i}(){{f{}();}}",i+1);}
+            else{s+=&format!("fn f{i}(){{delay_ms(1);}}");}
+        }s
+    }
+    assert!(restricted(&chain(6)).is_ok());assert!(restricted(&chain(7)).unwrap_err().contains("6 user calls"));
+    assert!(compile(&chain(7)).is_ok());assert!(compile(&chain(8)).is_err());
+    assert!(restricted("fn main(){f();}fn f(){f();}").is_err());
+ }
+ #[test]fn restricted_foreground_preserves_context_slots(){
+    let source="fn sum(a:u8,b:u8,c:u8)->u8{a.wrapping_add(b)^c}
+    fn main(){write_reg(TRISC,0);let v:u8=10u8.wrapping_add(sum(1,2,3));write_reg(PORTC,v);loop{}}";
+    let (words,_)=restricted(source).unwrap();
+    // Inspect generated direct file operations, not literal/branch operand bits.
+    for &w in &words{
+        let file_op=w&0x3f80==0x80||w&0x3f80==0x180||w&0x3000==0x1000||(w&0x3000==0&&w>>8>=2);
+        if file_op{assert!(!(0x60..0x70).contains(&(w&127)) && !(0x7d..0x80).contains(&(w&127)),"reserved file {w:04x}");}
+    }
+    let mut m=crate::simulator::Machine::new("pic16f887",words).unwrap();m.run(1000).unwrap();
+    assert_eq!(m.latch(7),10);assert!(m.stack.is_empty());
+    assert!(compile_with_layout(source,*d::lookup("pic16f877a").unwrap(),MemoryLayout::interrupt_main()).is_err());
+ }
+ fn leaf(source:&str)->R<Vec<I>>{
+    let memory=MemoryLayout::interrupt_leaf();
+    let mut c=Compiler{device:d::Device::default(),next:memory.vars_start,high:memory.vars_start,memory,..Default::default()};
+    let block:syn::Block=syn::parse_str(source).map_err(|e|e.to_string())?;
+    c.block(&block)?;Ok(c.code)
+ }
+ #[test]fn isolated_leaf_lowering_and_limits(){
+    let code=leaf("{let a:u8=3;let b:u8=4;if a>b{write_reg(PORTC,a);}else{write_reg(PORTC,a.wrapping_add(b));}}").unwrap();
+    for i in code{
+        match i{
+            I::Byte(_,f,_)|I::Movwf(f)|I::Clrf(f)=>assert!(f<0x20||(0x60..0x70).contains(&f)),
+            I::Call(_)=>panic!("leaf emitted CALL"),
+            _=>{}
+        }
+    }
+    for bad in ["{delay_ms(1);}","{f();}","{loop{}}","{while true{}}","{let a:[u8;2]=[1,2];}","{let a:u8=1;let b:u8=2;let c:u8=3;let d:u8=4;let e:u8=5;let f:u8=6;let g:u8=7;let h:u8=8;}"]{
+        assert!(leaf(bad).is_err(),"{bad}");
+    }
+ }
+ #[test]fn public_build_does_not_enable_interrupts(){
+    let b=crate::build("fn main(){loop{}}",crate::TARGET,crate::CLOCK_HZ).unwrap();
+    assert_eq!((b.image[0],b.image[4]),(0x2805,0x2804));
+    assert!(crate::build("#[interrupt] fn isr(){}fn main(){}",crate::TARGET,crate::CLOCK_HZ).is_err());
+ }
 }

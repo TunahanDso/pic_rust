@@ -1,5 +1,12 @@
 # Sürüm geçmişi
 
+## 5.0.0-beta.2.7 [candidate]
+
+- CEP-03B: merkezi statik RAM politikası; normal düzen 80 değişken baytı, 13 scratch ve yedi kullanıcı çağrısını korur. Dahili F887 kesmeli ana program düzeni bağlam/ISR alanlarını ayırır; 64 değişken, on scratch, altı kullanıcı çağrısı ile delay/kesme yığın girişleri.
+- İzole yaprak ISR lowering politikası sekiz özel scratch, bir özel geçici ve yedi yerel bayt kullanır; kullanıcı çağrısı, delay, döngü, aggregate ve indeksleme reddedilir. Bağlanmış ISR veya açık kullanıcı modu yoktur.
+- Altı Rust regresyon tanımı: bellek bölümlendirme, kapasite, recursion/yığın, ana program yürütme/ayrılmış adresler, yaprak kısıtları ve mevcut vektör.
+- RustPIC 0.2.0-beta.5 adayı. Beta.2.6 dört CI akışından geçti; yeni aday testleri bekliyor. Fiziksel veya otomatik kesme desteği iddiası yoktur.
+
 ## 5.0.0-beta.2.6 [candidate]
 
 - CEP-03A: deneysel PIC16F887 yaprak ISR giriş/çıkış dizileri; W, STATUS ve PCLATH yalnız izole testlerde ayrılmış üç ortak RAM baytıyla korunur.

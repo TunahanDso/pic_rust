@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0-beta.2.7 [candidate]
+
+- CEP-03B: centralized static allocation policy; existing normal layout retains 80 variable bytes, 13 scratch bytes and seven user calls. Internal F887 interrupt foreground reserves context and leaf ranges, 64 variable bytes, ten scratch bytes, six user calls plus delay and interrupt stack entries.
+- Isolated leaf lowering policy uses eight private scratch bytes, one private temporary and seven local bytes; rejects user calls, delays, loops, aggregate locals and indexed expressions. No linked handler or public ISR mode.
+- Six Rust regression definitions cover full memory partition, capacity boundaries, recursion/stack budget, foreground code execution/reserved addresses, leaf restrictions and unchanged public vector.
+- RustPIC 0.2.0-beta.5 candidate. Beta.2.6 four CI workflows succeeded; exact candidate tests pending. No hardware or automatic interrupt dispatch claim.
+
 ## 5.0.0-beta.2.6 [candidate]
 
 - CEP-03A: experimental PIC16F887 leaf ISR context entry/exit sequences, preserving W, STATUS and PCLATH using three reserved common bytes in isolated fixtures only.

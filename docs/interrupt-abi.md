@@ -20,3 +20,16 @@ Native compiler still traps at address 4 and rejects #[interrupt]; the current e
 Evidence: 512 combinations (4 banks × 4 pages × 8 arithmetic flag combinations × 4 W values) in Rust raw fixture and independent Python decoder using fixed golden context words. Rust fixture additionally clobbers arithmetic flags via ADDLW, checks masked/nested injection, stack depth 7/8, reset and unsupported targets. Rust encoded prologue/epilogue compared to exact golden words. No physical test, no full ISA equivalence and no user-facing syntax. Candidate CI pending.
 
 TR: Kesme bağlamı için üç ortak RAM baytı ayrılmış test düzeneğinde W/STATUS/PCLATH korunur. Mevcut derleyici bu baytları hâlâ scratch olarak kullandığından ISR kodu üretimi açılmadı. Simülatör enjeksiyonu kontrollü test olayıdır; Timer/ADC kesmesi, gerçek süre ve fiziksel doğrulama ayrı aşamalardır.
+
+## CEP-03B allocation policy (beta.2.7 candidate)
+
+| Resource | Normal public mode | Internal F887 interrupt foreground | Isolated leaf |
+|---|---|---|---|
+| Static locals/params/spills | 0x20–0x6F (80) | 0x20–0x5F (64) | 0x69–0x6F (7) |
+| Expression scratch | 0x73–0x7F (13) | 0x73–0x7C (10) | 0x60–0x67 (8) |
+| Temporary | 0x72 | 0x72 | 0x68 |
+| Delay counters | 0x70–0x71 | 0x70–0x71 | forbidden |
+| Context | not reserved | 0x7D–0x7F reserved | reserved |
+| User-call budget | 7 + delay | 6 + delay + interrupt | no calls |
+
+The public compiler still uses normal mode, including existing reset/trap vector. Internal foreground compile and isolated leaf lowering are exercised by unit tests, not exported as a new mode. Leaf does not accept calls, delay, loops, aggregates or indexed expressions, including dynamic table traps. Raw SFR operations are not yet subject to the final ISR-specific peripheral allowlist. No vector linking, flag handling, shared state API or latency bound claimed. Tests check partition, reduced capacities, direct emitted file operands in a foreground example, simulation result, stack/recursion and leaf restrictions. This is the memory prerequisite, not a completed ISR compiler. Beta.2.6 exact commit passed all four CI workflows; beta.2.7 pending.

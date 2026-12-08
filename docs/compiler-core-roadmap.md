@@ -62,3 +62,7 @@ Independent Python instruction decoder consumes validated HEX, not Rust IR/simul
 ## CEP-03A implementation: beta.2.6 candidate
 
 F887 leaf ISR context sequence and explicit simulator interrupt injection, isolated from compiler output. 0x7D..0x7F reserved only in fixtures; compiler still uses all 13 expression scratch bytes and trap vector. Native and independent golden-word context tests cover 512 combinations each, stack guard and masked/nested injection. No auto peripheral dispatch/latency or language syntax. Next gate: ISR-aware allocation (reduce scratch or move it), distinct ISR frame and static combined stack budget, vector relocation, flag arbitration, independent generated firmware tests. See [interrupt ABI](interrupt-abi.md). Candidate CI pending.
+
+## CEP-03B implementation: beta.2.7 candidate
+
+Compiler allocation and scratch addressing now use a centralized policy. Normal public mode unchanged. Internal F887 foreground mode reserves 0x60–0x6F for leaf work, 0x7D–0x7F for context, limits user calls to six (one delay and one interrupt slot reserved). Isolated leaf lowering uses private 0x60–0x68 scratch/temporary and 0x69–0x6F locals, rejects calls, delay, loops, aggregates/indexes. Six regression definitions. Beta.2.6 all four CI passed. No vector linkage or ISR syntax yet. CEP-03C must connect these policies with explicit constrained handler source, relocation and source flag arbitration, and test generated firmware across interruption boundaries. See interrupt-abi.md.
