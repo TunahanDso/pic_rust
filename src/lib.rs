@@ -327,6 +327,6 @@ mod cep07d4_source_flow_tests{
     }
     #[test]fn source_flow_does_not_enable_unsupported_language(){
         assert!(analyze_source_flow("fn main(){let x=1;}",TARGET,CLOCK_HZ).is_err());
-        assert!(analyze_source_flow("fn main(){let x=1u8;let r=&x;}",TARGET,CLOCK_HZ).is_err());
+        assert!(analyze_source_flow("fn main(){let x=1u8;let r=&mut x;}",TARGET,CLOCK_HZ).is_err());
     }
 }
