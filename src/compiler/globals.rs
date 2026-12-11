@@ -14,7 +14,7 @@ pub(super) fn unsafe_tail(b:&syn::ExprUnsafe)->R<&Expr>{
 
 impl Compiler{
     pub(super) fn with_unsafe<T>(&mut self,f:impl FnOnce(&mut Self)->R<T>)->R<T>{
-        if self.memory.leaf{return err("unsafe blocks unsupported in ISR leaf")}
+        if self.memory.leaf&&!self.timer0_isr{return err("unsafe blocks unsupported in ISR leaf")}
         let old=self.in_unsafe;self.in_unsafe=true;
         let result=f(self);self.in_unsafe=old;result
     }
@@ -37,8 +37,9 @@ impl Compiler{
             let bytes=a.elems.iter().map(|e|u8::try_from(number(e)?).map_err(|_|"static table byte out of range".into())).collect::<R<Vec<_>>>()?;
             self.tables.insert(name,bytes);return Ok(())
         }
-        if self.memory!=MemoryLayout::default(){return err("scalar statics require non-interrupt memory layout")}
+        if self.memory!=MemoryLayout::default()&&!self.timer0_isr{return err("scalar statics require non-interrupt or Timer0 memory layout")}
         let ty=Scalar::from_type(&s.ty).ok_or("expected scalar static type")?;
+        if self.timer0_isr&&mutable&&ty!=Scalar::Wide(2){return err("Timer0 shared mutable statics restricted to u16")}
         if !matches!(&*s.expr,Expr::Lit(_)){return err("static scalar initializer must be literal")}
         let addr=self.wide_alloc(ty.width())?;
         match ty{
