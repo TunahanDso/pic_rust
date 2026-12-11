@@ -8,6 +8,16 @@ mod hal;
 pub use hal::INTRINSICS as HAL_INTRINSICS;
 pub use compiler::flow::{BindingLayout,BindingInfo,EdgeKind,Edge,BasicBlock,FlowReport};
 pub use compiler::place::{Projection,Place,PlaceType,AccessKind,PlaceAccess};
+pub use compiler::source_flow::{SourceFlowReport,SourceFunctionFlow};
+pub use compiler::dataflow::{Op as SourceOp,Block as SourceBlock,Facts as SourceFacts,ReadError as SourceReadError};
+/// Experimental source-level CFG/dataflow inspection for already accepted
+/// programs. Does not yet gate normal builds or implement Rust borrowing.
+pub fn analyze_source_flow(source:&str,target:&str,clock_hz:u32)->Result<SourceFlowReport,String>{
+    let device=*device_info(target).ok_or_else(||format!("Unsupported native target: {target}; see device catalog"))?;
+    if clock_hz!=CLOCK_HZ{return Err("Only XT 4 MHz is supported by this compiler".into());}
+    compiler::compile_source_flow(source,device)
+}
+
 /// Compile with the normal validation path and inspect symbolic native
 /// control flow before page relocation. The reported addresses are not
 /// final device PCs or a source-level lifetime proof.
@@ -276,5 +286,47 @@ mod cep07d2_place_tests{
         let p:Vec<_>=r.accesses.iter().filter(|a|a.kind==AccessKind::CopyRead).collect();
         assert_eq!(p.len(),2);
         assert!(!p[0].place.may_overlap(&p[1].place));
+    }
+}
+
+#[cfg(test)]
+mod cep07d4_source_flow_tests{
+    use super::*;
+    #[test]fn source_short_circuit_skips_rhs(){
+        let src="fn main(){let x=true;let y=false&&x;let z=true||x;if y||z{gpio_high();}loop{}}";
+        let r=analyze_source_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let x=r.bindings.iter().find(|b|b.name=="x").unwrap().id;
+        let f=&r.functions[0];
+        let rhs:Vec<_>=f.blocks.iter().enumerate().filter(|(_,b)|b.ops.contains(&SourceOp::Read(x))).collect();
+        assert_eq!(rhs.len(),2);
+        assert!(rhs.iter().all(|(i,_)|f.facts.initialized_in[*i].is_none()));
+        assert!(f.facts.invalid_reads.is_empty());
+    }
+    #[test]fn scope_exit_on_break_and_continue(){
+        let src="fn main(){let mut n=0u8;while n<4{let t=1u8;n=n.wrapping_add(t);if n==2{continue;}if n==3{break;}}loop{}}";
+        let r=analyze_source_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let t=r.bindings.iter().find(|b|b.name=="t").unwrap().id;
+        let f=&r.functions[0];
+        let exits=f.blocks.iter().filter(|b|b.ops.contains(&SourceOp::StorageDead(t))).count();
+        assert!(exits>=3);assert!(f.facts.invalid_reads.is_empty());
+    }
+    #[test]fn parameters_and_loop_dataflow(){
+        let src="fn f(x:u8)->u8{let mut y=x;while y<3{y=y.wrapping_add(1);}y} fn main(){let n=f(1);write_reg(PORTD,n);loop{}}";
+        let r=analyze_source_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let x=r.bindings.iter().find(|b|b.function=="f"&&b.name=="x").unwrap().id;
+        let f=r.functions.iter().find(|f|f.function=="f").unwrap();
+        assert!(f.facts.initialized_in[f.entry].as_ref().unwrap().contains(&x));
+        assert!(r.functions.iter().all(|f|f.facts.invalid_reads.is_empty()));
+    }
+    #[test]fn independent_functions_and_unreachable_loop_exit(){
+        let src="fn f(){loop{}gpio_low();} fn main(){f();loop{}}";
+        let r=analyze_source_flow(src,TARGET,CLOCK_HZ).unwrap();
+        assert_eq!(r.functions.len(),2);
+        let f=r.functions.iter().find(|f|f.function=="f").unwrap();
+        assert!(f.facts.initialized_in.iter().any(Option::is_none));
+    }
+    #[test]fn source_flow_does_not_enable_unsupported_language(){
+        assert!(analyze_source_flow("fn main(){let x=1;}",TARGET,CLOCK_HZ).is_err());
+        assert!(analyze_source_flow("fn main(){let x=1u8;let r=&x;}",TARGET,CLOCK_HZ).is_err());
     }
 }
