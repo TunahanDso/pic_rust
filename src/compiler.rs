@@ -11,6 +11,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 mod aggregate;
 mod iterator;
 mod slice;
+mod recursion;
 mod globals;
 mod volatile;
 mod timer0;
@@ -766,7 +767,8 @@ impl Compiler{
 }
 fn signature(f:&ItemFn)->R<Function>{
     let s=&f.sig;
-    if !f.attrs.is_empty() || !matches!(f.vis,syn::Visibility::Inherited) || s.constness.is_some() || s.asyncness.is_some() || s.unsafety.is_some() || s.abi.is_some() || s.variadic.is_some() || !s.generics.params.is_empty() || s.generics.where_clause.is_some() || s.inputs.len()>3{return err("unsupported function signature");}
+    let inline_hint=f.attrs.len()==1&&f.attrs[0].path().is_ident("inline")&&f.attrs[0].parse_args::<syn::Ident>().is_ok_and(|i|i=="never");
+    if (!f.attrs.is_empty()&&!inline_hint) || !matches!(f.vis,syn::Visibility::Inherited) || s.constness.is_some() || s.asyncness.is_some() || s.unsafety.is_some() || s.abi.is_some() || s.variadic.is_some() || !s.generics.params.is_empty() || s.generics.where_clause.is_some() || s.inputs.len()>3{return err("unsupported function signature");}
     let mut params=Vec::new();
     for a in &s.inputs{
         let FnArg::Typed(t)=a else{return err("expected scalar parameter");};
@@ -938,6 +940,10 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             c.bind(p,addr,false,ty.layout(),true,f.ast.sig.inputs[index].span());
         }
         c.return_context=Some(f.returns);
+        if let Some(plan)=recursion::recognize(&f.ast){
+            c.prefix_sum(plan)?;
+            c.return_context=None;c.leave();c.emit(I::Return);continue;
+        }
         let stmts=&f.ast.block.stmts;
         if let Some(ty)=f.returns {
             let Some((last,rest))=stmts.split_last() else{return err("missing scalar tail expression");};
