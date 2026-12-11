@@ -843,7 +843,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             if f.attrs.len()!=1||f.attrs[0].parse_args::<syn::Ident>().map(|x|x!=if timer0{"timer0"}else{"timer2"}).unwrap_or(true){
                 return Err(located("expected one #[interrupt(timer0)] or #[interrupt(timer2)]".into(),f.span()));
             }
-            if handler.is_some()||name=="main"{return err("expected exactly one distinct Timer2 ISR");}
+            if handler.is_some()||name=="main"{return err("expected exactly one distinct ISR");}
             let mut bare=f.clone();bare.attrs.clear();
             let fun=signature(&bare)?;
             if fun.returns.is_some()||!fun.params.is_empty(){return err("ISR must have no arguments or return");}
