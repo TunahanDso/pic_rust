@@ -523,3 +523,40 @@ mod timer0_tests{
     m.ram[0x81]=8;m.ram[11]=4;m.step().unwrap();assert_eq!(m.memory(11)&4,0);
  }
 }
+
+
+#[cfg(test)]
+mod indirect_address_tests{
+    use super::*;
+    #[test]
+    fn fsr_and_irp_select_indirect_data_without_rp_alias(){
+        let mut m=Machine::new("pic16f887",vec![0;8192]).unwrap();
+        m.ram[4]=0x20;
+        m.ram[3]=0x60;
+        m.write_file(0,0x12);
+        assert_eq!(m.ram[0x20],0x12);
+        assert_eq!(m.read_file(0),0x12);
+        m.ram[3]=0xe0;
+        m.write_file(0,0x34);
+        assert_eq!(m.ram[0x120],0x34);
+        assert_eq!(m.read_file(0),0x34);
+        assert_eq!(m.ram[0x20],0x12);
+        m.ram[3]=0;
+        m.ram[4]=0xa0;
+        m.write_file(0,0x56);
+        assert_eq!(m.ram[0xa0],0x56);
+    }
+    #[test]
+    fn indf_self_address_reads_zero_and_ignores_writes(){
+        let mut m=Machine::new("pic16f887",vec![0;8192]).unwrap();
+        for irp in [0,0x80]{
+            for fsr in [0,0x80]{
+                m.ram[3]=irp;m.ram[4]=fsr;
+                let before=m.ram.clone();
+                assert_eq!(m.read_file(0),0);
+                m.write_file(0,0xff);
+                assert_eq!(m.ram,before);
+            }
+        }
+    }
+}
