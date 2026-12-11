@@ -270,3 +270,25 @@ Both frozen sources remain unchanged. Full TRS-CH-001 acceptance and
 frame-overlay tests require CI confirmation; no measured first
 challenge firmware size or stack value is claimed yet. Physical
 silicon and actual UART/ADC validation remain outstanding.
+
+
+### Verified full first-challenge acceptance
+
+Commit e51be6e03a5e2b31a8e04084b5fc0a4b3f64a872 passed RustPIC CI
+workflow 48858390074. The preceding disjoint-frame-only integration
+failed at original.rs line 50 with bank-zero RAM exhaustion (workflow
+48858082900). With checked frame overlay, both frozen source tests and
+all three new frame regressions passed. TRS-CH-001 emitted 1464 native
+14-bit words and used 69 of 80 bank-zero variable slots, excluding
+reserved scratch. Under 25 explicit ADRESH samples, all 25 TXREG lines
+matched the host oracle, with peak hardware stack 2 and 102901 simulated
+cycles. No software call stack was introduced. Frozen first-source blob
+8883f7986635de74448998bd2c13097495e60e19 is unchanged from 5741ec0.
+TRS-CH-002 retained 486 words, 23 foreground variable slots and
+44679 cycles for the separately defined external Timer0 test.
+
+Neither measurement constitutes physical ADC conversion, UART
+transmission or silicon verification. A new evidence export test
+checks that the reduced checksum function contains no native CALL
+and exports first-challenge source, HEX, listing and layout. That
+export requires its own CI confirmation before distributing artifacts.
