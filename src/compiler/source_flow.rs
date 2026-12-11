@@ -40,7 +40,7 @@ impl<'a> Builder<'a>{
         if !edges.contains(&target){edges.push(target);}
     }
     fn op(&mut self,op:Op){self.blocks[self.current].ops.push(op);}
-    fn find(&self,name:&str)->Option<usize>{self.scopes.iter().rev().find_map(|s|s.get(name).copied())}
+    fn find(&self,name:&str)->Option<usize>{self.scopes.iter().rev().find_map(|s|s.get(name).copied()).or_else(||self.catalog.iter().find(|b|b.function==super::globals::GLOBAL_SCOPE&&b.name==name).map(|b|b.id))}
     fn scope_end(&mut self,depth:usize){
         let ids:Vec<_>=self.scopes[depth..].iter().rev().flat_map(|s|s.values().copied()).collect();
         for id in ids{self.op(Op::StorageDead(id));}
@@ -82,6 +82,7 @@ impl<'a> Builder<'a>{
             Expr::Lit(_)=>Ok(()),
             Expr::Path(_)=>self.read_path(e),
             Expr::Paren(p)=>self.value(&p.expr),
+            Expr::Unsafe(b)=>self.value(super::globals::unsafe_tail(b)?),
             Expr::Cast(c)=>self.value(&c.expr),
             Expr::Reference(r)=>self.value(&r.expr),
             Expr::Match(m)=>self.match_flow(m,false),
@@ -176,6 +177,7 @@ impl<'a> Builder<'a>{
                 }
             }
             Expr::Match(m)=>self.match_flow(m,true),
+            Expr::Unsafe(b)=>self.block(&b.block),
             Expr::Block(b)=>self.block(&b.block),
             Expr::If(i)=>{
                 let yes=self.fresh();let no=self.fresh();let join=self.fresh();
@@ -206,7 +208,7 @@ impl<'a> Builder<'a>{
 }
 fn function_flow(name:String,f:&ItemFn,catalog:&[BindingInfo],conservative:bool)->R<SourceFunctionFlow>{
     let mut b=Builder::new(catalog,conservative);
-    let mut initial=BTreeSet::new();
+    let mut initial:BTreeSet<_>=catalog.iter().filter(|b|b.function==super::globals::GLOBAL_SCOPE).map(|b|b.id).collect();
     for p in catalog.iter().filter(|p|p.parameter){
         b.scopes[0].insert(p.name.clone(),p.id);initial.insert(p.id);
     }
@@ -233,11 +235,11 @@ fn report_with_policy(source:&str,bindings:Vec<BindingInfo>,conservative:bool)->
     for item in &ast.items{
         if let Item::Fn(f)=item{
             let name=f.sig.ident.to_string();
-            let catalog:Vec<_>=bindings.iter().filter(|b|b.function==name).cloned().collect();
+            let catalog:Vec<_>=bindings.iter().filter(|b|b.function==name||b.function==super::globals::GLOBAL_SCOPE).cloned().collect();
             functions.push(function_flow(name,f,&catalog,conservative)?);
         }else if let Item::Impl(i)=item{
             for (name,f) in super::methods::lower_impl(i)?{
-                let catalog:Vec<_>=bindings.iter().filter(|b|b.function==name).cloned().collect();
+                let catalog:Vec<_>=bindings.iter().filter(|b|b.function==name||b.function==super::globals::GLOBAL_SCOPE).cloned().collect();
                 functions.push(function_flow(name,&f.ast,&catalog,conservative)?);
             }
         }
