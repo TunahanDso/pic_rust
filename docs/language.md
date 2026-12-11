@@ -448,3 +448,38 @@ workflows at 1eb53e6a18333c302175a1d9a910cb62783ab30b. The current candidate
 requires separate CI and neither frozen Gemini benchmark is accepted.
 Next: validate this ABI, add inherent methods and receiver resolution with
 source CFG integration, then early returns and hardware runtime.
+
+
+## CEP-08C1 — inherent record methods (candidate)
+
+Private non-generic inherent impl blocks on declared records support
+methods with &self or &mut self receivers and up to two additional
+parameters under the existing three-argument ABI limit. Methods may
+return supported scalars or unit. Receiver methods are lowered to
+internal functions with nominal Record::method keys, preserving source
+spans and original self binding identity. The compiler resolves calls
+on named local record owners, implicitly borrows the receiver, and
+uses the same checked reference argument ABI and native field accesses
+as explicit &Record / &mut Record calls. Method declarations are
+collected before body lowering, independent of source order. Source
+CFG inspection includes method bodies and receiver parameter bindings.
+Existing scalar wrapping methods and array len remain separate.
+
+The receiver borrow is conservatively active during subsequent argument
+evaluation: Rust's two-phase borrow behavior is not implemented.
+No method calls through existing reference parameters, receiver
+reborrowing, by-value self, associated functions, UFCS, Self aliases,
+explicit lifetimes, trait impls, generic impls or early returns yet.
+Unknown records/methods, duplicate method definitions and incompatible
+receiver mutability are rejected. Static RAM and hardware call-depth
+budgets remain enforced.
+
+Seven test definitions cover receiver writes, nominal resolution,
+forward impl order, unit/bool/wide returns, source inspection,
+alias/move rejection, all classic devices and the adapted controller
+state sequence through ctrl.step(now). These remain candidate tests
+until exact-commit CI passes. CEP-OWN-03A passed all four CI workflows
+at dea418bfee8de22dc183e803a8a1e6517e3cf293. Neither frozen original
+Gemini acceptance source is supported in full. Next: early return and
+checked byte arithmetic, then static/global storage and Timer0/volatile
+runtime integration.
