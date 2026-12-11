@@ -406,6 +406,7 @@ impl Compiler{
     fn expr(&mut self,e:&Expr)->R<()>{self.expr_inner(e).map_err(|error|located(error,e.span()))}
     fn lookup_table(&mut self,index:&syn::ExprIndex)->R<()> {
         if self.memory.leaf{return err("ISR leaf cannot index arrays or tables");}
+        if let Expr::Field(f)=&*index.expr{return self.record_array_access(f,&index.index,Scalar::Byte,None,false)}
         let name=ident(&index.expr)?;
         if let Ok(v)=self.var(&name){return self.array_access(v,&index.index,None)}
         let table=self.tables.get(&name).cloned().ok_or("expected a constant byte table")?;
@@ -663,6 +664,12 @@ impl Compiler{
             Expr::Assign(a)=>{
                 if let Expr::Unary(u)=&*a.left{if matches!(u.op,syn::UnOp::Deref(_)){return self.deref_write(&u.expr,&a.right,a.left.span())}}
                 if let Expr::Index(i)=&*a.left{
+                    if let Expr::Field(f)=&*i.expr{
+                        let (_,_,_,_,t)=self.record_array(f)?;
+                        let saved=self.next;let temp=self.next;for _ in 0..t.width(){self.alloc()?;}
+                        match t{Scalar::Wide(w)=>self.wide_value(&a.right,temp,w)?,Scalar::Byte=>{self.expr(&a.right)?;self.emit(I::Movwf(temp));},_=>return err("unsupported array element")}
+                        self.record_array_access(f,&i.index,t,Some(temp),true)?;self.next=saved;return Ok(())
+                    }
                     let v=self.var(&ident(&i.expr)?)?;if !v.mutable{return err("array is immutable")}
                     if let Layout::WideArray(_,w)=v.layout{let saved=self.next;let temp=self.wide_alloc(w)?;self.wide_value(&a.right,temp,w)?;self.wide_array_access(v,&i.index,temp,true)?;self.next=saved;return Ok(())}
                     self.expr(&a.right)?;let temp=self.alloc()?;self.emit(I::Movwf(temp));
@@ -671,6 +678,7 @@ impl Compiler{
                 if let Expr::Field(e)=&*a.left{let (v,offset,i,field)=self.record_field(e)?;if !self.record_writable(&v){return err("record is immutable or shared reference")}
                     let ty=match field{
                         FieldType::Scalar(t)=>t,
+                        FieldType::Array(_,_)=>return err("whole record array field assignment unsupported"),
                         FieldType::Enum(def)=>{
                             let saved=self.next;let temp=self.next;for _ in 0..def.width(){self.alloc()?;}
                             self.enum_value(&a.right,&def,temp)?;
@@ -821,7 +829,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             let syn::Fields::Named(fields)=&st.fields else{return err("expected named byte fields")};
             if fields.named.is_empty()||fields.named.len()>64{return err("expected 1..64 fields")}
             let mut names=Vec::new();
-            for field in &fields.named{let n=field.ident.as_ref().unwrap().to_string();let ty=if let Some(t)=Scalar::from_type(&field.ty){FieldType::Scalar(t)}else if let Type::Path(p)=&field.ty{let name=p.path.get_ident().filter(|_|p.qself.is_none()).ok_or("expected scalar or Copy enum field")?;FieldType::Enum(c.enums.get(&name.to_string()).ok_or("expected scalar or Copy enum field")?.clone())}else{return err("expected scalar or Copy enum field")};if !field.attrs.is_empty()||!matches!(field.vis,syn::Visibility::Inherited)||names.iter().any(|(name,_)|name==&n){return err("expected distinct private scalar fields")}names.push((n,ty));}
+            for field in &fields.named{let n=field.ident.as_ref().unwrap().to_string();let ty=if let Some(t)=Scalar::from_type(&field.ty){FieldType::Scalar(t)}else if let Type::Array(a)=&field.ty{let t=Scalar::from_type(&a.elem).filter(|t|*t!=Scalar::Bool).ok_or("record array requires integer elements")?;let n=number(&a.len)?;if n==0||n>64/u16::from(t.width()){return err("record array exceeds 64 byte layout budget")}FieldType::Array(n as u8,t)}else if let Type::Path(p)=&field.ty{let name=p.path.get_ident().filter(|_|p.qself.is_none()).ok_or("expected scalar or Copy enum field")?;FieldType::Enum(c.enums.get(&name.to_string()).ok_or("expected scalar or Copy enum field")?.clone())}else{return err("expected scalar or Copy enum field")};if !field.attrs.is_empty()||!matches!(field.vis,syn::Visibility::Inherited)||names.iter().any(|(name,_)|name==&n){return err("expected distinct private scalar fields")}names.push((n,ty));}
             if names.iter().map(|(_,t)|usize::from(t.width())).sum::<usize>()>64{return err("record exceeds 64 byte layout budget")}
             if c.enums.contains_key(&st.ident.to_string())||c.records.insert(st.ident.to_string(),names).is_some(){return err("duplicate record type")}continue;
         }
