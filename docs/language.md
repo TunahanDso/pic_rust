@@ -844,3 +844,31 @@ with all 256 runtime u8 depths and maximum simulated hardware return
 stack depth one. This is a structural reduction, not arbitrary
 recursive call support. CEP-08E5A and CEP-08E5B need their own
 exact-commit CI confirmation. Both frozen fixtures remain unchanged.
+
+
+## CEP-08E6A — unit records and freestanding MMIO prerequisites (candidate)
+
+Private unit structs (struct Sink;) have nominal ownership identity
+but occupy zero object bytes. The existing private record reference
+ABI passes a one-byte non-dereferenced sentinel for unit receivers.
+Borrow and move checks continue to use source binding identities.
+No raw pointer/address identity, unit struct fields or tuple structs
+are introduced. Inferred fixed repeat arrays are admitted when the
+element type is already known as a supported integer and the existing
+64-byte layout limit is respected. Unconstrained integer fallback is
+still rejected. Exact core::ptr::{read_volatile,write_volatile} call
+paths now work without imports, preserving unsafe, supported address,
+pointer mutability and interrupt restrictions. Other qualified paths
+remain unsupported.
+
+Six candidate tests cover zero object storage, nominal identity and
+ownership, inferred [filtered;12]-style repeats, qualified MMIO with
+independent GPIO output assertion, classic profiles, and a combined
+four-argument process harness with the original checksum and a small
+filter. The full MovingAvg + formatting process is not yet supported
+or measured; frame pressure may require additional work. Both
+CEP-08E5A (4305ec1) and CEP-08E5B (f1552d9) passed all four CI
+workflows. No frozen source is changed. Next: validate the exact
+core::fmt::Write sink contract, lower supported literal formatting
+and byte iteration, and separately verify TXREG writes versus actual
+configured UART transmission. No physical hardware claim.
