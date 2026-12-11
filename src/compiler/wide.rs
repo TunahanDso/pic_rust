@@ -107,7 +107,7 @@ impl Compiler{
                     for i in 1..bytes(w){self.emit(I::Clrf(to+i));}Ok(())
                 }
             }
-            Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>{let addr=self.deref_read(&u.expr,Scalar::Wide(w),e.span())?;self.wide_copy(addr,to,w);Ok(())},
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>{self.deref_read(&u.expr,Scalar::Wide(w),e.span(),Some(to))},
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{
                 self.wide_value(&u.expr,to,w)?;
                 for i in 0..bytes(w){self.emit(I::Byte(O::Comf,to+i,Dest::F));}Ok(())
