@@ -169,3 +169,23 @@ checks are preserved. All four volatile-MMIO workflows passed at
 38d81425e9fe415e0ca17d1f36a2290b29de62db. The new exact-source acceptance
 candidate and corrected suite must pass their own CI before either is
 reported as successful. No frozen fixture content was altered.
+
+
+### CEP-08D3A — ISR RAM pressure correction
+
+The exact-source acceptance candidate at d053aba failed the compiler
+workflow 48833685264, with bank-zero variable RAM exhaustion at line 60,
+column 22 (TICK_COUNT.wrapping_add(1)). The seven-byte ISR variable region
+must coexist with its immutable INTCON snapshot, the assignment staging
+area, and expression temporaries. No ISR RAM reservation was relaxed.
+The compiler now recognizes a correctly typed literal unit increment
+for wide integers, evaluates the receiver into the existing result
+destination, and propagates zero across its little-endian bytes with
+native INCF and conditional branches. The ordinary wrapping arithmetic
+path remains for non-unit operands. Type checks and source fixture remain
+unchanged. Differential tests cover u16/u32/usize boundaries and verify
+reduced foreground frame pressure. CI now emits actual code size,
+foreground bank-zero slot count and PORTB transitions from the original
+source test with explicitly configured external Timer0 stimulus.
+This is a correction candidate, not evidence of successful execution
+until the exact workflow passes. Physical validation remains outstanding.
