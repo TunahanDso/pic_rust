@@ -174,3 +174,31 @@ Extends the initial typed bool expression slice to typed function signatures, ar
 ## CEP-07C — bounded scalar type inference (development branch)
 
 Introduces a non-emitting initializer-local scalar evidence pass in `src/compiler/inference.rs`, connected to native local declaration lowering. Supports known u8/bool expressions and rejects unanchored integer fallback rather than silently treating Rust i32 as u8. Existing explicitly typed lowering remains unchanged. Five new test definitions include explicit/inferred HEX equivalence across PORTD profiles, native simulator behavior, negative cases and nine-profile compilation. This is not whole-function constraint solving or general typed MIR. Next: typed places and CFG with stable binding identity, then dataflow analysis; avoid exposing references before ownership/loan rules are validated. Exact-commit CI and physical acceptance pending.
+
+
+## CEP-07D1 — binding identities and symbolic native flow (candidate)
+
+Adds an inspection API, `rustpic::analyze_control_flow(source, target, clock_hz)`,
+using the same compiler validation and encoding path as normal builds. The
+binding catalog records distinct deterministic IDs per compilation, lexical
+scope end, source location, owning function, parameter/mutability status,
+typed layout and bank-zero storage address. Reused storage does not imply
+identical source binding identity. A symbolic instruction CFG partitions
+pre-relocation instructions into blocks and records skip, jump, call,
+continuation and fallthrough edges. ISR entry is recorded separately; direct
+PCL/possible indirect PCL writes terminate the known static edges.
+
+This is NOT source-level MIR or a sound lifetime/ownership analysis. Symbolic
+instruction indices are not relocated device PCs. Lexical storage endpoints
+are not path-sensitive liveness, calls use an abstract continuation, dynamic
+targets and asynchronous interrupt edges are not resolved, and sleep/wake
+timing is not modeled. Raw register operations remain outside memory safety
+guarantees. Ordinary code generation is unchanged by design. Seven new test
+definitions exercise graph shape, dynamic exit, reused storage, lexical
+shadowing, parameter types, invalid input and nine device profiles; exact
+commit CI is required.
+
+Next CEP-07D2: independent source-level typed places and explicit statement
+operations; then structured source CFG, scope-exit edges, short-circuit
+expression paths, forward initialization/move dataflow and backward
+liveness. Only then enable restricted references with conflict checks.
