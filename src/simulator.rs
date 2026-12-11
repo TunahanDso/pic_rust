@@ -591,3 +591,46 @@ mod frozen_controller_runtime{
         println!("TRS-CH-002 exact source: target={} words={} foreground_bank_zero_slots={} cycles={} PORTB_transitions={:?}",b.target,b.words,b.bank_zero_slots,m.cycles,seen);
     }
 }
+
+
+#[cfg(test)]
+mod frozen_filter_runtime{
+    use super::*;
+    #[test]
+    fn original_filter_with_explicit_adresh_fixture(){
+        let source=include_str!("../tests/fixtures/gemini_challenge/original.rs");
+        let b=crate::build(source,crate::TARGET,crate::CLOCK_HZ).unwrap();
+        let mut m=Machine::from_build(&b).unwrap();
+        let samples:Vec<u8>=[15,255,0].into_iter().chain([255;8]).chain([0,1,7,8,9,10,11,12,13,14,15,128,254,0]).collect();
+        let mut ring=[0u16;8];let mut idx=0;let mut peak=0;let mut lines=Vec::new();
+        // External stimulus is applied to the ADC result register, not a
+        // simulated ADC conversion initiated by the source.
+        m.ram[0x1e]=samples[0];
+        let mut out=Vec::new();let mut input_index=0;let mut reads=0;
+        for _ in 0..2000000{
+            let word=m.program[m.pc as usize];let bank0=m.memory(3)&0x60==0;
+            if word==0x081e&&bank0{reads+=1;}
+            let tx=word==0x0099&&bank0;
+            let byte=m.w;
+            m.step().unwrap();peak=peak.max(m.stack.len());
+            if tx{
+                out.push(byte);
+                if byte==b'\n'{
+                    let raw=samples[input_index];
+                    ring[idx]=u16::from(raw);idx=(idx+1)%8;
+                    let filtered=(ring.iter().map(|&v|u32::from(v)).sum::<u32>()/8)as u16;
+                    let chk=u32::from(filtered)*u32::from((raw&15).min(12));
+                    let expected=format!("Val: {}, Chk: {:#010X}\n",filtered,chk);
+                    assert_eq!(out,expected.as_bytes(),"sample {input_index}, raw={raw}");
+                    lines.push(String::from_utf8(out.clone()).unwrap());
+                    out.clear();input_index+=1;
+                    assert_eq!(reads,input_index);
+                    if input_index==samples.len(){break}
+                    m.ram[0x1e]=samples[input_index];
+                }
+            }
+        }
+        assert_eq!(input_index,samples.len());assert!(peak<=2);assert!(m.uart_tx_events().is_empty());
+        println!("TRS-CH-001 exact source: target={} words={} bank_zero_slots={} peak_hardware_stack={} cycles={} samples={} TXREG_lines={:?}",b.target,b.words,b.bank_zero_slots,peak,m.cycles,samples.len(),lines);
+    }
+}
