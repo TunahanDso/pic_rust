@@ -6,9 +6,9 @@ impl FieldType{
     pub(super) fn width(&self)->u8{match self{Self::Scalar(t)=>t.width(),Self::Enum(e)=>e.width()}}
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub(super) enum Layout { Byte, Bool, Wide(u8), Array(u8), WideArray(u8,u8), Record(String,Vec<(String,FieldType)>), Reference(reference::Loan), ReferenceParam(Scalar,bool), Enum(enumeration::EnumDef) }
+pub(super) enum Layout { Byte, Bool, Wide(u8), Array(u8), WideArray(u8,u8), Record(String,Vec<(String,FieldType)>), Reference(reference::Loan), ReferenceParam(Scalar,bool), RecordReference(String,bool), Enum(enumeration::EnumDef) }
 impl Layout{
- pub(super) fn width(&self)->u8{match self{Self::Enum(e)=>e.width(),Self::Reference(_)=>0,Self::ReferenceParam(_,_)=>1,Self::Byte|Self::Bool=>1,Self::Wide(w)=>wide::bytes(*w),Self::Array(n)=>*n,Self::WideArray(n,w)=>n*wide::bytes(*w),Self::Record(_,fields)=>fields.iter().map(|(_,t)|t.width()).sum()}}
+ pub(super) fn width(&self)->u8{match self{Self::Enum(e)=>e.width(),Self::Reference(_)=>0,Self::ReferenceParam(_,_)|Self::RecordReference(_,_)=>1,Self::Byte|Self::Bool=>1,Self::Wide(w)=>wide::bytes(*w),Self::Array(n)=>*n,Self::WideArray(n,w)=>n*wide::bytes(*w),Self::Record(_,fields)=>fields.iter().map(|(_,t)|t.width()).sum()}}
 }
 impl Compiler{
  pub(super) fn local_layout(&self,ty:&Type)->R<Layout>{
@@ -74,7 +74,12 @@ impl Compiler{
  }
  pub(super) fn record_field(&self,e:&syn::ExprField)->R<(Var,u8,u8,FieldType)>{
     let v=self.var(&ident(&e.base)?)?;
-    let (Layout::Record(_,fields),syn::Member::Named(name))=(&v.layout,&e.member) else{return err("expected named record field")};
+    let syn::Member::Named(name)=&e.member else{return err("expected named record field")};
+    let fields=match &v.layout{
+        Layout::Record(_,fields)=>fields,
+        Layout::RecordReference(n,_)=>self.records.get(n).ok_or("unknown record reference type")?,
+        _=>return err("expected named record field"),
+    };
     let index=fields.iter().position(|(n,_)|*n==name.to_string()).ok_or("unknown field")?;
     let offset=fields[..index].iter().map(|(_,t)|t.width()).sum();let ty=fields[index].1.clone();
     Ok((v,offset,index as u8,ty))
@@ -83,6 +88,32 @@ impl Compiler{
     let (v,offset,index,ty)=self.record_field(e)?;
     let FieldType::Scalar(ty)=ty else{return err("expected scalar record field")};
     Ok((v,offset,index,ty))
+ }
+ // A record reference parameter contains a bank-zero address, not the record.
+ pub(super) fn record_writable(&self,v:&Var)->bool{
+    match &v.layout{Layout::RecordReference(_,m)=>*m,_=>v.mutable}
+ }
+ pub(super) fn record_read_byte(&mut self,v:&Var,offset:u8){
+    if matches!(&v.layout,Layout::RecordReference(_, _)){
+        self.select_indirect(v.addr,offset);self.emit(I::Byte(O::Movf,0,Dest::W));
+    }else{self.emit(I::Byte(O::Movf,v.addr+offset,Dest::W));}
+ }
+ pub(super) fn record_load(&mut self,v:&Var,offset:u8,to:u8,bytes:u8){
+    for i in 0..bytes{self.record_read_byte(v,offset+i);self.emit(I::Movwf(to+i));}
+ }
+ pub(super) fn record_store(&mut self,v:&Var,offset:u8,from:u8,bytes:u8){
+    for i in 0..bytes{
+        if matches!(&v.layout,Layout::RecordReference(_, _)){
+            self.select_indirect(v.addr,offset+i);self.emit(I::Byte(O::Movf,from+i,Dest::W));self.emit(I::Movwf(0));
+        }else{self.emit(I::Byte(O::Movf,from+i,Dest::W));self.emit(I::Movwf(v.addr+offset+i));}
+    }
+ }
+ pub(super) fn record_store_w(&mut self,v:&Var,offset:u8)->R<()>{
+    if matches!(&v.layout,Layout::RecordReference(_, _)){
+        let saved=self.next;let temp=self.alloc()?;self.emit(I::Movwf(temp));
+        self.record_store(v,offset,temp,1);self.next=saved;
+    }else{self.emit(I::Movwf(v.addr+offset));}
+    Ok(())
  }
  pub(super) fn wide_array_access(&mut self,var:Var,index:&Expr,buffer:u8,store:bool)->R<()>{
     let Layout::WideArray(len,w)=var.layout else{return err("expected wide array")};
