@@ -46,15 +46,17 @@ impl Scalar {
         else{None}
     }
 }
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Parameter{Value(Scalar),Reference(Scalar,bool)}
+#[derive(Clone,Debug,PartialEq,Eq)]
+enum Parameter{Value(Scalar),Reference(Scalar,bool),RecordReference(String,bool)}
 impl Parameter{
-    fn width(self)->u8{match self{Self::Value(t)=>t.width(),Self::Reference(_,_)=>1}}
-    fn layout(self)->Layout{match self{Self::Value(t)=>t.layout(),Self::Reference(t,m)=>Layout::ReferenceParam(t,m)}}
+    fn width(&self)->u8{match self{Self::Value(t)=>t.width(),Self::Reference(_,_)|Self::RecordReference(_,_)=>1}}
+    fn layout(&self)->Layout{match self{Self::Value(t)=>t.layout(),Self::Reference(t,m)=>Layout::ReferenceParam(*t,*m),Self::RecordReference(n,m)=>Layout::RecordReference(n.clone(),*m)}}
     fn from_type(t:&Type)->Option<Self>{
         if let Type::Reference(r)=t{
             if r.lifetime.is_some(){return None}
-            return Scalar::from_type(&r.elem).map(|ty|Self::Reference(ty,r.mutability.is_some()))
+            if let Some(ty)=Scalar::from_type(&r.elem){return Some(Self::Reference(ty,r.mutability.is_some()))}
+            if let Type::Path(p)=&*r.elem{if p.qself.is_none(){return p.path.get_ident().map(|n|Self::RecordReference(n.to_string(),r.mutability.is_some()))}}
+            return None
         }
         Scalar::from_type(t).map(Self::Value)
     }
@@ -70,7 +72,7 @@ struct Compiler {
     accesses:Vec<place::PlaceAccess>,
     has_record_moves:bool,
     loan_error:Option<String>,
-    call_loans:Vec<reference::Loan>,
+    call_loans:Vec<reference::CallLoan>,
     enums:BTreeMap<String,enumeration::EnumDef>,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
@@ -298,14 +300,14 @@ impl Compiler{
         self.depth=0;
         let loan_base=self.call_loans.len();
         if arg_bytes<=1 {
-            if let Some(a)=c.args.first(){match f.params[0].1{Parameter::Value(t)=>self.scalar_value(a,t)?,Parameter::Reference(t,m)=>self.reference_argument(a,t,m)?,}}
+            if let Some(a)=c.args.first(){match &f.params[0].1{Parameter::Value(t)=>self.scalar_value(a,*t)?,Parameter::Reference(t,m)=>self.reference_argument(a,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(a,n,*m)?,}}
         }else{
             // Caller-owned temporaries survive nested calls while later arguments evaluate.
             let base=self.next;
             for (arg,(_,ty)) in c.args.iter().zip(&f.params) {
-                match *ty{
-                    Parameter::Value(Scalar::Wide(w))=>{let slot=self.wide_alloc(w)?;self.wide_value(arg,slot,w)?;}
-                    other=>{match other{Parameter::Value(t)=>self.scalar_value(arg,t)?,Parameter::Reference(t,m)=>self.reference_argument(arg,t,m)?,}let slot=self.alloc()?;self.emit(I::Movwf(slot));}
+                match ty{
+                    Parameter::Value(Scalar::Wide(w))=>{let slot=self.wide_alloc(*w)?;self.wide_value(arg,slot,*w)?;}
+                    other=>{match other{Parameter::Value(t)=>self.scalar_value(arg,*t)?,Parameter::Reference(t,m)=>self.reference_argument(arg,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(arg,n,*m)?,}let slot=self.alloc()?;self.emit(I::Movwf(slot));}
                 }
             }
             for index in 0..arg_bytes {
@@ -353,7 +355,7 @@ impl Compiler{
         self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
             layout:flow::BindingLayout::from(&layout),mutable,parameter,line:p.line,column:p.column+1,
             bank_zero_address:addr,storage_begin:self.code.len(),lexical_end:None});
-        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,Layout::Wide(w)=>wide::wide_place(*w),Layout::Reference(_)|Layout::ReferenceParam(_,_)=>PlaceType::Reference,_=>PlaceType::Aggregate};
+        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,Layout::Wide(w)=>wide::wide_place(*w),Layout::Reference(_)|Layout::ReferenceParam(_,_)|Layout::RecordReference(_,_)=>PlaceType::Reference,_=>PlaceType::Aggregate};
         self.observe(id,Projection::Whole,ty,AccessKind::Initialize,span);
         self.scopes.last_mut().unwrap().insert(name,Var{addr,mutable,layout,binding_id:id});
     }
@@ -405,7 +407,7 @@ impl Compiler{
     }
     fn expr_inner(&mut self,e:&Expr)->R<()>{
         match e {
-            Expr::Field(e)=>{let (v,offset,i,ty)=self.field(e)?;if ty!=Scalar::Byte{return err("expected u8 record field")}self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr+offset,Dest::W));Ok(())}
+            Expr::Field(e)=>{let (v,offset,i,ty)=self.field(e)?;if ty!=Scalar::Byte{return err("expected u8 record field")}self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::CopyRead,e.span());self.record_read_byte(&v,offset);Ok(())}
             Expr::Index(index)=>self.lookup_table(index),
             Expr::Match(m)=>self.enum_match(m,enumeration::MatchResult::Byte),
             Expr::Cast(c)=>self.wide_cast_byte(c),
@@ -484,7 +486,7 @@ impl Compiler{
             BoolExpr::Literal(v)=>self.byte(if *v{1}else{0}),
             BoolExpr::Deref(u)=>{self.deref_read(&u.expr,Scalar::Bool,u.span(),None)},
             BoolExpr::Load(v,span)=>{self.observe(v.binding_id,Projection::Whole,PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
-            BoolExpr::Field(v,offset,i,span)=>{self.observe(v.binding_id,Projection::Field(*i),PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr+*offset,Dest::W));Ok(())},
+            BoolExpr::Field(v,offset,i,span)=>{self.observe(v.binding_id,Projection::Field(*i),PlaceType::Bool,AccessKind::CopyRead,*span);self.record_read_byte(v,*offset);Ok(())},
             BoolExpr::Call(c)=>self.user_call(c,Some(Scalar::Bool)),
             BoolExpr::Not(inner)=>{self.emit_bool(inner)?;self.emit(I::Literal(L::Xorlw,1));Ok(())}
             BoolExpr::And(left,right)|BoolExpr::Or(left,right)=>{
@@ -579,7 +581,7 @@ impl Compiler{
                         _=>if let Some(w)=self.wide_hint(&init.expr){Layout::Wide(w)}else{self.infer_local(&init.expr)?.layout()},
                     }},
                 };
-                if matches!(layout,Layout::Reference(_)|Layout::ReferenceParam(_, _)){return err("reference copying, moving or reassignment unsupported")}
+                if matches!(layout,Layout::Reference(_)|Layout::ReferenceParam(_, _)|Layout::RecordReference(_, _)){return err("reference copying, moving or reassignment unsupported")}
                 if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
                 let Pat::Ident(p)=p else{return err("expected simple local binding");};
                 if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
@@ -603,18 +605,18 @@ impl Compiler{
                     self.expr(&a.right)?;let temp=self.alloc()?;self.emit(I::Movwf(temp));
                     self.array_access(v,&i.index,Some(temp))?;self.next=temp;return Ok(())
                 }
-                if let Expr::Field(e)=&*a.left{let (v,offset,i,field)=self.record_field(e)?;if !v.mutable{return err("record is immutable")}
+                if let Expr::Field(e)=&*a.left{let (v,offset,i,field)=self.record_field(e)?;if !self.record_writable(&v){return err("record is immutable or shared reference")}
                     let ty=match field{
                         FieldType::Scalar(t)=>t,
                         FieldType::Enum(def)=>{
                             let saved=self.next;let temp=self.next;for _ in 0..def.width(){self.alloc()?;}
                             self.enum_value(&a.right,&def,temp)?;
                             self.observe(v.binding_id,Projection::Field(i),PlaceType::Aggregate,AccessKind::Write,e.span());
-                            for j in 0..def.width(){self.emit(I::Byte(O::Movf,temp+j,Dest::W));self.emit(I::Movwf(v.addr+offset+j));}
+                            self.record_store(&v,offset,temp,def.width());
                             self.next=saved;return Ok(())
                         }
                     };
-                    let kind=match ty{Scalar::Wide(w)=>{let saved=self.next;let temp=self.wide_alloc(w)?;self.wide_value(&a.right,temp,w)?;self.wide_copy(temp,v.addr+offset,w);self.next=saved;wide::wide_place(w)},_=>{self.scalar_value(&a.right,ty)?;self.emit(I::Movwf(v.addr+offset));if ty==Scalar::Bool{PlaceType::Bool}else{PlaceType::U8}}};
+                    let kind=match ty{Scalar::Wide(w)=>{let saved=self.next;let temp=self.wide_alloc(w)?;self.wide_value(&a.right,temp,w)?;self.record_store(&v,offset,temp,wide::bytes(w));self.next=saved;wide::wide_place(w)},_=>{self.scalar_value(&a.right,ty)?;self.record_store_w(&v,offset)?;if ty==Scalar::Bool{PlaceType::Bool}else{PlaceType::U8}}};
                     self.observe(v.binding_id,Projection::Field(i),kind,AccessKind::Write,e.span());return Ok(())}
                 let v=self.var(&ident(&a.left)?)?;
                 if !v.mutable{return err("assignment to immutable variable");}
@@ -801,6 +803,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         interrupt_name=Some(leaf.current.clone());
         c.code=leaf.code;c.bindings=leaf.bindings;c.accesses=leaf.accesses;c.timer2_isr=true;
     }
+    for f in c.functions.values(){for (_,p) in &f.params{if let Parameter::RecordReference(n,_)=p{if !c.records.contains_key(n){return err("unknown record reference parameter type")}}}}
     let main=c.functions.remove("main").ok_or("missing fn main()")?;
     if !main.params.is_empty() || main.returns.is_some(){return err("main must have no arguments or return");}
     let main_entry=c.pos();
