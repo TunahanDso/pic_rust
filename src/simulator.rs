@@ -176,15 +176,22 @@ impl Machine {
  }
  pub fn interrupt_active(&self)->bool{self.interrupt_active}
  fn file_addr(&self,f:u16)->u16{(((self.ram[3]>>5)&3)as u16)*128+(f&127)}
+ // INDF is not storage: it addresses FSR plus the STATUS.IRP bit.
+ fn effective_file(&self,f:u16)->Option<u16>{
+    if f&127!=0{return Some(self.file_addr(f))}
+    let a=u16::from(self.ram[4])|((u16::from(self.ram[3])&0x80)<<1);
+    if a&127==0{None}else{Some(a)}
+ }
  fn read_file(&mut self,f:u16)->u8{
-    let address=self.file_addr(f);
+    let Some(address)=self.effective_file(f)else{return 0};
     if self.device.id=="pic16f887"&&self.canonical(address as usize)==0x1a{
         let byte=self.uart_rx.read();self.sync_uart_rx();return byte
     }
     self.memory(address)
  }
  fn write_file(&mut self,f:u16,v:u8){
-  let a=self.canonical(self.file_addr(f)as usize);
+  let Some(address)=self.effective_file(f)else{return};
+  let a=self.canonical(address as usize);
   if a==0x1a&&self.device.id=="pic16f887"{return} // RCREG is read-only.
   if a==2{self.pc=((self.ram[10]as u16&31)<<8)|v as u16;self.cycles+=1;}
   else {let old=self.ram[a];self.ram[a]=v;self.adc_control_write(a,old,v);self.uart_write(a,old,v);if self.device.id=="pic16f887"{if a==1{self.timer0_inhibit=3;if self.ram[0x81]&8==0{self.timer0_phase=0;}}if a==0x81{self.timer0_phase=0;}}if a==0x11||a==0x12{self.prescale_phase=0;self.timer_post=0;}if a==0x0e||a==0x0f{self.timer1_phase=0;}}
@@ -304,13 +311,16 @@ impl Machine {
   let after=self.memory(self.device.gpio_port());if before!=after{self.gpio_events.push((self.cycles,after));if self.gpio_events.len()>512{self.gpio_events.drain(..256);}}
   self.sample_signals();Ok(())
  }
- /// Limited Timer2 interrupt arbitration at instruction boundaries, F887 only.
+ /// Timer0/Timer2 arbitration at instruction boundaries, F887 only.
+ fn timer0_pending(&self)->bool{
+    self.device.id=="pic16f887"&&!self.interrupt_active&&self.ram[11]&0xa4==0xa4
+ }
  fn timer2_pending(&self)->bool{
     self.device.id=="pic16f887"&&!self.interrupt_active&&self.ram[11]&0xc0==0xc0&&self.ram[0x8c]&self.ram[0x0c]&2!=0
  }
  pub fn step(&mut self)->Result<(),String>{
     if let Some(e)=&self.halted{return Err(e.clone());}
-    let r=(||{if self.timer2_pending(){self.inject_interrupt()?;}self.execute()})();
+    let r=(||{if self.timer0_pending()||self.timer2_pending(){self.inject_interrupt()?;}self.execute()})();
     if let Err(e)=&r{self.halted=Some(e.clone());}r
  }
  pub fn run(&mut self,budget:usize)->Result<usize,String>{
@@ -515,4 +525,191 @@ mod timer0_tests{
     let mut m=Machine::new("pic16f887",vec![0x110b,0]).unwrap();
     m.ram[0x81]=8;m.ram[11]=4;m.step().unwrap();assert_eq!(m.memory(11)&4,0);
  }
+}
+
+
+#[cfg(test)]
+mod indirect_address_tests{
+    use super::*;
+    #[test]
+    fn fsr_and_irp_select_indirect_data_without_rp_alias(){
+        let mut m=Machine::new("pic16f887",vec![0;8192]).unwrap();
+        m.ram[4]=0x20;
+        m.ram[3]=0x60;
+        m.write_file(0,0x12);
+        assert_eq!(m.ram[0x20],0x12);
+        assert_eq!(m.read_file(0),0x12);
+        m.ram[3]=0xe0;
+        m.write_file(0,0x34);
+        assert_eq!(m.ram[0x120],0x34);
+        assert_eq!(m.read_file(0),0x34);
+        assert_eq!(m.ram[0x20],0x12);
+        m.ram[3]=0;
+        m.ram[4]=0xa0;
+        m.write_file(0,0x56);
+        assert_eq!(m.ram[0xa0],0x56);
+    }
+    #[test]
+    fn indf_self_address_reads_zero_and_ignores_writes(){
+        let mut m=Machine::new("pic16f887",vec![0;8192]).unwrap();
+        for irp in [0,0x80]{
+            for fsr in [0,0x80]{
+                m.ram[3]=irp;m.ram[4]=fsr;
+                let before=m.ram.clone();
+                assert_eq!(m.read_file(0),0);
+                m.write_file(0,0xff);
+                assert_eq!(m.ram,before);
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod frozen_controller_runtime{
+    use super::*;
+    #[test]
+    fn original_controller_with_explicit_external_timer0_fixture(){
+        let source=include_str!("../tests/fixtures/gemini_challenge/controller.rs");
+        let b=crate::build(source,crate::TARGET,crate::CLOCK_HZ).unwrap();
+        let mut m=Machine::from_build(&b).unwrap();
+        m.run(3000).unwrap();
+        assert_eq!(m.memory(11)&0xa0,0);
+        assert_eq!(m.latch(6),0);
+        // External simulator fixture, NOT instructions in the frozen source:
+        // configure internal clock, prescaler to WDT, reset TMR0, enable GIE/T0IE.
+        m.ram[0x81]=(m.ram[0x81]&!0x20)|8;
+        m.ram[1]=0;m.timer0_phase=0;m.timer0_inhibit=0;
+        m.ram[11]=0xa0;
+        let expected=[15,35,70,120,180,225,255,225,180,120,70,35,15,0];
+        let mut seen=Vec::new();let mut last=0;
+        for _ in 0..100000{
+            m.step().unwrap();let out=m.latch(6);
+            if out!=last{seen.push(out);last=out;if seen.len()==expected.len(){break}}
+        }
+        assert_eq!(seen.as_slice(),&expected);
+        println!("TRS-CH-002 exact source: target={} words={} foreground_bank_zero_slots={} cycles={} PORTB_transitions={:?}",b.target,b.words,b.bank_zero_slots,m.cycles,seen);
+    }
+}
+
+
+#[cfg(test)]
+mod frozen_filter_runtime{
+    use super::*;
+    #[test]
+    fn original_filter_with_explicit_adresh_fixture(){
+        let source=include_str!("../tests/fixtures/gemini_challenge/original.rs");
+        let b=crate::build(source,crate::TARGET,crate::CLOCK_HZ).unwrap();
+        let mut m=Machine::from_build(&b).unwrap();
+        let samples:Vec<u8>=[15,255,0].into_iter().chain([255;8]).chain([0,1,7,8,9,10,11,12,13,14,15,128,254,0]).collect();
+        let mut ring=[0u16;8];let mut idx=0;let mut peak=0;let mut lines=Vec::new();
+        // External stimulus is applied to the ADC result register, not a
+        // simulated ADC conversion initiated by the source.
+        m.ram[0x1e]=samples[0];
+        let mut out=Vec::new();let mut input_index=0;let mut reads=0;
+        for _ in 0..2000000{
+            let word=m.program[m.pc as usize];let bank0=m.memory(3)&0x60==0;
+            if word==0x081e&&bank0{reads+=1;}
+            let tx=word==0x0099&&bank0;
+            let byte=m.w;
+            m.step().unwrap();peak=peak.max(m.stack.len());
+            if tx{
+                out.push(byte);
+                if byte==b'\n'{
+                    let raw=samples[input_index];
+                    ring[idx]=u16::from(raw);idx=(idx+1)%8;
+                    let filtered=(ring.iter().map(|&v|u32::from(v)).sum::<u32>()/8)as u16;
+                    let chk=u32::from(filtered)*u32::from((raw&15).min(12));
+                    let expected=format!("Val: {}, Chk: {:#010X}\n",filtered,chk);
+                    assert_eq!(out,expected.as_bytes(),"sample {input_index}, raw={raw}");
+                    lines.push(String::from_utf8(out.clone()).unwrap());
+                    out.clear();input_index+=1;
+                    assert_eq!(reads,input_index);
+                    if input_index==samples.len(){break}
+                    m.ram[0x1e]=samples[input_index];
+                }
+            }
+        }
+        assert_eq!(input_index,samples.len());assert!(peak<=2);assert!(m.uart_tx_events().is_empty());
+        println!("TRS-CH-001 exact source: target={} words={} bank_zero_slots={} peak_hardware_stack={} cycles={} samples={} TXREG_lines={:?}",b.target,b.words,b.bank_zero_slots,peak,m.cycles,samples.len(),lines);
+    }
+}
+
+
+#[cfg(test)]
+mod cross_compiler_benchmark {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::path::Path;
+    // Intel HEX: reject bad checksums, incomplete words, conflicting bytes.
+    fn image(path:&Path)->Vec<u16>{
+        let mut bytes=BTreeMap::new();let mut base=0u32;let mut eof=false;
+        for line in std::fs::read_to_string(path).unwrap().lines(){
+            let h=line.trim().strip_prefix(':').unwrap();
+            assert!(h.len()%2==0);
+            let v:Vec<u8>=(0..h.len()).step_by(2).map(|i|u8::from_str_radix(&h[i..i+2],16).unwrap()).collect();
+            assert!(v.len()>=5&&v.len()==v[0] as usize+5);
+            assert_eq!(v.iter().fold(0u8,|s,&b|s.wrapping_add(b)),0);
+            assert!(!eof);
+            let a=u16::from_be_bytes([v[1],v[2]])as u32;
+            match v[3]{
+                0=>for (i,&b) in v[4..v.len()-1].iter().enumerate(){let addr=base+a+i as u32;if let Some(old)=bytes.insert(addr,b){assert_eq!(old,b);}},
+                1=>{assert_eq!(v[0],0);eof=true;},
+                2=>{assert_eq!(v[0],2);base=(u16::from_be_bytes([v[4],v[5]])as u32)<<4;},
+                4=>{assert_eq!(v[0],2);base=(u16::from_be_bytes([v[4],v[5]])as u32)<<16;},
+                3|5=>{},
+                _=>panic!("unsupported Intel HEX record"),
+            }
+        }
+        assert!(eof);
+        let mut words=vec![0x3fff;8192];
+        for i in 0..8192u32{
+            match (bytes.get(&(2*i)),bytes.get(&(2*i+1))){
+                (Some(&l),Some(&h))=>{words[i as usize]=u16::from_le_bytes([l,h]);assert!(words[i as usize]<=0x3fff);},
+                (None,None)=>{},
+                _=>panic!("partial program word"),
+            }
+        }
+        words
+    }
+    fn execute(name:&str,program:Vec<u16>)->Result<String,String>{
+        let mut m=Machine::new("pic16f887",program)?;
+        // Identical settling time and Timer0 stimulus, no source alterations.
+        while m.cycles<10000 {m.step()?;}
+        if m.latch(0x86)!=0||m.latch(6)!=0||m.memory(11)&0xa0!=0{return Err("unexpected reset state".into())}
+        m.ram[0x81]=(m.ram[0x81]&!0x20)|8;
+        m.ram[1]=0;m.timer0_phase=0;m.timer0_inhibit=0;m.ram[11]=0xa0;
+        let start=m.cycles;let mut last=0;let mut seen=Vec::new();let mut cycles=Vec::new();let mut peak=0;
+        let mut isr=0;let mut active=false;let mut instructions=0;
+        let expected=[15,35,70,120,180,225,255,225,180,120,70,35,15,0];
+        while m.cycles-start<1000000{
+            m.step()?;instructions+=1;peak=peak.max(m.stack.len());
+            let now=m.interrupt_active();if now&&!active{isr+=1;}active=now;
+            let out=m.latch(6);
+            if out!=last{seen.push(out);cycles.push(m.cycles-start);last=out;if seen.len()==expected.len(){break}}
+        }
+        if seen.as_slice()!=&expected{return Err(format!("unexpected transitions {seen:?}"))}
+        Ok(format!("{name}: PASS elapsed_cycles={} instructions={} peak_stack={peak} interrupt_entries={isr} transitions={seen:?} transition_cycles={cycles:?}",m.cycles-start,instructions))
+    }
+    #[test]
+    fn controller_cross_compiler_benchmark(){
+        let Ok(dir)=std::env::var("XC8_BENCHMARK_DIR")else{return};
+        let dir=Path::new(&dir);
+        let source=include_str!("../tests/fixtures/gemini_challenge/controller.rs");
+        let rust=crate::build(source,crate::TARGET,crate::CLOCK_HZ).unwrap();
+        let out=dir.join("RustPIC");std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("controller.hex"),&rust.hex).unwrap();
+        std::fs::write(out.join("controller.lst"),&rust.listing).unwrap();
+        std::fs::write(out.join("controller.rs"),source).unwrap();
+        std::fs::write(out.join("memory.txt"),format!("bank_zero_variable_slots={} (reserved scratch excluded)\n",rust.bank_zero_slots)).unwrap();
+        let mut results=Vec::new();
+        results.push(execute("RustPIC",rust.image).unwrap());
+        for name in ["O0","O1","O2","O3","Os"]{
+            let p=dir.join(name).join("controller.hex");
+            if !p.exists(){results.push(format!("{name}: NO IMAGE"));continue}
+            match execute(name,image(&p)){Ok(line)=>results.push(line),Err(e)=>results.push(format!("{name}: SIMULATION NOT VERIFIED: {e}"))}
+        }
+        let report=results.join("\n");println!("{report}");
+        std::fs::write(dir.join("simulation-results.txt"),report).unwrap();
+    }
 }

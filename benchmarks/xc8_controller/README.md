@@ -1,0 +1,50 @@
+# Frozen Controller: RustPIC vs MPLAB XC8 4.00
+
+## Verified baseline, 2026-12-11
+
+Workflow [48859917564](https://github.com/TunahanDso/pic_rust/actions/runs/48859917564), commit `0afbbd11b7e0bbe0abaaa763e6221c24dd61ca75`, artifact 16561309700.
+XC8 4.00 (build date 2026-06-14), PIC16Fxxx DFP 1.9.176. Target PIC16F887, 4 MHz XT.
+Both original sources retained. C SHA256 `6aa0b1fbdb095d1237e6fe1870180966cede8682c8fbb2b3303e0fed91ec4497`; Rust SHA256 `a4bd58788816b47f9a14da51d758c24d68d5893b70e901cbb8e7e0a74fbe22c5`.
+
+| Variant | Program words | Elapsed cycles | Executed steps | Peak hardware stack | IRQ entries |
+|---|---:|---:|---:|---:|---:|
+| RustPIC | 486 | 41363 | 36841 | 2 | 161 |
+| XC8 O0 | 422 | 41270 | 35891 | 3 | 161 |
+| XC8 O1 | 371 | 41206 | 36647 | 3 | 160 |
+| XC8 O2 | 365 | 41280 | 36551 | 3 | 161 |
+| XC8 O3 | 351 | 41289 | 36381 | 3 | 161 |
+| XC8 Os | 304 | 41254 | 35334 | 3 | 161 |
+
+All six images passed the same 14 distinct PORTB transition oracle in the RustPIC simulator. Timer0 is externally configured after a 10,000-cycle reset settling interval. No physical hardware test. Both sources omit Timer0 setup; shared u16 access is not guaranteed atomic. Timer-paced elapsed cycles and instruction counts include foreground polling; do not use them alone as CPU throughput metrics.
+
+All five XC8 memory summaries report 28 data bytes. RustPIC's 23 foreground variable slots exclude ISR and scratch; do not compare these as total RAM. XC8 Os MAP reports controller_step 181 words, main 32, isr body 22 (excluding interrupt entry), LUT 8 RETLW words plus shared dispatch. RustPIC ISR vector through RETFIE uses 54 words; Controller::step entry through end uses 364. These boundaries are not identical.
+
+## Configuration mismatch
+
+HEX configuration 1 is 0x23E1 for RustPIC and 0x20F1 for all XC8 variants; configuration 2 is 0x3FFF throughout. Both select XT and disable WDT. According to PIC16F88x datasheet DS41291D, Register 14-1, RustPIC enables PWRT and BOR; C disables both. The C comment claiming identical configuration is inaccurate. Keep the historical source and HEX unchanged; future matched-configuration physical tests must explicitly record configuration changes. The shared simulator does not establish reset/brownout equivalence.
+
+## Evidence
+
+Artifact contains original C and Rust sources, all six HEX files, RustPIC listing, all five XC8 ELF/MAP/listing/assembly files, compiler version, toolchain hashes, memory summaries and simulation reports. The downloaded archive passed ZIP integrity; an additional local parser verified every HEX record checksum, complete words, counts and configuration values. All five C copies are byte-identical. All 486 RustPIC address/opcode pairs match HEX. XC8 relocatable assembler listings are not claimed to be final linked absolute opcode listings.
+
+XC8 Os saves 182 words (37.45% relative to RustPIC). RustPIC needs 59.87% more words relative to XC8 Os. No general superiority conclusion from a single test. Next optimization work: preserve baseline, measure isolated ISR/foreground cost under controlled stimuli, establish total RAM accounting, optimize mirrored SFR banks, sequential FSR and shared RETLW LUT, with exact source regression and before/after evidence.
+
+
+## Revised C source — matched configuration verified
+
+Gemini's revision 2 is preserved as controller_v2.c (first controller.c
+retained). Only the explanatory comment, PWRTE=ON and BOREN=ON differ.
+Source SHA256: 792efad4a476aa41bb67fea4487d705f9533376a45eadbbf45c0258996ee6abc.
+
+Workflow 48865852876 at commit 426c68c7ad618877dca76ed615c919f1c58d5123
+completed successfully; artifact 16565183603 contains all six builds.
+The downloaded v1 and v2 archives were independently decoded and
+compared at every programmed word address. For all five XC8 variants,
+the ONLY changed word is configuration word 0x2007 (0x20F1 -> 0x23E1).
+All program words and CONFIG2 are identical; the RustPIC HEX is
+unchanged. All six variants now match CONFIG1=0x23E1, CONFIG2=0x3FFF.
+Simulation-results.txt is byte-identical between the two workflows.
+The table above therefore remains valid with matched configuration.
+All six v2 HEX record checksums passed and all five C build copies
+are byte-identical to the v2 input. No physical silicon test performed.
+The optimization baseline remains 486 RustPIC / 304 XC8 Os words.
