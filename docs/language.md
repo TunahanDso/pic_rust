@@ -908,3 +908,40 @@ the time of this entry. The complete frozen TRS-CH-001 source
 still requires end-to-end acceptance and frame-budget validation.
 Neither fixture is changed. Physical silicon verification remains
 outstanding.
+
+
+## CEP-08E7 — exact first-challenge integration and checked frame overlay (candidate)
+
+The final CEP-08E6A unit/MMIO and CEP-08E6B formatting commits
+e747853 and 5741ec0 each passed all four CI workflows. The frozen
+TRS-CH-001 acceptance test now requires the entire original source
+to compile without edits, within the native flash and bank-zero RAM
+budgets, and to pass source-flow inspection. A separate native
+execution test injects a sequence of 25 explicit ADRESH register
+values and compares each actual TXREG write line against an independent
+host moving-average and checksum oracle. It checks one input read per
+line, peak simulated hardware return-stack depth at most two, and no
+transmitted UART frames with the unconfigured UART. This is external
+register stimulus, not ADC conversion or serial transmission evidence.
+
+For noninterrupt builds that exhaust the existing disjoint bank-zero
+frame allocation, a measurement pass lowers every function separately
+at the same global-storage floor. Each native call records the live
+caller prefix after argument staging is released, including all local
+owners, return destinations and spilled scratch bytes. The planner
+solves transitive caller/callee nonoverlap constraints on the acyclic
+call graph, then re-emits code using the resulting concrete bases.
+The measurement image is never exposed or executed. The final pass
+checks every call boundary again and uses the unchanged 80-byte
+bank-zero allocation ceiling. Ancestor live prefixes and global
+storage cannot overlap descendants; sibling frames and dead suffixes
+can overlap. Interrupt firmware keeps its existing disjoint layout.
+Ordinary successful disjoint builds remain unchanged. Three candidate
+regressions cover sibling reuse, nested slice forwarding and actual
+live-frame exhaustion. This does not introduce banked RAM, recursive
+call stacks or general liveness-based register allocation.
+
+Both frozen sources remain unchanged. Full TRS-CH-001 acceptance and
+frame-overlay tests require CI confirmation; no measured first
+challenge firmware size or stack value is claimed yet. Physical
+silicon and actual UART/ADC validation remain outstanding.
