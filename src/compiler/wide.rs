@@ -56,6 +56,7 @@ impl Compiler{
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>match self.deref_loan(&u.expr).ok()?.1.ty{Scalar::Wide(w)=>Some(w),_=>None},
             Expr::Unary(u)=>self.wide_hint(&u.expr),
             Expr::MethodCall(m) if self.method_record(m).is_some()=>match self.method_signature(m).ok()?.1.returns{Some(Scalar::Wide(w))=>Some(w),_=>None},
+            Expr::MethodCall(m) if m.method=="sum"&&super::iterator::reduction_parts(m).is_ok()=>Some(4),
             Expr::MethodCall(m) if m.method=="len"=>Some(USIZE),
             Expr::MethodCall(m)=>self.wide_hint(&m.receiver),
             Expr::Binary(b) if matches!(b.op,BinOp::BitAnd(_)|BinOp::BitOr(_)|BinOp::BitXor(_)|BinOp::Div(_)|BinOp::Rem(_))=>self.wide_hint(&b.left).or_else(||self.wide_hint(&b.right)),
@@ -120,6 +121,7 @@ impl Compiler{
                 for i in 0..bytes(w){self.emit(I::Byte(O::Comf,to+i,Dest::F));}Ok(())
             }
             Expr::MethodCall(m) if self.method_record(m).is_some()=>self.method_call(m,Some(Scalar::Wide(w)),Some(to)),
+            Expr::MethodCall(m) if m.method=="sum"=>self.iterator_sum(m,to,w),
             Expr::MethodCall(m)=>{
                 if m.method=="len"{
                     if w!=USIZE||!m.args.is_empty()||m.turbofish.is_some()||!m.attrs.is_empty(){return err("invalid array len call")}
@@ -245,7 +247,7 @@ impl Compiler{
     }
     // C is carry for addition, NOT borrow for subtraction. Save previous C
     // before the next ALU operation. MOVF/INCF/DECF change Z but not C.
-    fn wide_arithmetic(&mut self,a:u8,b:u8,to:u8,w:u8,add:bool)->R<()>{
+    pub(super) fn wide_arithmetic(&mut self,a:u8,b:u8,to:u8,w:u8,add:bool)->R<()>{
         let saved=self.next;let carry=self.alloc()?;
         for i in 0..w{
             if i>0{
