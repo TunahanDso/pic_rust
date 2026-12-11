@@ -55,10 +55,14 @@ impl<'a> Builder<'a>{
                 let p=match &l.pat{Pat::Type(t)=>&*t.pat,p=>p};
                 let Pat::Ident(p)=p else{return Err("source flow: unsupported pattern".into())};
                 let init=l.init.as_ref().ok_or("source flow: missing initializer")?;
-                self.value(&init.expr)?;
                 let pos=p.ident.span().start();let name=p.ident.to_string();
                 let id=self.catalog.iter().find(|b|!b.parameter&&b.name==name&&b.line==pos.line&&b.column==pos.column+1)
                     .ok_or("source flow: binding identity mismatch")?.id;
+                let record_move=self.catalog.iter().any(|b|b.id==id&&matches!(&b.layout,super::flow::BindingLayout::ByteRecord(_, _)));
+                if record_move&&matches!(&*init.expr,Expr::Path(_)){
+                    let from=self.find(&ident(&init.expr)?).ok_or("source flow: missing record move source")?;
+                    self.op(Op::Move(from));
+                }else{self.value(&init.expr)?;}
                 self.op(Op::Initialize(id));self.scopes.last_mut().unwrap().insert(name,id);Ok(())
             }
             Stmt::Expr(e,_)=>self.statement(e),
