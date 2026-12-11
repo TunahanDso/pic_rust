@@ -43,6 +43,7 @@ impl Compiler {
             }
             Expr::Paren(p)=>self.scalar_evidence(&p.expr),
             Expr::Cast(c) if is_u8(&c.ty)&&self.wide_hint(&c.expr).is_some()=>Ok(Some(Scalar::Byte)),
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>Ok(Some(self.deref_loan(&u.expr)?.1.ty)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.scalar_evidence(&u.expr),
             Expr::Field(f)=>Ok(Some(self.field(f)?.3)),
             Expr::Index(i)=>{
