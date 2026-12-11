@@ -7,10 +7,11 @@ use super::place::{PlaceAccess,PlaceType};
 use super::Scalar;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum BindingLayout { U8, Bool, U16, U32, Usize, ByteArray(u8), WideArray(u8,u8), UsizeArray(u8), ByteRecord(String,Vec<String>), ScalarRecord(String,Vec<(String,PlaceType)>), Reference{target:super::place::Place,mutable:bool,pointee:PlaceType}, ReferenceParameter{mutable:bool,pointee:PlaceType} }
+pub enum BindingLayout { U8, Bool, U16, U32, Usize, ByteArray(u8), WideArray(u8,u8), UsizeArray(u8), ByteRecord(String,Vec<String>), ScalarRecord(String,Vec<(String,PlaceType)>), Reference{target:super::place::Place,mutable:bool,pointee:PlaceType}, ReferenceParameter{mutable:bool,pointee:PlaceType}, CopyEnum(String,Vec<(String,bool)>) }
 impl From<&Layout> for BindingLayout{
     fn from(layout:&Layout)->Self{
         match layout{
+            Layout::Enum(e)=>Self::CopyEnum(e.name.clone(),e.variants.clone()),
             Layout::ReferenceParam(ty,mutable)=>Self::ReferenceParameter{mutable:*mutable,pointee:super::reference::place_type(*ty)},
             Layout::Reference(l)=>Self::Reference{target:l.place.clone(),mutable:l.mutable,pointee:super::reference::place_type(l.ty)},
             Layout::Byte=>Self::U8,Layout::Bool=>Self::Bool,Layout::Wide(2)=>Self::U16,Layout::Wide(super::wide::USIZE)=>Self::Usize,Layout::Wide(_)=>Self::U32,
