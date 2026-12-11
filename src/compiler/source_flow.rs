@@ -54,6 +54,7 @@ impl<'a> Builder<'a>{
         match s{
             Stmt::Local(l)=>{
                 let p=match &l.pat{Pat::Type(t)=>&*t.pat,p=>p};
+                if matches!(p,Pat::Wild(_)){let init=l.init.as_ref().ok_or("source flow: missing initializer")?;if let Expr::Macro(m)=&*init.expr{for arg in super::formatting::macro_args(&m.mac)?{self.value(&arg)?;}return Ok(())}return Err("source flow: unsupported wildcard".into())}
                 let Pat::Ident(p)=p else{return Err("source flow: unsupported pattern".into())};
                 let init=l.init.as_ref().ok_or("source flow: missing initializer")?;
                 let pos=p.ident.span().start();let name=p.ident.to_string();
@@ -242,6 +243,7 @@ fn report_with_policy(source:&str,bindings:Vec<BindingInfo>,conservative:bool)->
             let catalog:Vec<_>=bindings.iter().filter(|b|b.function==name||b.function==super::globals::GLOBAL_SCOPE).cloned().collect();
             functions.push(function_flow(name,f,&catalog,conservative)?);
         }else if let Item::Impl(i)=item{
+            if ast.items.iter().any(|x|matches!(x,Item::Use(u) if super::formatting::write_import(u)))&&super::formatting::is_write_impl(i){super::formatting::sink(i)?;continue}
             for (name,f) in super::methods::lower_impl(i)?{
                 let catalog:Vec<_>=bindings.iter().filter(|b|b.function==name||b.function==super::globals::GLOBAL_SCOPE).cloned().collect();
                 functions.push(function_flow(name,&f.ast,&catalog,conservative)?);
