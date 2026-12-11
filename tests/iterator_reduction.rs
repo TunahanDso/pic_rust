@@ -22,7 +22,8 @@ fn byte_and_usize_widening(){
 fn original_moving_average_method_body_verbatim(){
     let original=include_str!("fixtures/gemini_challenge/original.rs");
     let start=original.find("impl Filter for MovingAvg {").unwrap();
-    let end=original[start..].find("\n\nstruct DummyUart;").unwrap()+start;
+    // Locate the next item independently of CRLF/LF checkout settings.
+    let end=original[start..].find("struct DummyUart;").unwrap()+start;
     // Only the enclosing trait impl header is changed. The method is verbatim.
     let body=original[start..end].replacen("impl Filter for MovingAvg","impl MovingAvg",1);
     let prefix="struct MovingAvg{buf:[u16;8],idx:usize}";
