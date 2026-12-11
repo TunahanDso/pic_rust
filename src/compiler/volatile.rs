@@ -14,6 +14,13 @@ fn pointer_type(t:&TypePtr)->R<(Scalar,bool)>{
 fn mmio_allowed(device:d::Device,address:u16)->bool{
     device.id=="pic16f887"&&(matches!(address,3|11)||d::REGISTER_NAMES.iter().any(|n|device.register(n)==Some(address)))
 }
+pub(super) fn qualified_name(e:&Expr)->Option<String>{
+    let Expr::Path(p)=e else{return None};
+    if p.qself.is_some()||!p.attrs.is_empty()||p.path.leading_colon.is_some()||p.path.segments.len()!=3||p.path.segments.iter().any(|s|!matches!(s.arguments,syn::PathArguments::None)){return None}
+    let mut s=p.path.segments.iter();if s.next()?.ident!="core"||s.next()?.ident!="ptr"{return None}
+    let n=s.next()?.ident.to_string();intrinsic_name(&n).then_some(n)
+}
+pub(super) fn call_name(e:&Expr)->R<String>{qualified_name(e).map_or_else(||ident(e),Ok)}
 pub(super) fn intrinsic_name(n:&str)->bool{matches!(n,"read_volatile"|"write_volatile")}
 impl Compiler{
     pub(super) fn collect_ptr_import(&mut self,u:&syn::ItemUse)->R<()>{
@@ -68,7 +75,7 @@ impl Compiler{
     }
     fn check_volatile(&self,c:&syn::ExprCall,name:&str,count:usize)->R<()>{
         if !self.in_unsafe||self.memory!=MemoryLayout::default()&&!(self.freestanding&&self.timer0_isr){return err("volatile access requires unsafe supported firmware mode")}
-        if !self.volatile_imports.contains(name)||c.args.len()!=count||!c.attrs.is_empty(){return err("volatile call requires matching core::ptr import and arguments")}
+        if !(self.volatile_imports.contains(name)||qualified_name(&c.func).as_deref()==Some(name))||c.args.len()!=count||!c.attrs.is_empty(){return err("volatile call requires matching core::ptr import and arguments")}
         Ok(())
     }
     pub(super) fn is_intcon_snapshot(&self,e:&Expr)->bool{
