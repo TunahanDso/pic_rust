@@ -188,3 +188,36 @@ nested calls, scratch preservation, wraparound, type rejection, device profiles
 and outline metadata. CEP-08A1 compiler, AVR and Linux CI succeeded at
 c2b6f1194dc10ca1b48cda926608ce0f5b96bca7; exact CEP-08A2 CI is required.
 Neither frozen Gemini benchmark is accepted by this change alone.
+
+
+## CEP-08A3 — typed multi-byte aggregates (candidate)
+
+Private nominal records can contain scalar u8, bool, u16 and u32 fields.
+The packed bank-zero layout uses the declaration order, byte offsets and
+little-endian wide values, with no padding promised across foreign ABIs.
+Record payloads are limited to 64 bytes and remain subject to actual frame
+budget checks. Field expressions preserve their scalar type; field writes
+require a mutable record and evaluate the RHS before overwriting storage.
+Non-Copy whole-record moves retain mandatory source dataflow checks, including
+mixed-width records. The inspection API distinguishes scalar records from
+legacy byte-only records and uses field ordinals, not byte offsets, as place
+projection identities.
+
+Explicit local [u16; N] and [u32; N] layouts support literal and repeat
+initialization, whole-array Copy, constant indexing, and the existing checked
+u8 dynamic-index extension. Repeat evaluation occurs once. A dynamic out-of-
+bounds index halts; no unvalidated indirect RAM access is emitted. These are
+not general Rust usize indexing or slices; standard Rust array indexing
+requires usize, whereas the legacy compiler permits a u8 index. The aggregate
+payload limit is 64 bytes and all temporaries must fit the statically checked
+bank-zero budget. Nested aggregates, general arrays of bool, wide statics,
+references, aggregate function ABI and cross-bank allocation remain separate
+features. The code is not a general Rust layout ABI.
+
+Eight test definitions cover mixed scalar fields, carry/wrap within fields,
+wide array Copy, dynamic and static bounds, repeat evaluation, nominal move
+rules and all nine classic device profiles. CEP-08A2 compiler and AVR checks
+succeeded at 140412e6977569161f59701846d4ff2853cd3722; this new candidate
+requires separate CI. Neither frozen Gemini source has been accepted.
+Next: extended integer operations and an explicit target usize/index model,
+then references, enum payloads and match. Preserve both challenge fixtures.
