@@ -13,7 +13,8 @@ mod memory;
 mod inference;
 pub(crate) mod flow;
 pub(crate) mod place;
-mod dataflow;
+pub(crate) mod dataflow;
+pub(crate) mod source_flow;
 use place::{Projection,PlaceType,AccessKind};
 use aggregate::Layout;
 use memory::MemoryLayout;
@@ -613,6 +614,10 @@ fn selected_layout(source:&str)->R<MemoryLayout>{
 }
 pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
     compile_with_layout(source,device,selected_layout(source)?)
+}
+pub(crate) fn compile_source_flow(source:&str,device:d::Device)->R<source_flow::SourceFlowReport>{
+    let report=compile_flow(source,device)?;
+    source_flow::report(source,report.bindings)
 }
 pub(crate) fn compile_flow(source:&str,device:d::Device)->R<flow::FlowReport>{
     let (_,_,report)=compile_with_report(source,device,selected_layout(source)?,true)?;
