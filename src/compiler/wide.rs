@@ -47,6 +47,7 @@ impl Compiler{
             Expr::Path(_)=>match self.type_var(&ident(e).ok()?).ok()?.layout{Layout::Wide(w)=>Some(w),_=>None},
             Expr::Lit(l)=>match &l.lit{Lit::Int(n)=>match n.suffix(){"u16"=>Some(2),"u32"=>Some(4),"usize"=>Some(USIZE),_=>None},_=>None},
             Expr::Field(f)=>match self.field(f).ok()?.3{Scalar::Wide(w)=>Some(w),_=>None},
+            Expr::Index(i) if matches!(&*i.expr,Expr::Field(_))=>{let Expr::Field(f)=&*i.expr else{unreachable!()};match self.record_array(f).ok()?.4{Scalar::Wide(w)=>Some(w),_=>None}},
             Expr::Index(i)=>match self.var(&ident(&i.expr).ok()?).ok()?.layout{Layout::WideArray(_,w)=>Some(w),_=>None},
             Expr::Paren(p)=>self.wide_hint(&p.expr),
             Expr::Unsafe(b)=>self.wide_hint(globals::unsafe_tail(b).ok()?),
@@ -91,6 +92,7 @@ impl Compiler{
                 self.wide_copy(v.addr,to,w);Ok(())
             }
             Expr::Field(f)=>{let (v,offset,i,ty)=self.field(f)?;if ty!=Scalar::Wide(w){return err("wide field type mismatch")}self.observe(v.binding_id,Projection::Field(i),wide_place(w),AccessKind::CopyRead,e.span());self.record_load(&v,offset,to,bytes(w));Ok(())},
+            Expr::Index(i) if matches!(&*i.expr,Expr::Field(_))=>{let Expr::Field(f)=&*i.expr else{unreachable!()};self.record_array_access(f,&i.index,Scalar::Wide(w),Some(to),false)},
             Expr::Index(i)=>{let v=self.var(&ident(&i.expr)?)?;if !matches!(v.layout,Layout::WideArray(_,width) if width==w){return err("wide array element type mismatch")}self.wide_array_access(v,&i.index,to,false)},
             Expr::Paren(p)=>self.wide_value(&p.expr,to,w),
             Expr::Unsafe(b)=>{let e=globals::unsafe_tail(b)?;self.with_unsafe(|c|c.wide_value(e,to,w))},
@@ -121,6 +123,7 @@ impl Compiler{
             Expr::MethodCall(m)=>{
                 if m.method=="len"{
                     if w!=USIZE||!m.args.is_empty()||m.turbofish.is_some()||!m.attrs.is_empty(){return err("invalid array len call")}
+                    if let Expr::Field(f)=&*m.receiver{let (v,_,ordinal,n,_)=self.record_array(f)?;self.observe(v.binding_id,Projection::Field(ordinal),PlaceType::Aggregate,AccessKind::CopyRead,f.span());return self.wide_literal(n as u32,to,w)}
                     let name=ident(&m.receiver)?;
                     let n=if let Ok(v)=self.var(&name){match v.layout{Layout::Array(n)|Layout::WideArray(n,_)=>n as u32,_=>return err("len requires an array")}}
                     else{self.tables.get(&name).ok_or("len requires an array or constant table")?.len() as u32};
