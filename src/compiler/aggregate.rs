@@ -3,7 +3,7 @@ use super::*;
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(super) enum Layout { Byte, Bool, Wide(u8), Array(u8), WideArray(u8,u8), Record(String,Vec<(String,Scalar)>) }
 impl Layout{
- pub(super) fn width(&self)->u8{match self{Self::Byte|Self::Bool=>1,Self::Wide(w)=>*w,Self::Array(n)=>*n,Self::WideArray(n,w)=>n*w,Self::Record(_,fields)=>fields.iter().map(|(_,t)|t.width()).sum()}}
+ pub(super) fn width(&self)->u8{match self{Self::Byte|Self::Bool=>1,Self::Wide(w)=>wide::bytes(*w),Self::Array(n)=>*n,Self::WideArray(n,w)=>n*wide::bytes(*w),Self::Record(_,fields)=>fields.iter().map(|(_,t)|t.width()).sum()}}
 }
 impl Compiler{
  pub(super) fn local_layout(&self,ty:&Type)->R<Layout>{
@@ -13,7 +13,7 @@ impl Compiler{
     if let Type::Array(a)=ty{
         let len=number(&a.len)?;
         if is_u8(&a.elem)&&(1..=64).contains(&len){return Ok(Layout::Array(len as u8))}
-        if let Some(w)=wide::width_of_type(&a.elem){if len>=1&&len<=64/u16::from(w){return Ok(Layout::WideArray(len as u8,w))}}
+        if let Some(w)=wide::width_of_type(&a.elem){if len>=1&&len<=64/u16::from(wide::bytes(w)){return Ok(Layout::WideArray(len as u8,w))}}
     }
     if let Type::Path(t)=ty{
         if let Some(name)=t.path.get_ident(){if let Some(fields)=self.records.get(&name.to_string()){return Ok(Layout::Record(name.to_string(),fields.clone()))}}
@@ -31,11 +31,11 @@ impl Compiler{
             self.expr(&a.expr)?;for i in 0..*len{self.emit(I::Movwf(base+i));}
         }
         (Layout::WideArray(len,w),Expr::Array(a)) if a.elems.len()==*len as usize=>{
-            for (i,e) in a.elems.iter().enumerate(){self.wide_value(e,base+i as u8 * *w,*w)?;}
+            for (i,e) in a.elems.iter().enumerate(){self.wide_value(e,base+i as u8 * wide::bytes(*w),*w)?;}
         }
         (Layout::WideArray(len,w),Expr::Repeat(a)) if number(&a.len)?==*len as u16=>{
             self.wide_value(&a.expr,base,*w)?;
-            for i in 1..*len{self.wide_copy(base,base+i * *w,*w);}
+            for i in 1..*len{self.wide_copy(base,base+i * wide::bytes(*w),*w);}
         }
         (Layout::Record(name,fields),Expr::Struct(s))=>{
             if !s.path.is_ident(name.as_str())||s.rest.is_some()||fields.len()!=s.fields.len(){return err("record initializer must match declared type and fields")}
@@ -75,15 +75,15 @@ impl Compiler{
     let Layout::WideArray(len,w)=var.layout else{return err("expected wide array")};
     let kind=if store{AccessKind::Write}else{AccessKind::CopyRead};
     let access=|c:&mut Compiler,i:u8|{
-        let addr=var.addr+i*w;
+        let addr=var.addr+i*wide::bytes(w);
         if store{c.wide_copy(buffer,addr,w)}else{c.wide_copy(addr,buffer,w)}
     };
-    if let Ok(i)=number(index){
+    if let Ok(i)=wide::index_literal(index){
         if i>=u16::from(len){return err("array index out of bounds")}
         self.observe(var.binding_id,Projection::ConstantIndex(i as u8),wide::wide_place(w),kind,index.span());
         access(self,i as u8);return Ok(())
     }
-    self.expr(index)?;let slot=self.alloc()?;self.emit(I::Movwf(slot));
+    self.index_byte(index)?;let slot=self.alloc()?;self.emit(I::Movwf(slot));
     self.observe(var.binding_id,Projection::DynamicIndex,wide::wide_place(w),kind,index.span());
     let mut exits=Vec::new();
     for i in 0..len{
@@ -102,12 +102,12 @@ impl Compiler{
         else{c.emit(I::Byte(O::Movf,addr,Dest::W));}
     };
     let kind=if store.is_some(){AccessKind::Write}else{AccessKind::CopyRead};
-    if let Ok(i)=number(index){
+    if let Ok(i)=wide::index_literal(index){
         if i>=u16::from(len){return err("array index out of bounds")}
         self.observe(var.binding_id,Projection::ConstantIndex(i as u8),PlaceType::U8,kind,index.span());
         access(self,i as u8);return Ok(())
     }
-    self.expr(index)?;
+    self.index_byte(index)?;
     self.observe(var.binding_id,Projection::DynamicIndex,PlaceType::U8,kind,index.span());
     let slot=self.alloc()?;self.emit(I::Movwf(slot));
     let mut exits=Vec::new();
