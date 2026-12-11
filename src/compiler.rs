@@ -12,6 +12,7 @@ mod aggregate;
 mod globals;
 mod volatile;
 mod timer0;
+mod freestanding;
 mod methods;
 mod enumeration;
 mod reference;
@@ -81,6 +82,8 @@ struct Compiler {
     return_context:Option<Option<Scalar>>,
     globals:BTreeMap<String,Var>,
     in_unsafe:bool,
+    freestanding:bool,
+    irq_snapshots:std::collections::BTreeSet<usize>,
     pointers:BTreeMap<String,volatile::Pointer>,
     volatile_imports:std::collections::BTreeSet<String>,
 }
@@ -629,7 +632,9 @@ impl Compiler{
                 let n=p.ident.to_string();
                 if self.scopes.last().unwrap().contains_key(&n){return err("same-scope shadowing unsupported");}
                 let addr=if let Layout::Wide(w)=layout{let addr=self.wide_alloc(w)?;self.wide_value(&init.expr,addr,w)?;addr}else if matches!(layout,Layout::Byte|Layout::Bool){if matches!(layout,Layout::Bool){self.bool_value(&init.expr)?;}else{self.expr(&init.expr)?;}let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(&layout,&init.expr)?};
-                self.bind(n,addr,p.mutability.is_some(),layout,false,p.ident.span());
+                let snapshot=self.memory.leaf&&self.freestanding&&!p.mutability.is_some()&&self.is_intcon_snapshot(&init.expr);
+                let id=self.bindings.len();self.bind(n,addr,p.mutability.is_some(),layout,false,p.ident.span());
+                if snapshot{self.irq_snapshots.insert(id);}
                 Ok(())
             }
             Stmt::Expr(e,_)=>self.statement_expr(e),
@@ -738,7 +743,7 @@ impl Compiler{
             }
             Expr::Continue(b) if b.label.is_none() && b.attrs.is_empty()=>{let head=*self.loop_heads.last().ok_or("continue outside loop")?;self.back(head)}
             Expr::Break(b) if b.label.is_none() && b.expr.is_none() && b.attrs.is_empty()=>{
-                if self.breaks.is_empty(){return err("break outside loop");}let p=self.jump();self.breaks.last_mut().unwrap().push(p);Ok(())
+                if self.breaks.is_empty(){return err("break outside loop");}if self.freestanding&&self.current=="main"&&self.breaks.len()==1{return err("freestanding main outer loop cannot break") }let p=self.jump();self.breaks.last_mut().unwrap().push(p);Ok(())
             }
             _=>err("unsupported statement expression"),
         }
@@ -770,7 +775,8 @@ pub fn compile(source:&str)->R<Vec<u16>>{compile_for(source,d::Device::default()
 pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{compile_image(source,device).map(|(words,_)|words)}
 fn selected_layout(source:&str)->R<MemoryLayout>{
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
-    let irq=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt"))));
+    let free=freestanding::crate_mode(&ast)?;
+    let irq=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt"))||free&&f.sig.ident=="isr"));
     Ok(if irq{MemoryLayout::interrupt_main()}else{MemoryLayout::default()})
 }
 pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
@@ -792,11 +798,12 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     if memory.leaf{return err("leaf layout is for isolated handler lowering only");}
     if memory!=MemoryLayout::default()&&device.id!="pic16f887"{return err("experimental interrupt memory layout requires PIC16F887");}
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
-    if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
+    let free=freestanding::crate_mode(&ast)?;
     let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
     let mut handler:Option<Function>=None;
     let timer0=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="timer0"))));
-    c.timer0_isr=timer0;
+    let timer0=timer0||free&&ast.items.iter().any(|i|matches!(i,Item::Fn(f) if f.sig.ident=="isr"));
+    c.timer0_isr=timer0;c.freestanding=free;
     let mut interrupt_name=None;
     // Collect enum definitions first, independently of declaration order.
     for item in &ast.items{
@@ -838,7 +845,13 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         let Item::Fn(f)=item else{return err("only functions and literal u8 constants supported at module scope");};
         let name=f.sig.ident.to_string();
         if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt","enable_timer0_interrupt","atomic_read_u16"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
+        if free&&name=="main"{if c.functions.insert(name,freestanding::entry(f,false)?).is_some(){return err("duplicate main")}continue}
+        if free&&name=="isr"{
+            if device.id!="pic16f887"||handler.is_some(){return err("freestanding ISR requires a single F887 Timer0 handler")}
+            handler=Some(freestanding::entry(f,true)?);continue
+        }
         if f.attrs.iter().any(|a|a.path().is_ident("interrupt")){
+            if free{return err("freestanding mode uses exported isr, not interrupt attribute")}
             if device.id!="pic16f887"||memory!=MemoryLayout::interrupt_main(){return err("interrupt compiler supports PIC16F887 only");}
             if f.attrs.len()!=1||f.attrs[0].parse_args::<syn::Ident>().map(|x|x!=if timer0{"timer0"}else{"timer2"}).unwrap_or(true){
                 return Err(located("expected one #[interrupt(timer0)] or #[interrupt(timer2)]".into(),f.span()));
@@ -868,9 +881,9 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         let leaf_memory=MemoryLayout::interrupt_leaf();
         let mut leaf=Compiler{device,code:vec![I::Goto(0),I::Nop,I::Nop,I::Nop],
             next:leaf_memory.vars_start,high:leaf_memory.vars_start,memory:leaf_memory,
-            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),timer0_isr:timer0,globals:c.globals.clone(),bindings:c.bindings.clone(),..Default::default()};
+            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),timer0_isr:timer0,freestanding:free,globals:c.globals.clone(),bindings:c.bindings.clone(),pointers:c.pointers.clone(),volatile_imports:c.volatile_imports.clone(),in_unsafe:free,..Default::default()};
         leaf.code.extend(crate::interrupt_abi::enter());
-        let skip=if timer0{leaf.emit(I::Bit(B::Btfss,d::INTCON,2));let p=leaf.jump();leaf.emit(I::Bit(B::Bcf,d::INTCON,2));Some(p)}else{leaf.emit(I::Bit(B::Bcf,0x0c,1));None};
+        let skip=if timer0{leaf.emit(I::Bit(B::Btfss,d::INTCON,2));let p=leaf.jump();if !free{leaf.emit(I::Bit(B::Bcf,d::INTCON,2));}Some(p)}else{leaf.emit(I::Bit(B::Bcf,0x0c,1));None};
         leaf.block(&handler.ast.block)?;
         if let Some(p)=skip{leaf.patch(p,leaf.pos())?;}
         leaf.code.extend(crate::interrupt_abi::leave());
@@ -885,6 +898,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         for a in &mut c.accesses{a.symbolic_pc+=delta;}
         leaf.code.extend_from_slice(&c.code[startup_len..]);
         c.accesses.extend(leaf.accesses);
+        if let Some(e)=leaf.loan_error.take(){return Err(e)}
         c.code=leaf.code;c.bindings=leaf.bindings;c.timer2_isr=!timer0;
     }
     for f in c.functions.values(){for (_,p) in &f.params{if let Parameter::RecordReference(n,_)=p{if !c.records.contains_key(n){return err("unknown record reference parameter type")}}}}
