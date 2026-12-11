@@ -26,10 +26,11 @@ struct Builder<'a>{
     scopes:Vec<BTreeMap<String,usize>>,
     loops:Vec<LoopTarget>,
     current:usize,
+    conservative:bool,
 }
 impl<'a> Builder<'a>{
-    fn new(catalog:&'a [BindingInfo])->Self{
-        Self{catalog,blocks:vec![Block{ops:vec![],successors:vec![]}],scopes:vec![BTreeMap::new()],loops:vec![],current:0}
+    fn new(catalog:&'a [BindingInfo],conservative:bool)->Self{
+        Self{catalog,blocks:vec![Block{ops:vec![],successors:vec![]}],scopes:vec![BTreeMap::new()],loops:vec![],current:0,conservative}
     }
     fn fresh(&mut self)->usize{
         let id=self.blocks.len();self.blocks.push(Block{ops:vec![],successors:vec![]});id
@@ -113,7 +114,7 @@ impl<'a> Builder<'a>{
         match e{
             Expr::Paren(p)=>self.condition(&p.expr,yes,no),
             Expr::Lit(l) if matches!(&l.lit,Lit::Bool(_))=>{
-                if let Lit::Bool(b)=&l.lit{self.edge(if b.value{yes}else{no});}Ok(())
+                if self.conservative{self.edge(yes);self.edge(no);}else if let Lit::Bool(b)=&l.lit{self.edge(if b.value{yes}else{no});}Ok(())
             }
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.condition(&u.expr,no,yes),
             Expr::Binary(b) if matches!(b.op,BinOp::And(_))=>{
@@ -166,9 +167,9 @@ impl<'a> Builder<'a>{
         self.block(body)?;self.loops.pop();self.edge(head);self.current=exit;Ok(())
     }
 }
-fn function_flow(f:&ItemFn,catalog:&[BindingInfo])->R<SourceFunctionFlow>{
+fn function_flow(f:&ItemFn,catalog:&[BindingInfo],conservative:bool)->R<SourceFunctionFlow>{
     let name=f.sig.ident.to_string();
-    let mut b=Builder::new(catalog);
+    let mut b=Builder::new(catalog,conservative);
     let mut initial=BTreeSet::new();
     for p in catalog.iter().filter(|p|p.parameter){
         b.scopes[0].insert(p.name.clone(),p.id);initial.insert(p.id);
@@ -185,13 +186,19 @@ fn function_flow(f:&ItemFn,catalog:&[BindingInfo])->R<SourceFunctionFlow>{
     Ok(SourceFunctionFlow{function:name,entry:0,blocks:b.blocks,facts})
 }
 pub(super) fn report(source:&str,bindings:Vec<BindingInfo>)->R<SourceFlowReport>{
+    report_with_policy(source,bindings,false)
+}
+pub(super) fn ownership_report(source:&str,bindings:Vec<BindingInfo>)->R<SourceFlowReport>{
+    report_with_policy(source,bindings,true)
+}
+fn report_with_policy(source:&str,bindings:Vec<BindingInfo>,conservative:bool)->R<SourceFlowReport>{
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
     let mut functions=Vec::new();
     for item in &ast.items{
         if let Item::Fn(f)=item{
             let name=f.sig.ident.to_string();
             let catalog:Vec<_>=bindings.iter().filter(|b|b.function==name).cloned().collect();
-            functions.push(function_flow(f,&catalog)?);
+            functions.push(function_flow(f,&catalog,conservative)?);
         }
     }
     Ok(SourceFlowReport{bindings,functions})
