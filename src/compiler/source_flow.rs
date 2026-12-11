@@ -98,6 +98,7 @@ impl<'a> Builder<'a>{
             Expr::Array(a)=>{for e in &a.elems{self.value(e)?;}Ok(())},
             Expr::Repeat(a)=>self.value(&a.expr),
             Expr::Struct(s)=>{for f in &s.fields{self.value(&f.expr)?;}Ok(())},
+            Expr::MethodCall(m) if m.method=="sum"&&super::iterator::reduction_parts(m).is_ok()=>self.value(super::iterator::reduction_parts(m)?),
             Expr::MethodCall(m)=>{self.value(&m.receiver)?;for a in &m.args{self.value(a)?;}Ok(())},
             Expr::Call(c)=>{
                 if let Expr::Path(p)=&*c.func{if super::enumeration::variant_path(&p.path).is_some(){for a in &c.args{self.value(a)?;}return Ok(())}}
