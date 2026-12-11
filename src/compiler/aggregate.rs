@@ -43,7 +43,9 @@ impl Compiler{
             self.wide_value(&a.expr,base,*w)?;
             for i in 1..*len{self.wide_copy(base,base+i * wide::bytes(*w),*w);}
         }
+        (Layout::Record(name,fields),Expr::Path(_)) if fields.is_empty()&&self.unit_records.contains(name)&&ident(expr)?==*name=>{},
         (Layout::Record(name,fields),Expr::Struct(s))=>{
+            if fields.is_empty(){return err("unit record requires unit constructor")}
             if !s.path.is_ident(name.as_str())||s.rest.is_some()||fields.len()!=s.fields.len(){return err("record initializer must match declared type and fields")}
             let mut used=std::collections::BTreeSet::new();
             for field in &s.fields{
