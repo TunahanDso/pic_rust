@@ -352,3 +352,30 @@ succeeded at 140412e6977569161f59701846d4ff2853cd3722; this new candidate
 requires separate CI. Neither frozen Gemini source has been accepted.
 Next: extended integer operations and an explicit target usize/index model,
 then references, enum payloads and match. Preserve both challenge fixtures.
+
+
+## CEP-08A4 — extended native wide arithmetic (candidate)
+
+The candidate adds u16/u32 wrapping_mul, unsigned division and remainder
+operators, and logical left/right shifts with literal counts (unsuffixed or
+u8 literal, strictly below the operand width). Multiplication uses bounded
+shift/add; division uses restoring binary division with the extended
+remainder carry accounted for. Each arithmetic loop has exactly 16 or 32
+iterations; instruction cycles can still vary with operand values. Dynamic
+division by zero enters the existing nonreturning fault loop, rather than
+returning an invented value. This is a freestanding fault policy, not a
+general Rust panic runtime. No signed arithmetic, dynamic shifts, plain
+multiply operator, general checked arithmetic, or u8 multiply/divide yet.
+All native temporaries are statically budgeted in bank zero.
+
+Nine new test definitions compare native simulation against host integer
+arithmetic, boundary vectors and the TRS-CH-001 numeric subproblem
+2040 / 8 = 255; 255 * 12 = 3060. These do not demonstrate the complete
+moving average or original benchmark. No hardware execution is claimed.
+
+CEP-08A3 initial CI failed: compiler log reported a missing match-arm
+comma in inference.rs (corrected in commit 09b0430168837eb1f71256eb7cf1a3b739c7e617);
+Linux job failed during toolchain setup. The corrected aggregate code and
+new arithmetic package require fresh successful CI. Both frozen Gemini
+fixtures remain unchanged. Next gates: verify exact commit tests, implement
+target usize/index rules and checked references, then enum/match and ISR.
