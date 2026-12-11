@@ -76,7 +76,7 @@ fn pattern(def:&EnumDef,p:&Pat)->R<Pattern>{
 pub(super) enum MatchResult<'a>{Unit,Byte,Enum(&'a EnumDef,u8)}
 impl Compiler{
     pub(super) fn enum_hint(&self,e:&Expr)->Option<EnumDef>{
-        let path=match e{Expr::Path(p)=>&p.path,Expr::Call(c)=>if let Expr::Path(p)=&*c.func{&p.path}else{return None},Expr::Paren(p)=>return self.enum_hint(&p.expr),_=>return None};
+        let path=match e{Expr::Field(f)=>return match self.record_field(f).ok()?.3{FieldType::Enum(def)=>Some(def),_=>None},Expr::Path(p)=>&p.path,Expr::Call(c)=>if let Expr::Path(p)=&*c.func{&p.path}else{return None},Expr::Paren(p)=>return self.enum_hint(&p.expr),_=>return None};
         let (name,_)=variant_path(path)?;
         self.enums.get(&name).cloned()
     }
@@ -84,6 +84,12 @@ impl Compiler{
         match e{
             Expr::Paren(p)=>self.enum_value(&p.expr,def,to),
             Expr::Match(m)=>self.enum_match(m,MatchResult::Enum(def,to)),
+            Expr::Field(f)=>{
+                let (v,offset,index,ty)=self.record_field(f)?;
+                if ty!=FieldType::Enum(def.clone()){return err("nominal enum field type mismatch")}
+                self.observe(v.binding_id,Projection::Field(index),PlaceType::Aggregate,AccessKind::CopyRead,e.span());
+                for i in 0..def.width(){self.emit(I::Byte(O::Movf,v.addr+offset+i,Dest::W));self.emit(I::Movwf(to+i));}Ok(())
+            }
             Expr::Path(p) if p.qself.is_none()&&p.attrs.is_empty()=>{
                 if let Some(name)=p.path.get_ident(){
                     let v=self.var(&name.to_string())?;
@@ -110,8 +116,10 @@ impl Compiler{
     }
     pub(super) fn enum_match(&mut self,m:&syn::ExprMatch,result:MatchResult<'_>)->R<()>{
         if self.memory.leaf||!m.attrs.is_empty(){return err("match unsupported in ISR leaf or with attributes")}
-        let v=self.var(&ident(&m.expr)?)?;
-        let Layout::Enum(def)=v.layout else{return err("match requires a local Copy enum")};
+        let def=if let Some(d)=self.enum_hint(&m.expr){d}else{
+            let v=self.var(&ident(&m.expr)?)?;
+            let Layout::Enum(def)=v.layout else{return err("match requires a Copy enum")};def
+        };
         let mut covered=BTreeSet::new();let mut patterns=Vec::new();
         for a in &m.arms{
             if !a.attrs.is_empty(){return err("match arm attributes unsupported")}
@@ -123,8 +131,7 @@ impl Compiler{
         // Snapshot once: a guard or arm can modify the original enum.
         let saved=self.next;let snapshot=self.next;
         for _ in 0..def.width(){self.alloc()?;}
-        self.observe(v.binding_id,Projection::Whole,PlaceType::Aggregate,AccessKind::CopyRead,m.expr.span());
-        for i in 0..def.width(){self.emit(I::Byte(O::Movf,v.addr+i,Dest::W));self.emit(I::Movwf(snapshot+i));}
+        self.enum_value(&m.expr,&def,snapshot)?;
         let mut exits=Vec::new();
         for (a,p) in m.arms.iter().zip(patterns){
             let mut hits=Vec::new();
