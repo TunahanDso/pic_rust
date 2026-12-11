@@ -176,15 +176,22 @@ impl Machine {
  }
  pub fn interrupt_active(&self)->bool{self.interrupt_active}
  fn file_addr(&self,f:u16)->u16{(((self.ram[3]>>5)&3)as u16)*128+(f&127)}
+ // INDF is not storage: it addresses FSR plus the STATUS.IRP bit.
+ fn effective_file(&self,f:u16)->Option<u16>{
+    if f&127!=0{return Some(self.file_addr(f))}
+    let a=u16::from(self.ram[4])|((u16::from(self.ram[3])&0x80)<<1);
+    if a&127==0{None}else{Some(a)}
+ }
  fn read_file(&mut self,f:u16)->u8{
-    let address=self.file_addr(f);
+    let Some(address)=self.effective_file(f)else{return 0};
     if self.device.id=="pic16f887"&&self.canonical(address as usize)==0x1a{
         let byte=self.uart_rx.read();self.sync_uart_rx();return byte
     }
     self.memory(address)
  }
  fn write_file(&mut self,f:u16,v:u8){
-  let a=self.canonical(self.file_addr(f)as usize);
+  let Some(address)=self.effective_file(f)else{return};
+  let a=self.canonical(address as usize);
   if a==0x1a&&self.device.id=="pic16f887"{return} // RCREG is read-only.
   if a==2{self.pc=((self.ram[10]as u16&31)<<8)|v as u16;self.cycles+=1;}
   else {let old=self.ram[a];self.ram[a]=v;self.adc_control_write(a,old,v);self.uart_write(a,old,v);if self.device.id=="pic16f887"{if a==1{self.timer0_inhibit=3;if self.ram[0x81]&8==0{self.timer0_phase=0;}}if a==0x81{self.timer0_phase=0;}}if a==0x11||a==0x12{self.prescale_phase=0;self.timer_post=0;}if a==0x0e||a==0x0f{self.timer1_phase=0;}}
