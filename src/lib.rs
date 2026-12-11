@@ -156,7 +156,7 @@ pub fn symbols(source:&str)->Vec<(String,usize)>{
 #[derive(Clone,Debug)]pub struct SemanticSymbol{pub name:String,pub kind:String,pub line:usize,pub signature:String}
 pub fn semantic_symbols(source:&str)->Vec<SemanticSymbol>{
  use syn::spanned::Spanned;
- fn scalar_name(t:&syn::Type)->&str{match t{syn::Type::Path(p) if p.path.is_ident("bool")=>"bool",syn::Type::Path(p) if p.path.is_ident("u8")=>"u8",_=>"?"}}
+ fn scalar_name(t:&syn::Type)->&str{match t{syn::Type::Path(p) if p.path.is_ident("bool")=>"bool",syn::Type::Path(p) if p.path.is_ident("u8")=>"u8",syn::Type::Path(p) if p.path.is_ident("u16")=>"u16",syn::Type::Path(p) if p.path.is_ident("u32")=>"u32",_=>"?"}}
  let Ok(file)=syn::parse_file(source)else{return vec![]};let mut out=Vec::new();
  for item in file.items{match item{
   syn::Item::Fn(f)=>{let name=f.sig.ident.to_string();let args=f.sig.inputs.iter().filter_map(|a|if let syn::FnArg::Typed(t)=a{if let syn::Pat::Ident(p)=&*t.pat{Some(format!("{}: {}",p.ident,scalar_name(&t.ty)))}else{None}}else{None}).collect::<Vec<_>>().join(", ");let ret=match &f.sig.output{syn::ReturnType::Default=>String::new(),syn::ReturnType::Type(_,t)=>format!(" -> {}",scalar_name(t))};out.push(SemanticSymbol{name:name.clone(),kind:"function".into(),line:f.sig.ident.span().start().line,signature:format!("fn {name}({args}){ret}")});},
