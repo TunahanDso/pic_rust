@@ -143,3 +143,26 @@ Native simulator UART Terminal Studio: explicit single-byte RX injection, ASCII/
 ## Architecture stabilization (ASP-01, beta.2.25)
 
 Second external review identified large-file and scope risks from metadata. Actual source inspection confirmed dense main.rs and monolithic methods, but four short handbook files are intentional links to existing canonical content. [Architecture stabilization](architecture-stabilization.md) adds incremental seams and a 5.x scope lock alongside CEP. First desktop mechanical extraction into workspace/dialogs/tools/suite/settings/runtime modules. Compiler and public HAL unchanged. Next: separate suite simulator/programmer/optional integrations with control-flow regression guards; decompose programmer transport/diagnostics without weakening interlocks; split compiler parsing/semantic/lowering responsibilities before introducing typed IR. Existing syntax uses syn, so no bespoke lexer rewrite is required. CI pending for new candidate.
+
+
+## CEP-07A — typed bool slice (development branch)
+
+This starts CEP-07 without promoting or replacing the existing released
+compiler. Boolean local layout and a typed boolean HIR are connected
+directly to the native backend. Short circuit branches preserve
+left-to-right evaluation and prevent runtime side effects in skipped
+operands; invalid skipped operands are still rejected during compilation.
+Explicit bool values are canonical 0/1 and do not implicitly convert to u8.
+Five regression test definitions, including native simulator execution
+and all nine classic target compilation, are added. Existing literal/u8
+condition lowering is preserved. Exact-commit CI and hardware evidence
+remain pending; no complete typed IR, ownership or full Rust claim.
+
+Next acceptance gates: run full existing corpus and new tests on the
+exact commit, compare legacy HEX outputs against baseline, independently
+check truth tables and observable side effects, then extend typed IR to
+byte operands and function signatures. Design explicit reference and
+place representations, CFG and move/loan analysis before exposing
+borrowed references. Keep device resource analysis and HAL ownership
+distinct from language memory safety. Do not advertise a Rust feature
+until its negative tests and native execution evidence are present.
