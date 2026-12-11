@@ -14,11 +14,11 @@ impl Reference{
     }
 }
 #[test]
-fn frozen_challenge_is_parseable_and_currently_rejected(){
+fn frozen_challenge_compiles_without_source_rewrite(){
     assert!(syn::parse_file(ORIGINAL).is_ok());
-    // Explicit baseline: replace this negative assertion with target
-    // acceptance when the required compiler features are implemented.
-    assert!(rustpic::build(ORIGINAL,rustpic::TARGET,rustpic::CLOCK_HZ).is_err());
+    let b=rustpic::build(ORIGINAL,rustpic::TARGET,rustpic::CLOCK_HZ).unwrap();
+    assert!(b.words<=8192);assert!(b.bank_zero_slots<=80);
+    assert!(rustpic::analyze_source_flow(ORIGINAL,rustpic::TARGET,rustpic::CLOCK_HZ).unwrap().functions.iter().all(|f|f.facts.invalid_reads.is_empty()));
 }
 #[test]
 fn cold_start_and_checksum_depth_cap(){
