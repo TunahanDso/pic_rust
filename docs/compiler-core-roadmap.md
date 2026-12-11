@@ -234,3 +234,33 @@ storage reuse, branch joins, reinitialization, loop fixed points, dead storage
 and invalid CFG edges. Exact commit CI is pending. Next: build structured source
 CFG with stable IDs, explicit operand evaluation and scope exit edges; integrate
 the fixed-point solver with that representation before enabling moves/references.
+
+
+## CEP-07D4 — source CFG and dataflow inspection (candidate)
+
+The new `rustpic::analyze_source_flow` API first validates native compilation,
+then builds a separate per-function structured source CFG over catalog binding
+IDs. It models conditional and short-circuit paths, while/loop edges,
+break/continue scope exits, initialized parameters, local reads/initialization,
+and conservative whole-binding effects for projected writes. The fixed-point
+solver returns definite initialization, liveness and invalid reads. Call
+effects are intraprocedural; raw register aliases, recursion, partial moves,
+loans, unwinding and interrupts are not analyzed. No normal-build acceptance
+gate or ownership feature has been enabled. Five new API test definitions
+cover short circuit reachability, loop exits, parameter facts, unreachable
+blocks and unsupported language rejection. Exact-commit CI required.
+
+## TRS-CH-001 — frozen external challenge
+
+See [Gemini challenge](gemini-challenge.md). The original no_std source is
+retained under tests/fixtures; a host behavioral oracle and explicit unsupported
+baseline add three test definitions. The challenge is not yet compiled or run
+on PIC. Feature gates include multi-byte arithmetic, arrays, references,
+trait dispatch, bounded recursion, target runtime and specialized formatting.
+Do not substitute a manually rewritten source for original-language acceptance.
+
+CEP-07C exact commit 3df885783ae12bc1850b3abd43a49e08e0ae9b51 passed all
+four CI workflows. Later candidates require separate exact-commit checks.
+Next: verify source CFG facts against reference cases, introduce non-Copy
+record moves and Copy array/scalar behavior in a restricted source subset,
+with negative tests and native execution evidence before enabling references.
