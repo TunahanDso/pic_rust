@@ -59,7 +59,7 @@ impl<'a> Builder<'a>{
                 let pos=p.ident.span().start();let name=p.ident.to_string();
                 let id=self.catalog.iter().find(|b|!b.parameter&&b.name==name&&b.line==pos.line&&b.column==pos.column+1)
                     .ok_or("source flow: binding identity mismatch")?.id;
-                let record_move=self.catalog.iter().any(|b|b.id==id&&matches!(&b.layout,super::flow::BindingLayout::ByteRecord(_, _)));
+                let record_move=self.catalog.iter().any(|b|b.id==id&&matches!(&b.layout,super::flow::BindingLayout::ByteRecord(_, _)|super::flow::BindingLayout::ScalarRecord(_, _)));
                 if record_move&&matches!(&*init.expr,Expr::Path(_)){
                     let from=self.find(&ident(&init.expr)?).ok_or("source flow: missing record move source")?;
                     self.op(Op::Move(from));
