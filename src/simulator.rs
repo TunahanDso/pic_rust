@@ -588,5 +588,6 @@ mod frozen_controller_runtime{
             if out!=last{seen.push(out);last=out;if seen.len()==expected.len(){break}}
         }
         assert_eq!(seen.as_slice(),&expected);
+        println!("TRS-CH-002 exact source: target={} words={} foreground_bank_zero_slots={} cycles={} PORTB_transitions={:?}",b.target,b.words,b.bank_zero_slots,m.cycles,seen);
     }
 }
