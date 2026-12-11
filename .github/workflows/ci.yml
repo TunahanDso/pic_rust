@@ -9,6 +9,9 @@ jobs:
       - run: cargo test
       - run: cargo test original_controller_with_explicit_external_timer0_fixture -- --nocapture
       - run: cargo test original_filter_with_explicit_adresh_fixture -- --nocapture
+      - run: cargo test --test filter_evidence -- --nocapture
+        env:
+          RUSTPIC_EVIDENCE_DIR: firmware
       - run: cargo test --test controller_evidence -- --nocapture
         env:
           RUSTPIC_EVIDENCE_DIR: firmware
@@ -38,6 +41,9 @@ jobs:
             firmware/gemini-controller.lst
             firmware/gemini-controller-source.rs
             firmware/gemini-controller-layout.txt
+            firmware/gemini-filter.lst
+            firmware/gemini-filter-source.rs
+            firmware/gemini-filter-layout.txt
             firmware/profile-evidence.json
             firmware/expression-evidence.json
             firmware/interrupt-evidence.json
