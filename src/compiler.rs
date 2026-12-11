@@ -50,6 +50,7 @@ struct Compiler {
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
     bindings:Vec<flow::BindingInfo>,
     accesses:Vec<place::PlaceAccess>,
+    has_record_moves:bool,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
 fn ident(e:&Expr)->R<String>{
@@ -505,14 +506,18 @@ impl Compiler{
                 if init.diverge.is_some(){return err("let-else unsupported");}
                 let layout=match ty{
                     Some(ty)=>self.local_layout(ty)?,
-                    None=>self.infer_local(&init.expr)?.layout(),
+                    None=>match &*init.expr{
+                        Expr::Struct(s)=>{let name=s.path.get_ident().ok_or("expected named record initializer")?.to_string();let fields=self.records.get(&name).ok_or("unknown record type")?;Layout::Record(name,fields.clone())}
+                        Expr::Path(_)=>{let name=ident(&init.expr)?;match self.var(&name){Ok(v)=>v.layout,Err(_)=>self.infer_local(&init.expr)?.layout()}}
+                        _=>self.infer_local(&init.expr)?.layout(),
+                    },
                 };
                 if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
                 let Pat::Ident(p)=p else{return err("expected simple local binding");};
                 if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
                 let n=p.ident.to_string();
                 if self.scopes.last().unwrap().contains_key(&n){return err("same-scope shadowing unsupported");}
-                let addr=if matches!(layout,Layout::Byte|Layout::Bool){if matches!(layout,Layout::Bool){self.bool_value(&init.expr)?;}else{self.expr(&init.expr)?;}let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(ty.ok_or("aggregate requires explicit type")?,&layout,&init.expr)?};
+                let addr=if matches!(layout,Layout::Byte|Layout::Bool){if matches!(layout,Layout::Bool){self.bool_value(&init.expr)?;}else{self.expr(&init.expr)?;}let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(&layout,&init.expr)?};
                 self.bind(n,addr,p.mutability.is_some(),layout,false,p.ident.span());
                 Ok(())
             }
@@ -735,6 +740,17 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             I::Nop,I::Nop,I::Nop,I::Nop,I::Return]);
     }
     if c.timer2_isr&&c.code.len()>2048{return err("interrupt firmware currently limited to 2048 program words");}
+    // Move-aware subset must pass the structured source dataflow gate.
+    // This is independent of the native instruction graph.
+    if c.has_record_moves{
+        let source_report=source_flow::report(source,c.bindings.clone())?;
+        for function in &source_report.functions{
+            if let Some(error)=function.facts.invalid_reads.first(){
+                let binding=&source_report.bindings[error.binding];
+                return Err(format!("[line {}, col {}] use of moved or uninitialized binding '{}' in {} (source block {}, operation {})",binding.line,binding.column,binding.name,function.function,error.block,error.operation));
+            }
+        }
+    }
     let report=if inspect{
         let mut entries:Vec<_>=c.addresses.iter().map(|(name,pc)|(name.clone(),*pc)).collect();
         entries.push(("main".into(),main_entry));
