@@ -811,3 +811,35 @@ including unchanged TRS-CH-002 native simulation with external Timer0
 configuration. TRS-CH-001 remains pending. Next: iterator reduction
 and verified RAM-efficient lowering, followed by restricted slice ABI
 and trait dispatch. No frozen challenge source changed.
+
+
+## CEP-08E2 — fused widening iterator reduction (candidate)
+
+Recognizes fixed integer arrays and record array fields with the precise
+pure iter().map(|&x| x as u32).sum() expression, including alpha-renamed
+closure bindings. No iterator or closure heap/object is allocated.
+The compiler validates the closure shape, source element type and
+result width, then emits native loads and a bounded unrolled u32 sum
+using one reusable four-byte element temporary and a carry temporary.
+u8/u16/target usize elements are supported; the sum cannot overflow u32
+because of the bounded array length and element range. u32 elements,
+capturing closures, arbitrary map bodies, iterator storage and generic
+Iterator trait implementations remain unsupported. Source flow observes
+the array owner, so a moved record is not silently readable.
+Six candidate tests cover host differential sums, shared receivers,
+invalid expressions, all classic profiles and the frozen original
+MovingAvg apply method body verbatim in an inherent-impl harness.
+The enclosing trait declaration is not yet supported.
+
+TRS-CH-002 remains verified at a84d420: 486 native instruction words,
+23 foreground bank-zero variable bytes, and 44679 simulated cycles
+for the external Timer0 stimulus sequence. The evidence test now
+exports the exact source, HEX, decoded instruction listing and source
+layout with ISR and Controller::step addresses. These new artifacts
+require their own CI run. The next acceptance stage for TRS-CH-001
+requires slices, trait dispatch and a proven recursive reduction.
+A software stack is not inherently required for the specific checksum:
+a side-effect-free bounded recurrence with wrapping addition can be
+equivalently evaluated as an accumulator loop if the source structure,
+termination and aliasing conditions are verified. No general recursion
+support or full first-challenge execution is claimed.
