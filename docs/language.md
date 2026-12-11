@@ -353,3 +353,33 @@ are included. Exact-commit CI and silicon verification remain separate.
 The original two Gemini programs remain unchanged and unsupported.
 Next: verify the queued candidates before promotion, then expand aggregate
 references and impl/method lowering or enum/match with explicit tests.
+
+
+## CEP-08B1 — Copy enum and match lowering (candidate)
+
+Private non-generic enums with exactly #[derive(Copy, Clone)] support
+1..255 unit or single-u8 tuple variants, with implicit declaration-order
+tags. The compiler uses one tag byte and, when needed, one payload byte.
+The layout is internal, not a Rust foreign ABI guarantee. Enum locals
+support constructor inference, explicit type annotation, same-type Copy,
+and mutable assignment; the RHS is staged before overwriting the owner.
+Match operates on a local enum snapshot, supports unit and tuple patterns,
+wildcards, same-binding or-patterns and boolean guards in source order.
+Unguarded patterns must cover all variants; guarded arms do not count
+towards exhaustiveness. Invalid runtime tags trap. Arms can produce unit
+statements, context-typed u8 results, or an enum value in enum initialization
+and assignment. Pattern payload bindings have their own lexical scopes,
+and conservative source CFG edges model guard failure and arm exit.
+No non-Copy enum, explicit discriminant, match type inference, general
+pattern matching, other payload types, enum fields in records, enum
+parameter/return ABI, early return or impl support yet.
+
+Seven test definitions cover enum state and Copy, nominal mismatch,
+guard/or-pattern behavior, exhaustiveness, ownership across arms, nine
+classic profiles, and the TRS-CH-002 ramp/hold transition sequence via
+native simulator expectations. The latter is an adapted state-machine
+subproblem, not the complete frozen controller benchmark or a Timer0
+interrupt test. Both original challenges remain unchanged. Earlier
+reference candidates remain subject to queued CI; do not claim verification
+until the exact workflows succeed. Next: validate CI, extend enum-valued
+record fields and aggregate reference parameters before method lowering.
