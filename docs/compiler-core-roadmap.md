@@ -202,3 +202,35 @@ Next CEP-07D2: independent source-level typed places and explicit statement
 operations; then structured source CFG, scope-exit edges, short-circuit
 expression paths, forward initialization/move dataflow and backward
 liveness. Only then enable restricted references with conflict checks.
+
+
+## CEP-07D2/D3 foundation — typed places and fixed-point dataflow (candidate)
+
+The native lowering inspection report now includes source-place access observations:
+initialization, scalar copy reads, writes and the explicit UART RX destination write.
+Places use the unique binding ID and a whole/field/constant-index/dynamic-index
+projection, with the selected scalar or aggregate type category and source location.
+Conservative overlap distinguishes separate bindings and separate constant fields or
+indices; dynamic indices may overlap. Observations are ordered by code lowering and
+use symbolic pre-relocation instruction boundaries. A dynamic indexed access is an
+observation of the dispatch operation, not proof that its bounds check succeeded.
+Initialization observations occur after initialization lowering, not at a unique
+runtime event. Raw register aliases, external effects and interrupt concurrency
+are not modeled by this source-place catalog.
+
+A separate whole-binding source dataflow kernel accepts an explicit graph of
+Read/Initialize/Move/StorageDead operations. Forward definite initialization uses
+intersection at reachable joins, and backward liveness uses union across
+successors. A fixed-point iteration handles loops; invalid reads and moves are
+reported only after convergence. Unreachable blocks are excluded. This kernel is
+tested on constructed graphs, NOT connected to source compilation or native
+instruction edges. It is not a borrow checker and does not yet model partial
+moves, loans, dereferences, or Rust NLL. Source CFG with path-specific scope
+exits and typed operations is required before integration. No language safety
+claim is made from native access observations alone.
+
+Eight new test definitions cover place overlap, scalar/aggregate access events,
+storage reuse, branch joins, reinitialization, loop fixed points, dead storage
+and invalid CFG edges. Exact commit CI is pending. Next: build structured source
+CFG with stable IDs, explicit operand evaluation and scope exit edges; integrate
+the fixed-point solver with that representation before enabling moves/references.
