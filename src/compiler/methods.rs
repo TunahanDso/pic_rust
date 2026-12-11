@@ -6,12 +6,12 @@ pub(super) fn method_key(record:&str,method:&str)->String{format!("{record}::{me
 // Preserve source spans for the parameter catalog and source CFG. The
 // internal function key is separate from Rust's identifier namespace.
 pub(super) fn lower_impl(item:&syn::ItemImpl)->R<Vec<(String,Function)>>{
-    if !item.attrs.is_empty()||item.defaultness.is_some()||item.unsafety.is_some()||item.trait_.is_some()||!item.generics.params.is_empty()||item.generics.where_clause.is_some(){return err("expected non-generic inherent impl")}
+    if !item.attrs.is_empty()||item.defaultness.is_some()||item.unsafety.is_some()||!item.generics.params.is_empty()||item.generics.where_clause.is_some(){return err("expected non-generic record impl")}
     let Type::Path(t)=&*item.self_ty else{return err("impl requires a named record type")};
     let record=t.path.get_ident().filter(|_|t.qself.is_none()).ok_or("impl requires a named record type")?.to_string();
     let mut methods=Vec::new();
     for i in &item.items{
-        let syn::ImplItem::Fn(m)=i else{return err("only inherent receiver methods supported")};
+        let syn::ImplItem::Fn(m)=i else{return err("only receiver methods supported")};
         if m.defaultness.is_some(){return err("default method unsupported")}
         let Some(FnArg::Receiver(r))=m.sig.inputs.first() else{return err("method requires &self or &mut self")};
         if !r.attrs.is_empty()||r.colon_token.is_some()||!matches!(&r.reference,Some((_,None))){return err("method requires elided &self or &mut self")}
