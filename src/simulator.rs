@@ -563,3 +563,30 @@ mod indirect_address_tests{
         }
     }
 }
+
+
+#[cfg(test)]
+mod frozen_controller_runtime{
+    use super::*;
+    #[test]
+    fn original_controller_with_explicit_external_timer0_fixture(){
+        let source=include_str!("../tests/fixtures/gemini_challenge/controller.rs");
+        let b=crate::build(source,crate::TARGET,crate::CLOCK_HZ).unwrap();
+        let mut m=Machine::from_build(&b).unwrap();
+        m.run(3000).unwrap();
+        assert_eq!(m.memory(11)&0xa0,0);
+        assert_eq!(m.latch(6),0);
+        // External simulator fixture, NOT instructions in the frozen source:
+        // configure internal clock, prescaler to WDT, reset TMR0, enable GIE/T0IE.
+        m.ram[0x81]=(m.ram[0x81]&!0x20)|8;
+        m.ram[1]=0;m.timer0_phase=0;m.timer0_inhibit=0;
+        m.ram[11]=0xa0;
+        let expected=[15,35,70,120,180,225,255,225,180,120,70,35,15,0];
+        let mut seen=Vec::new();let mut last=0;
+        for _ in 0..100000{
+            m.step().unwrap();let out=m.latch(6);
+            if out!=last{seen.push(out);last=out;if seen.len()==expected.len(){break}}
+        }
+        assert_eq!(seen.as_slice(),&expected);
+    }
+}
