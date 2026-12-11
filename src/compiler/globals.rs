@@ -27,7 +27,7 @@ impl Compiler{
     pub(super) fn collect_static(&mut self,s:&syn::ItemStatic)->R<()>{
         if !s.attrs.is_empty()||!matches!(s.vis,syn::Visibility::Inherited){return err("expected private static")}
         let name=s.ident.to_string();
-        if self.globals.contains_key(&name)||self.constants.contains_key(&name)||self.tables.contains_key(&name){return err("duplicate global value")}
+        if self.globals.contains_key(&name)||self.constants.contains_key(&name)||self.tables.contains_key(&name)||self.pointers.contains_key(&name){return err("duplicate global value")}
         let mutable=matches!(s.mutability,syn::StaticMutability::Mut(_));
         if let Type::Array(t)=&*s.ty{
             if mutable{return err("mutable static arrays unsupported")}
