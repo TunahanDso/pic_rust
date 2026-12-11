@@ -19,7 +19,7 @@ pub(crate) mod place;
 pub(crate) mod dataflow;
 pub(crate) mod source_flow;
 use place::{Projection,PlaceType,AccessKind};
-use aggregate::Layout;
+use aggregate::{Layout,FieldType};
 use memory::MemoryLayout;
 
 type R<T> = Result<T,String>;
@@ -64,7 +64,7 @@ struct Function { ast:ItemFn, params:Vec<(String,Parameter)>, returns:Option<Sca
 #[derive(Default)]
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, hal_claims:crate::hal::Claims,
-    depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,Scalar)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
+    depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,FieldType)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
     bindings:Vec<flow::BindingInfo>,
     accesses:Vec<place::PlaceAccess>,
@@ -603,7 +603,17 @@ impl Compiler{
                     self.expr(&a.right)?;let temp=self.alloc()?;self.emit(I::Movwf(temp));
                     self.array_access(v,&i.index,Some(temp))?;self.next=temp;return Ok(())
                 }
-                if let Expr::Field(e)=&*a.left{let (v,offset,i,ty)=self.field(e)?;if !v.mutable{return err("record is immutable")}
+                if let Expr::Field(e)=&*a.left{let (v,offset,i,field)=self.record_field(e)?;if !v.mutable{return err("record is immutable")}
+                    let ty=match field{
+                        FieldType::Scalar(t)=>t,
+                        FieldType::Enum(def)=>{
+                            let saved=self.next;let temp=self.next;for _ in 0..def.width(){self.alloc()?;}
+                            self.enum_value(&a.right,&def,temp)?;
+                            self.observe(v.binding_id,Projection::Field(i),PlaceType::Aggregate,AccessKind::Write,e.span());
+                            for j in 0..def.width(){self.emit(I::Byte(O::Movf,temp+j,Dest::W));self.emit(I::Movwf(v.addr+offset+j));}
+                            self.next=saved;return Ok(())
+                        }
+                    };
                     let kind=match ty{Scalar::Wide(w)=>{let saved=self.next;let temp=self.wide_alloc(w)?;self.wide_value(&a.right,temp,w)?;self.wide_copy(temp,v.addr+offset,w);self.next=saved;wide::wide_place(w)},_=>{self.scalar_value(&a.right,ty)?;self.emit(I::Movwf(v.addr+offset));if ty==Scalar::Bool{PlaceType::Bool}else{PlaceType::U8}}};
                     self.observe(v.binding_id,Projection::Field(i),kind,AccessKind::Write,e.span());return Ok(())}
                 let v=self.var(&ident(&a.left)?)?;
@@ -722,18 +732,21 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
     let mut handler:Option<Function>=None;
     let mut interrupt_name=None;
+    // Collect enum definitions first, independently of declaration order.
     for item in &ast.items{
         if let Item::Enum(e)=item{
             let def=enumeration::declaration(e)?;
-            if c.records.contains_key(&def.name)||c.enums.insert(def.name.clone(),def).is_some(){return err("duplicate nominal type")}
-            continue
+            if c.enums.insert(def.name.clone(),def).is_some(){return err("duplicate nominal type")}
         }
+    }
+    for item in &ast.items{
+        if matches!(item,Item::Enum(_)){continue}
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
             let syn::Fields::Named(fields)=&st.fields else{return err("expected named byte fields")};
             if fields.named.is_empty()||fields.named.len()>64{return err("expected 1..64 fields")}
             let mut names=Vec::new();
-            for field in &fields.named{let n=field.ident.as_ref().unwrap().to_string();let ty=Scalar::from_type(&field.ty).ok_or("expected scalar record field")?;if !field.attrs.is_empty()||!matches!(field.vis,syn::Visibility::Inherited)||names.iter().any(|(name,_)|name==&n){return err("expected distinct private scalar fields")}names.push((n,ty));}
+            for field in &fields.named{let n=field.ident.as_ref().unwrap().to_string();let ty=if let Some(t)=Scalar::from_type(&field.ty){FieldType::Scalar(t)}else if let Type::Path(p)=&field.ty{let name=p.path.get_ident().filter(|_|p.qself.is_none()).ok_or("expected scalar or Copy enum field")?;FieldType::Enum(c.enums.get(&name.to_string()).ok_or("expected scalar or Copy enum field")?.clone())}else{return err("expected scalar or Copy enum field")};if !field.attrs.is_empty()||!matches!(field.vis,syn::Visibility::Inherited)||names.iter().any(|(name,_)|name==&n){return err("expected distinct private scalar fields")}names.push((n,ty));}
             if names.iter().map(|(_,t)|usize::from(t.width())).sum::<usize>()>64{return err("record exceeds 64 byte layout budget")}
             if c.enums.contains_key(&st.ident.to_string())||c.records.insert(st.ident.to_string(),names).is_some(){return err("duplicate record type")}continue;
         }
