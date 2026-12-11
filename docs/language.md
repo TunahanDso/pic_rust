@@ -84,3 +84,41 @@ fn main() {
 ```
 
 This supersedes CEP-07A's restriction on bool function parameters/results. No general inference, references, ownership, bool aggregates, bool ISR locals or general MIR yet. Existing ABI call-depth and RAM limits apply. Five new compiler regression test definitions and one outline test are included; exact-commit CI and physical acceptance remain separate.
+
+
+## CEP-07C — bounded initializer-local scalar inference (candidate)
+
+An initialized simple local may omit its type annotation when its initializer
+establishes a supported scalar type. Inference uses explicit u8 suffixes,
+known scalar bindings and constants, typed function results, byte field/index
+access, supported byte-returning intrinsics, boolean literals, and supported
+operators. Integer literals without a suffix can adopt a known u8 operand
+type in an inferred binary expression, but cannot establish a type alone.
+The same scalar storage and native lowering as explicit declarations are used.
+
+```rust
+fn main() {
+    let mut count = 10u8;
+    let enabled = true;
+    let mut go = enabled && count < 12;
+    while go {
+        count = count.wrapping_add(1);
+        go = count < 12;
+    }
+    if !go { write_reg(PORTD, count); }
+    loop {}
+}
+```
+
+This is not whole-function Rust inference: no later-use constraints, general
+integer fallback to i32, uninitialized declarations, wildcard type annotation,
+aggregate inference or general type variables. For example, `let n = 10;`
+and `let b = 1 < 2;` are rejected in inferred initializers; use a supported
+annotation or explicit u8 operand. Previously accepted explicitly typed
+programs retain their existing contextual byte rules. The inference pass
+does not emit instructions or allocate target memory. Existing lowering
+checks intrinsic arguments, function signatures, mutability and resources.
+
+Five regression test definitions cover simulator behavior, inferred call and
+aggregate-member results, explicit/inferred HEX equivalence, negative type
+cases and the nine classic device profiles. Exact-commit CI is required.
