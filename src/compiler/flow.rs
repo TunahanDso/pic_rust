@@ -6,12 +6,12 @@ use std::collections::BTreeSet;
 use super::place::PlaceAccess;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum BindingLayout { U8, Bool, ByteArray(u8), ByteRecord(Vec<String>) }
+pub enum BindingLayout { U8, Bool, ByteArray(u8), ByteRecord(String,Vec<String>) }
 impl From<&Layout> for BindingLayout{
     fn from(layout:&Layout)->Self{
         match layout{
             Layout::Byte=>Self::U8,Layout::Bool=>Self::Bool,
-            Layout::Array(n)=>Self::ByteArray(*n),Layout::Record(fields)=>Self::ByteRecord(fields.clone()),
+            Layout::Array(n)=>Self::ByteArray(*n),Layout::Record(name,fields)=>Self::ByteRecord(name.clone(),fields.clone()),
         }
     }
 }
