@@ -36,7 +36,8 @@ jobs:
       - name: Compile unchanged C at every optimization level
         run: |
           xc8-cc --version | tee benchmark-output/xc8-version.txt
-          cp benchmarks/xc8_controller/controller.c benchmark-output/controller.c
+          cp benchmarks/xc8_controller/controller_v2.c benchmark-output/controller.c
+          sha256sum benchmark-output/controller.c | tee benchmark-output/source-sha256.txt
           failed=0
           for opt in O0 O1 O2 O3 Os; do
             mkdir -p "benchmark-output/$opt"
@@ -61,5 +62,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: xc8-controller-comparison
+          name: xc8-controller-v2-comparison
           path: benchmark-output/
