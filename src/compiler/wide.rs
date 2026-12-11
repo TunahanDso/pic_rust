@@ -15,7 +15,33 @@ pub(super) fn width_of_type(t:&Type)->Option<u8>{
     }
     None
 }
+pub(super) fn index_literal(e:&Expr)->R<u16>{
+    if let Expr::Lit(l)=e{
+        if l.attrs.is_empty(){
+            if let Lit::Int(n)=&l.lit{
+                if n.suffix()=="usize"{return n.base10_parse::<u16>().map_err(|e|e.to_string())}
+            }
+        }
+    }
+    number(e)
+}
 impl Compiler{
+    // Existing u8 index extension remains accepted for legacy programs.
+    // A usize index must pass a high-byte guard BEFORE narrowing to W.
+    pub(super) fn index_byte(&mut self,e:&Expr)->R<()>{
+        match self.wide_hint(e){
+            Some(USIZE)=>{
+                let saved=self.next;let tmp=self.wide_alloc(USIZE)?;
+                self.wide_value(e,tmp,USIZE)?;
+                self.emit(I::Byte(O::Movf,tmp+1,Dest::W));
+                self.emit(I::Bit(B::Btfsc,d::STATUS,2));let valid=self.jump();
+                self.back(self.pos())?;self.patch(valid,self.pos())?;
+                self.emit(I::Byte(O::Movf,tmp,Dest::W));self.next=saved;Ok(())
+            }
+            Some(_)=>err("wide array index requires explicit usize cast"),
+            None=>self.expr(e),
+        }
+    }
     pub(super) fn wide_hint(&self,e:&Expr)->Option<u8>{
         match e{
             Expr::Path(_)=>match self.var(&ident(e).ok()?).ok()?.layout{Layout::Wide(w)=>Some(w),_=>None},
