@@ -166,3 +166,7 @@ place representations, CFG and move/loan analysis before exposing
 borrowed references. Keep device resource analysis and HAL ownership
 distinct from language memory safety. Do not advertise a Rust feature
 until its negative tests and native execution evidence are present.
+
+## CEP-07B — typed scalar function ABI (development branch)
+
+Extends the initial typed bool expression slice to typed function signatures, argument checking, typed return values and bool-returning call nodes. Existing u8 ABI and static disjoint frames remain; mixed scalar calls reuse the existing scratch spill protocol. New positive/negative tests cover nested calls, short-circuit side effects, invalid skipped operands, type mismatches, recursion, nine target profiles and semantic outline. No general typed MIR, ownership or inference yet. CEP-07A commit 876c19d79a317dd4bd5a1d4c8d6a36eb8c25a04d passed RustPIC CI and AVR build; desktop and newer exact-commit checks must be verified separately. Next: unify scalar expression typing and add bounded inference before CFG/place/loan analysis.
