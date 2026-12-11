@@ -75,6 +75,7 @@ struct Compiler {
     loan_error:Option<String>,
     call_loans:Vec<reference::CallLoan>,
     enums:BTreeMap<String,enumeration::EnumDef>,
+    return_context:Option<Option<Scalar>>,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
 fn ident(e:&Expr)->R<String>{
@@ -423,6 +424,18 @@ impl Compiler{
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>{self.deref_read(&u.expr,Scalar::Byte,e.span(),None)},
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{self.expr(&u.expr)?;self.emit(I::Literal(L::Xorlw,255));Ok(())}
             Expr::Binary(b)=>{
+                if matches!(b.op,BinOp::Add(_)|BinOp::Sub(_)){
+                    if self.memory.leaf{return err("checked arithmetic unsupported in ISR leaf")}
+                    let add=matches!(b.op,BinOp::Add(_));
+                    let f=self.operands(&b.left,&b.right)?;
+                    self.emit(I::Byte(if add{O::Addwf}else{O::Subwf},f,Dest::W));
+                    // Carry means addition overflow; cleared carry means subtraction underflow.
+                    // A distinct fault block avoids entering a relocated skip/branch pair.
+                    self.emit(I::Bit(if add{B::Btfsc}else{B::Btfss},d::STATUS,0));
+                    let fault=self.jump();let done=self.jump();
+                    self.patch(fault,self.pos())?;self.back(self.pos())?;self.patch(done,self.pos())?;
+                    return Ok(())
+                }
                 let op=match b.op{BinOp::BitAnd(_)=>O::Andwf,BinOp::BitOr(_)=>O::Iorwf,BinOp::BitXor(_)=>O::Xorwf,
                     _=>return err("use wrapping_add/wrapping_sub for arithmetic; comparisons only in conditions")};
                 let f=self.operands(&b.left,&b.right)?;self.emit(I::Byte(op,f,Dest::W));Ok(())
@@ -605,8 +618,25 @@ impl Compiler{
             _=>err("unsupported statement"),
         }
     }
+    fn return_value(&mut self,e:&Expr,ty:Scalar)->R<()>{
+        if let Scalar::Wide(w)=ty{
+            let saved=self.next;let result=self.wide_alloc(w)?;self.wide_value(e,result,w)?;
+            for i in 0..wide::bytes(w){self.emit(I::Byte(O::Movf,result+i,Dest::W));self.emit(I::Movwf(self.memory.scratch(i)?));}
+            self.next=saved;Ok(())
+        }else{self.scalar_value(e,ty)}
+    }
     fn statement_expr(&mut self,e:&Expr)->R<()>{
         match e {
+            Expr::Return(r)=>{
+                if !r.attrs.is_empty(){return err("return attributes unsupported")}
+                let ty=self.return_context.ok_or("explicit return requires a private user function or method")?;
+                match (ty,&r.expr){
+                    (Some(t),Some(v))=>self.return_value(v,t)?,
+                    (None,None)=>{},
+                    _=>return err("return value does not match function signature"),
+                }
+                self.emit(I::Return);Ok(())
+            }
             Expr::Assign(a)=>{
                 if let Expr::Unary(u)=&*a.left{if matches!(u.op,syn::UnOp::Deref(_)){return self.deref_write(&u.expr,&a.right,a.left.span())}}
                 if let Expr::Index(i)=&*a.left{
@@ -843,18 +873,18 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             offset+=ty.width();
             c.bind(p,addr,false,ty.layout(),true,f.ast.sig.inputs[index].span());
         }
+        c.return_context=Some(f.returns);
         let stmts=&f.ast.block.stmts;
         if let Some(ty)=f.returns {
             let Some((last,rest))=stmts.split_last() else{return err("missing scalar tail expression");};
             for s in rest{c.stmt(s)?;}
-            let Stmt::Expr(e,None)=last else{return err("scalar function must end in a tail expression");};
-            if let Scalar::Wide(w)=ty{
-                let saved=c.next;let result=c.wide_alloc(w)?;c.wide_value(e,result,w)?;
-                for i in 0..wide::bytes(w){c.emit(I::Byte(O::Movf,result+i,Dest::W));c.emit(I::Movwf(c.memory.scratch(i)?));}
-                c.next=saved;
-            }else{c.scalar_value(e,ty)?;}
+            match last{
+                Stmt::Expr(Expr::Return(_),_)=>c.stmt(last)?,
+                Stmt::Expr(e,None)=>c.return_value(e,ty)?,
+                _=>return err("scalar function must end in a tail expression or explicit return"),
+            }
         }else{for s in stmts{c.stmt(s)?;}}
-        c.leave();c.emit(I::Return);
+        c.return_context=None;c.leave();c.emit(I::Return);
     }
     check_depth("main",&c.edges,&mut Vec::new(),c.memory.max_calls)?;
     for name in c.functions.keys(){check_depth(name,&c.edges,&mut Vec::new(),c.memory.max_calls)?;}
@@ -931,7 +961,7 @@ fn relocate_pages(code:Vec<I>,limit:usize)->R<Vec<I>>{
 mod tests{
     use super::*;
     #[test]fn accepts_core(){assert!(compile("fn main(){let mut a:u8=12;let b:u8=56;a=a.wrapping_add(b);if a==68{gpio_high();}else{gpio_low();}while a>=1{a=a.wrapping_sub(1);}loop{break;}}").is_ok());}
-    #[test]fn rejects_bad(){for s in ["fn main(){let a:u8=256;}","fn main(){let a:u8=1;a=2;}","fn main(){let a:u8=1;let b:u8=a+1;}","fn main(){break;}","fn main(){write_reg(UNKNOWN,1);}","fn main(){let a:u16=65536;}"]{assert!(compile(s).is_err(),"{s}");}}
+    #[test]fn rejects_bad(){for s in ["fn main(){let a:u8=256;}","fn main(){let a:u8=1;a=2;}","fn main(){let a:u8=1;let b:u8=a+true;}","fn main(){break;}","fn main(){write_reg(UNKNOWN,1);}","fn main(){let a:u16=65536;}"]{assert!(compile(s).is_err(),"{s}");}}
     #[test]fn functions(){
         assert!(compile("fn add(a:u8)->u8{a.wrapping_add(1)} fn main(){let b:u8=add(7);if b==8{gpio_high();}}").is_ok());
         assert!(compile("fn f(){f();} fn main(){f();}").is_err());
