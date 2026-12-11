@@ -59,8 +59,8 @@ impl<'a> Builder<'a>{
                 let pos=p.ident.span().start();let name=p.ident.to_string();
                 let id=self.catalog.iter().find(|b|!b.parameter&&b.name==name&&b.line==pos.line&&b.column==pos.column+1)
                     .ok_or("source flow: binding identity mismatch")?.id;
-                let record_move=self.catalog.iter().any(|b|b.id==id&&matches!(&b.layout,super::flow::BindingLayout::ByteRecord(_, _)|super::flow::BindingLayout::ScalarRecord(_, _)|super::flow::BindingLayout::EnumRecord(_, _)|super::flow::BindingLayout::AggregateRecord(_, _)));
-                if record_move&&matches!(&*init.expr,Expr::Path(_)){
+                let record_move=self.catalog.iter().any(|b|b.id==id&&matches!(&b.layout,super::flow::BindingLayout::UnitRecord(_)|super::flow::BindingLayout::ByteRecord(_, _)|super::flow::BindingLayout::ScalarRecord(_, _)|super::flow::BindingLayout::EnumRecord(_, _)|super::flow::BindingLayout::AggregateRecord(_, _)));
+                if record_move&&matches!(&*init.expr,Expr::Path(_))&&ident(&init.expr).ok().and_then(|n|self.find(&n)).is_some(){
                     let from=self.find(&ident(&init.expr)?).ok_or("source flow: missing record move source")?;
                     self.op(Op::Move(from));
                 }else{self.value(&init.expr)?;}
@@ -103,7 +103,7 @@ impl<'a> Builder<'a>{
             Expr::MethodCall(m)=>{self.value(&m.receiver)?;for a in &m.args{self.value(a)?;}Ok(())},
             Expr::Call(c)=>{
                 if let Expr::Path(p)=&*c.func{if super::enumeration::variant_path(&p.path).is_some(){for a in &c.args{self.value(a)?;}return Ok(())}}
-                let name=ident(&c.func)?;
+                let name=super::volatile::call_name(&c.func)?;
                 match name.as_str(){
                     "read_volatile"=>self.value(&c.args[0]),
                     "write_volatile"=>{self.value(&c.args[1])?;self.value(&c.args[0])},
