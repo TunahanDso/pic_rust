@@ -20,6 +20,7 @@ mod methods;
 mod traits;
 mod devirtualize;
 mod formatting;
+mod frames;
 mod enumeration;
 mod reference;
 mod wide;
@@ -80,6 +81,7 @@ struct Function { ast:ItemFn, params:Vec<(String,Parameter)>, returns:Option<Sca
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, timer0_isr:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,FieldType)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
+    frame_calls:Vec<(String,String,u8)>,
     unit_records:std::collections::BTreeSet<String>,
     fmt_sinks:std::collections::BTreeSet<String>,
     trait_contracts:traits::Traits,
@@ -351,6 +353,7 @@ impl Compiler{
             self.next=base;
         }
         self.call_loans.truncate(loan_base);
+        self.frame_calls.push((self.current.clone(),name.clone(),self.next));
         let p=self.pos();self.emit(I::Nop);self.calls.push((p,name.clone()));
         self.edges.entry(self.current.clone()).or_default().push(name);
         // Callee result in W. 0x72 is reserved common scratch; no calls or
@@ -825,6 +828,17 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
     Ok((words,slots))
 }
 fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool)->R<(Vec<u16>,u8,Option<flow::FlowReport>)>{
+    match compile_pass(source,device,memory,inspect,None,None){
+        Err(e) if memory==MemoryLayout::default()&&e.contains("bank-zero variable RAM exhausted")=>{
+            let mut measured=frames::Measure::default();
+            compile_pass(source,device,memory,false,Some(&mut measured),None)?;
+            let bases=measured.bases(memory)?;
+            compile_pass(source,device,memory,inspect,None,Some(&bases))
+        }
+        result=>result
+    }
+}
+fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mut measure:Option<&mut frames::Measure>,bases:Option<&BTreeMap<String,u8>>)->R<(Vec<u16>,u8,Option<flow::FlowReport>)>{
     if memory.leaf{return err("leaf layout is for isolated handler lowering only");}
     if memory!=MemoryLayout::default()&&device.id!="pic16f887"{return err("experimental interrupt memory layout requires PIC16F887");}
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
@@ -950,11 +964,17 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     let main=c.functions.remove("main").ok_or("missing fn main()")?;
     if !main.params.is_empty() || main.returns.is_some(){return err("main must have no arguments or return");}
     let main_entry=c.pos();
+    let frame_floor=c.next;
+    if let Some(m)=measure.as_deref_mut(){m.floor=frame_floor;}
+    if let Some(b)=bases{c.next=*b.get("main").ok_or("missing main frame placement")?;}
     c.block(&main.ast.block)?;
+    if let Some(m)=measure.as_deref_mut(){m.peaks.insert("main".into(),c.high);}
     let halt=c.pos();c.back(halt)?;
     let funcs:Vec<_>=c.functions.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
     for (name,f) in funcs{
-        c.current=name.clone();c.addresses.insert(name,c.pos());c.next=c.high;c.enter();
+        c.current=name.clone();c.addresses.insert(name.clone(),c.pos());
+        c.next=if measure.is_some(){c.high=frame_floor;frame_floor}else if let Some(b)=bases{*b.get(&name).ok_or("missing function frame placement")?}else{c.high};
+        c.enter();
         let bytes:u8=f.params.iter().map(|(_,t)|t.width()).sum();
         if bytes>c.memory.scratch_len{return err("function argument bytes exceed ABI scratch budget");}
         let mut offset=0;
@@ -970,7 +990,9 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         c.return_context=Some(f.returns);
         if let Some(plan)=recursion::recognize(&f.ast){
             c.prefix_sum(plan)?;
-            c.return_context=None;c.leave();c.emit(I::Return);continue;
+            c.return_context=None;c.leave();c.emit(I::Return);
+            if let Some(m)=measure.as_deref_mut(){m.peaks.insert(name.clone(),c.high);}
+            continue;
         }
         let stmts=&f.ast.block.stmts;
         if let Some(ty)=f.returns {
@@ -983,9 +1005,12 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             }
         }else{for s in stmts{c.stmt(s)?;}}
         c.return_context=None;c.leave();c.emit(I::Return);
+        if let Some(m)=measure.as_deref_mut(){m.peaks.insert(name,c.high);}
     }
     check_depth("main",&c.edges,&mut Vec::new(),c.memory.max_calls)?;
     for name in c.functions.keys(){check_depth(name,&c.edges,&mut Vec::new(),c.memory.max_calls)?;}
+    if let Some(m)=measure.as_deref_mut(){m.calls=c.frame_calls.clone();}
+    if let Some(b)=bases{for (_,callee,end) in &c.frame_calls{if b[callee]<*end{return err("final call-frame overlap check failed")}}}
     for (p,name) in &c.calls{
         let a=*c.addresses.get(name).ok_or("unresolved function")?;
         if a>=device.flash_words{return err("program exceeds target flash");}
