@@ -1,0 +1,155 @@
+//! CEP-08A1: little-endian local u16/u32 arithmetic on the 8-bit ALU.
+//! No wide function ABI, aggregate fields, or general integer inference yet.
+use super::*;
+
+pub(super) fn width_of_type(t:&Type)->Option<u8>{
+    if let Type::Path(p)=t{
+        if p.qself.is_none(){
+            if p.path.is_ident("u16"){return Some(2)}
+            if p.path.is_ident("u32"){return Some(4)}
+        }
+    }
+    None
+}
+impl Compiler{
+    pub(super) fn wide_hint(&self,e:&Expr)->Option<u8>{
+        match e{
+            Expr::Path(_)=>match self.var(&ident(e).ok()?).ok()?.layout{Layout::Wide(w)=>Some(w),_=>None},
+            Expr::Lit(l)=>match &l.lit{Lit::Int(n)=>match n.suffix(){"u16"=>Some(2),"u32"=>Some(4),_=>None},_=>None},
+            Expr::Paren(p)=>self.wide_hint(&p.expr),
+            Expr::Cast(c)=>width_of_type(&c.ty),
+            Expr::Unary(u)=>self.wide_hint(&u.expr),
+            Expr::MethodCall(m)=>self.wide_hint(&m.receiver),
+            Expr::Binary(b) if matches!(b.op,BinOp::BitAnd(_)|BinOp::BitOr(_)|BinOp::BitXor(_))=>self.wide_hint(&b.left).or_else(||self.wide_hint(&b.right)),
+            _=>None,
+        }
+    }
+    pub(super) fn wide_alloc(&mut self,w:u8)->R<u8>{
+        let base=self.next;for _ in 0..w{self.alloc()?;}Ok(base)
+    }
+    fn wide_copy(&mut self,from:u8,to:u8,w:u8){
+        for i in 0..w{self.emit(I::Byte(O::Movf,from+i,Dest::W));self.emit(I::Movwf(to+i));}
+    }
+    fn wide_literal(&mut self,n:u32,to:u8,w:u8)->R<()>{
+        if w==2&&n>65535{return err("u16 literal out of range")}
+        for i in 0..w{self.byte(((n>>(8*i))&255)as u16)?;self.emit(I::Movwf(to+i));}Ok(())
+    }
+    pub(super) fn wide_value(&mut self,e:&Expr,to:u8,w:u8)->R<()>{
+        self.wide_inner(e,to,w).map_err(|message|located(message,e.span()))
+    }
+    fn wide_inner(&mut self,e:&Expr,to:u8,w:u8)->R<()>{
+        if let Some(actual)=self.wide_hint(e){if actual!=w{return err("wide integer type mismatch")}}
+        match e{
+            Expr::Lit(l)=>{
+                let Lit::Int(n)=&l.lit else{return err("expected wide integer literal")};
+                if !matches!((w,n.suffix()),(_,"")|(2,"u16")|(4,"u32")){return err("wide integer literal suffix mismatch")}
+                self.wide_literal(n.base10_parse::<u32>().map_err(|e|e.to_string())?,to,w)
+            }
+            Expr::Path(_)=>{
+                let v=self.var(&ident(e)?)?;
+                if v.layout!=Layout::Wide(w){return err("wide integer binding type mismatch")}
+                self.observe(v.binding_id,Projection::Whole,wide_place(w),AccessKind::CopyRead,e.span());
+                self.wide_copy(v.addr,to,w);Ok(())
+            }
+            Expr::Paren(p)=>self.wide_value(&p.expr,to,w),
+            Expr::Cast(c)=>{
+                if width_of_type(&c.ty)!=Some(w){return err("wide cast target mismatch")}
+                if let Some(src)=self.wide_hint(&c.expr){
+                    let saved=self.next;let tmp=self.wide_alloc(src)?;
+                    self.wide_value(&c.expr,tmp,src)?;
+                    self.wide_copy(tmp,to,w.min(src));
+                    for i in src..w{self.emit(I::Clrf(to+i));}
+                    self.next=saved;Ok(())
+                }else{
+                    // Restrict casts from narrow values to established u8 expressions.
+                    if self.infer_local(&c.expr)?!=Scalar::Byte{return err("cast source must be u8 or wide integer")}
+                    self.expr(&c.expr)?;self.emit(I::Movwf(to));
+                    for i in 1..w{self.emit(I::Clrf(to+i));}Ok(())
+                }
+            }
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{
+                self.wide_value(&u.expr,to,w)?;
+                for i in 0..w{self.emit(I::Byte(O::Comf,to+i,Dest::F));}Ok(())
+            }
+            Expr::MethodCall(m)=>{
+                if m.args.len()!=1||m.turbofish.is_some()||!m.attrs.is_empty(){return err("expected one wide wrapping argument")}
+                let add=match m.method.to_string().as_str(){"wrapping_add"=>true,"wrapping_sub"=>false,_=>return err("unsupported wide integer method")};
+                if self.wide_hint(&m.receiver)!=Some(w){return err("wide wrapping receiver requires known type")}
+                let saved=self.next;let a=self.wide_alloc(w)?;let b=self.wide_alloc(w)?;
+                self.wide_value(&m.receiver,a,w)?;self.wide_value(&m.args[0],b,w)?;
+                self.wide_arithmetic(a,b,to,w,add)?;
+                self.next=saved;Ok(())
+            }
+            Expr::Binary(b)=>{
+                let op=match b.op{BinOp::BitAnd(_)=>O::Andwf,BinOp::BitOr(_)=>O::Iorwf,BinOp::BitXor(_)=>O::Xorwf,_=>return err("use wide wrapping_add/wrapping_sub or bitwise operations")};
+                let saved=self.next;let a=self.wide_alloc(w)?;let rhs=self.wide_alloc(w)?;
+                self.wide_value(&b.left,a,w)?;self.wide_value(&b.right,rhs,w)?;
+                for i in 0..w{self.emit(I::Byte(O::Movf,rhs+i,Dest::W));self.emit(I::Byte(op,a+i,Dest::W));self.emit(I::Movwf(to+i));}
+                self.next=saved;Ok(())
+            }
+            _=>err("unsupported wide expression"),
+        }
+    }
+    // C is carry for addition, NOT borrow for subtraction. Save previous C
+    // before the next ALU operation. MOVF/INCF/DECF change Z but not C.
+    fn wide_arithmetic(&mut self,a:u8,b:u8,to:u8,w:u8,add:bool)->R<()>{
+        let saved=self.next;let carry=self.alloc()?;
+        for i in 0..w{
+            if i>0{
+                self.emit(I::Clrf(carry));
+                self.emit(I::Bit(if add{B::Btfsc}else{B::Btfss},d::STATUS,0));
+                self.emit(I::Bit(B::Bsf,carry,0));
+            }
+            self.emit(I::Byte(O::Movf,b+i,Dest::W));
+            self.emit(I::Byte(if add{O::Addwf}else{O::Subwf},a+i,Dest::W));
+            self.emit(I::Movwf(to+i));
+            if i>0{
+                self.emit(I::Bit(B::Btfss,carry,0));let done=self.jump();
+                if add{
+                    self.emit(I::Byte(O::Incf,to+i,Dest::F));
+                    self.emit(I::Bit(B::Btfsc,d::STATUS,2));self.emit(I::Bit(B::Bsf,d::STATUS,0));
+                }else{
+                    self.emit(I::Byte(O::Movf,to+i,Dest::W));
+                    self.emit(I::Bit(B::Btfsc,d::STATUS,2));self.emit(I::Bit(B::Bcf,d::STATUS,0));
+                    self.emit(I::Byte(O::Decf,to+i,Dest::F));
+                }
+                self.patch(done,self.pos())?;
+            }
+        }
+        self.next=saved;Ok(())
+    }
+    pub(super) fn wide_assign(&mut self,v:&Var,e:&Expr,w:u8)->R<()>{
+        let saved=self.next;let tmp=self.wide_alloc(w)?;
+        self.wide_value(e,tmp,w)?;
+        self.observe(v.binding_id,Projection::Whole,wide_place(w),AccessKind::Write,e.span());
+        self.wide_copy(tmp,v.addr,w);self.next=saved;Ok(())
+    }
+    pub(super) fn wide_cast_byte(&mut self,e:&syn::ExprCast)->R<()>{
+        if !is_u8(&e.ty){return err("expected u8 cast target")}
+        let w=self.wide_hint(&e.expr).ok_or("u8 cast requires a known wide source")?;
+        let saved=self.next;let tmp=self.wide_alloc(w)?;
+        self.wide_value(&e.expr,tmp,w)?;self.emit(I::Byte(O::Movf,tmp,Dest::W));self.next=saved;Ok(())
+    }
+    pub(super) fn wide_comparison(&mut self,b:&syn::ExprBinary,w:u8)->R<usize>{
+        let saved=self.next;let a=self.wide_alloc(w)?;let rhs=self.wide_alloc(w)?;
+        self.wide_value(&b.left,a,w)?;self.wide_value(&b.right,rhs,w)?;
+        let (bit,skip)=match b.op{
+            BinOp::Eq(_)|BinOp::Ne(_)=>{
+                let acc=self.alloc()?;self.emit(I::Clrf(acc));
+                for i in 0..w{
+                    self.emit(I::Byte(O::Movf,rhs+i,Dest::W));self.emit(I::Byte(O::Xorwf,a+i,Dest::W));self.emit(I::Byte(O::Iorwf,acc,Dest::F));
+                }
+                (2,if matches!(b.op,BinOp::Eq(_)){B::Btfss}else{B::Btfsc})
+            }
+            BinOp::Lt(_)|BinOp::Ge(_)|BinOp::Gt(_)|BinOp::Le(_)=>{
+                let out=self.wide_alloc(w)?;
+                let (left,right)=if matches!(b.op,BinOp::Gt(_)|BinOp::Le(_)){(rhs,a)}else{(a,rhs)};
+                self.wide_arithmetic(left,right,out,w,false)?;
+                (0,if matches!(b.op,BinOp::Lt(_)|BinOp::Gt(_)){B::Btfsc}else{B::Btfss})
+            }
+            _=>return err("unsupported wide comparison"),
+        };
+        self.next=saved;self.emit(I::Bit(skip,d::STATUS,bit));Ok(self.jump())
+    }
+}
+pub(super) fn wide_place(w:u8)->PlaceType{if w==2{PlaceType::U16}else{PlaceType::U32}}
