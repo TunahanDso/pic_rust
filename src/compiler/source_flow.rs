@@ -103,6 +103,8 @@ impl<'a> Builder<'a>{
                 if let Expr::Path(p)=&*c.func{if super::enumeration::variant_path(&p.path).is_some(){for a in &c.args{self.value(a)?;}return Ok(())}}
                 let name=ident(&c.func)?;
                 match name.as_str(){
+                    "read_volatile"=>self.value(&c.args[0]),
+                    "write_volatile"=>{self.value(&c.args[1])?;self.value(&c.args[0])},
                     "read_reg"=>Ok(()),
                     "write_reg"=>self.value(&c.args[1]),
                     "hal_uart_receive"=>{
