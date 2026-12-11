@@ -9,6 +9,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 }
 
 mod aggregate;
+mod globals;
 mod methods;
 mod enumeration;
 mod reference;
@@ -31,7 +32,7 @@ enum BoolExpr<'a> {
     And(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Or(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Equal(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>, bool),
-    ByteComparison(&'a Expr), Call(&'a syn::ExprCall), Method(&'a syn::ExprMethodCall),
+    Unsafe(&'a syn::ExprUnsafe), ByteComparison(&'a Expr), Call(&'a syn::ExprCall), Method(&'a syn::ExprMethodCall),
 }
 #[derive(Clone)]
 struct Var { addr:u8, mutable:bool, layout:Layout, binding_id:usize }
@@ -76,6 +77,8 @@ struct Compiler {
     call_loans:Vec<reference::CallLoan>,
     enums:BTreeMap<String,enumeration::EnumDef>,
     return_context:Option<Option<Scalar>>,
+    globals:BTreeMap<String,Var>,
+    in_unsafe:bool,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
 fn ident(e:&Expr)->R<String>{
@@ -114,7 +117,9 @@ impl Compiler{
     }
     fn back(&mut self,to:usize)->R<()>{let p=self.jump();self.patch(p,to)}
     fn var(&self,n:&str)->R<Var>{
-        self.scopes.iter().rev().find_map(|s|s.get(n).cloned()).ok_or_else(||format!("unknown variable {n}"))
+        let v=self.type_var(n)?;
+        if self.is_global(&v)&&v.mutable&&!self.in_unsafe{return err("mutable static access requires unsafe block")}
+        Ok(v)
     }
     fn alloc(&mut self)->R<u8>{
         let a=self.memory.allocation(self.next)?;self.next+=1;self.high=self.high.max(self.next);Ok(a)
@@ -357,6 +362,7 @@ impl Compiler{
     }
     fn enter(&mut self){self.scopes.push(BTreeMap::new());}
     fn bind(&mut self,name:String,addr:u8,mutable:bool,layout:Layout,parameter:bool,span:proc_macro2::Span){
+        if self.globals.contains_key(&name){self.loan_error=Some(located("local cannot shadow scalar static".into(),span));}
         let id=self.bindings.len();
         let p=span.start();
         self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
@@ -421,6 +427,7 @@ impl Compiler{
             Expr::Lit(_)=>self.byte(number(e)?),
             Expr::Path(_)=>{let name=ident(e)?;if let Ok(v)=self.var(&name){if !matches!(v.layout,Layout::Byte){return err("select a byte element or field");}self.observe(v.binding_id,Projection::Whole,PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}else if let Some(&n)=self.constants.get(&name){self.byte(n as u16)}else{Err(format!("unknown variable {name}"))}}
             Expr::Paren(p)=>self.expr(&p.expr),
+            Expr::Unsafe(b)=>{let tail=globals::unsafe_tail(b)?;self.with_unsafe(|c|c.expr(tail))},
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>{self.deref_read(&u.expr,Scalar::Byte,e.span(),None)},
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{self.expr(&u.expr)?;self.emit(I::Literal(L::Xorlw,255));Ok(())}
             Expr::Binary(b)=>{
@@ -456,9 +463,10 @@ impl Compiler{
     fn bool_shape(&self,e:&Expr)->bool{
         match e {
             Expr::Lit(l)=>matches!(l.lit,Lit::Bool(_)),
-            Expr::Path(_)=>ident(e).ok().and_then(|n|self.var(&n).ok()).map_or(false,|v|matches!(v.layout,Layout::Bool)),
+            Expr::Path(_)=>ident(e).ok().and_then(|n|self.type_var(&n).ok()).map_or(false,|v|matches!(v.layout,Layout::Bool)),
             Expr::Field(f)=>self.field(f).map_or(false,|(_,_,_,ty)|ty==Scalar::Bool),
             Expr::Paren(p)=>self.bool_shape(&p.expr),
+            Expr::Unsafe(b)=>globals::unsafe_tail(b).map_or(false,|e|self.bool_shape(e)),
             Expr::Call(c)=>ident(&c.func).ok().and_then(|n|self.functions.get(&n)).map_or(false,|f|f.returns==Some(Scalar::Bool)),
             Expr::MethodCall(m) if self.method_record(m).is_some()=>self.method_signature(m).map_or(false,|(_,f)|f.returns==Some(Scalar::Bool)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>self.deref_loan(&u.expr).map_or(false,|(_,l)|l.ty==Scalar::Bool),
@@ -473,6 +481,7 @@ impl Compiler{
             Expr::Path(_)=>{let v=self.var(&ident(e)?)?;if matches!(v.layout,Layout::Bool){Ok(BoolExpr::Load(v,e.span()))}else{err("expected bool binding")}},
             Expr::Field(f)=>{let (v,offset,i,ty)=self.field(f)?;if ty!=Scalar::Bool{return err("expected bool field")}Ok(BoolExpr::Field(v,offset,i,e.span()))},
             Expr::Paren(p)=>self.bool_ir(&p.expr),
+            Expr::Unsafe(b)=>{globals::unsafe_tail(b)?;Ok(BoolExpr::Unsafe(b))},
             Expr::MethodCall(m) if self.method_record(m).is_some()=>{let (_,f)=self.method_signature(m)?;if f.returns==Some(Scalar::Bool)&&f.params.len()==m.args.len()+1{Ok(BoolExpr::Method(m))}else{err("method argument count or bool return type mismatch")}},
             Expr::Call(c)=>{
                 let name=ident(&c.func)?;
@@ -509,6 +518,7 @@ impl Compiler{
             BoolExpr::Deref(u)=>{self.deref_read(&u.expr,Scalar::Bool,u.span(),None)},
             BoolExpr::Load(v,span)=>{self.observe(v.binding_id,Projection::Whole,PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
             BoolExpr::Field(v,offset,i,span)=>{self.observe(v.binding_id,Projection::Field(*i),PlaceType::Bool,AccessKind::CopyRead,*span);self.record_read_byte(v,*offset);Ok(())},
+            BoolExpr::Unsafe(b)=>{let e=globals::unsafe_tail(b)?;self.with_unsafe(|c|c.bool_value(e))},
             BoolExpr::Call(c)=>self.user_call(c,Some(Scalar::Bool)),
             BoolExpr::Method(m)=>self.method_call(m,Some(Scalar::Bool),None),
             BoolExpr::Not(inner)=>{self.emit_bool(inner)?;self.emit(I::Literal(L::Xorlw,1));Ok(())}
@@ -702,6 +712,7 @@ impl Compiler{
                     let end=self.jump();self.patch(no,self.pos())?;self.statement_expr(other)?;self.patch(end,self.pos())?;
                 }else{self.patch(no,self.pos())?;}Ok(())
             }
+            Expr::Unsafe(b) if b.attrs.is_empty()=>self.with_unsafe(|c|c.block(&b.block)),
             Expr::Block(b) if b.label.is_none() && b.attrs.is_empty()=>self.block(&b.block),
             Expr::Loop(l)=>{
                 if self.memory.leaf{return err("ISR leaf cannot loop");}
@@ -784,6 +795,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     }
     for item in &ast.items{
         if matches!(item,Item::Enum(_)|Item::Impl(_)){continue}
+        if let Item::Static(s)=item{c.collect_static(s)?;continue}
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
             let syn::Fields::Named(fields)=&st.fields else{return err("expected named byte fields")};
@@ -796,7 +808,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         if let Item::Const(k)=item{
             if !k.attrs.is_empty()||!matches!(k.vis,syn::Visibility::Inherited)||!k.generics.params.is_empty(){return err("only private literal u8 constants supported");}
             let name=k.ident.to_string();
-            if c.constants.contains_key(&name)||c.tables.contains_key(&name){return err("duplicate constant");}
+            if c.constants.contains_key(&name)||c.tables.contains_key(&name)||c.globals.contains_key(&name){return err("duplicate constant");}
             if let Type::Array(ty)=&*k.ty{
                 let len=number(&ty.len)? as usize;
                 let Expr::Array(values)=&*k.expr else{return err("expected literal byte table");};
@@ -833,6 +845,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             for (key,f) in methods::lower_impl(i)?{if c.functions.insert(key,f).is_some(){return err("duplicate inherent method")}}
         }
     }
+    for n in c.functions.keys(){if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n){return err("duplicate module value name")}}
     if let Some(handler)=handler{
         if c.functions.contains_key(&handler.ast.sig.ident.to_string()){return err("duplicate ISR name");}
         // Vector begins with context save, not a page-dependent branch.
