@@ -88,7 +88,7 @@ impl Compiler{
                 self.observe(v.binding_id,Projection::Whole,wide_place(w),AccessKind::CopyRead,e.span());
                 self.wide_copy(v.addr,to,w);Ok(())
             }
-            Expr::Field(f)=>{let (v,offset,i,ty)=self.field(f)?;if ty!=Scalar::Wide(w){return err("wide field type mismatch")}self.observe(v.binding_id,Projection::Field(i),wide_place(w),AccessKind::CopyRead,e.span());self.wide_copy(v.addr+offset,to,w);Ok(())},
+            Expr::Field(f)=>{let (v,offset,i,ty)=self.field(f)?;if ty!=Scalar::Wide(w){return err("wide field type mismatch")}self.observe(v.binding_id,Projection::Field(i),wide_place(w),AccessKind::CopyRead,e.span());self.record_load(&v,offset,to,bytes(w));Ok(())},
             Expr::Index(i)=>{let v=self.var(&ident(&i.expr)?)?;if !matches!(v.layout,Layout::WideArray(_,width) if width==w){return err("wide array element type mismatch")}self.wide_array_access(v,&i.index,to,false)},
             Expr::Paren(p)=>self.wide_value(&p.expr,to,w),
             Expr::Call(c)=>self.user_call_into(c,Some(Scalar::Wide(w)),Some(to)),
