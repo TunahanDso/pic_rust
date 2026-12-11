@@ -742,3 +742,47 @@ pass its own CI. Next: verified recursive checksum reduction using the
 slice descriptor and bounded iteration, without a recursive hardware
 call chain. Neither full TRS-CH-001 acceptance nor physical silicon
 verification is claimed.
+
+
+## CEP-08E4 — proven recursive prefix-sum reduction (candidate)
+
+A private function with signature (&[u16], u8) -> u32 and the
+precise side-effect-free prefix-sum recurrence is recognized by
+structural AST comparison, independently of function/parameter names.
+The base case must return zero on zero depth or an empty slice; the
+recursive arm must widen the first element and use wrapping_add with
+the same function on the one-element suffix and depth minus one.
+No source-name exemptions, unchecked recursion, or software call stack
+are introduced. An ordinary function call remains, with a bounded native
+loop that consumes the local slice descriptor and depth copies and
+accumulates u32 results. The proof follows induction on min(depth,len):
+both decrease by one in each nonempty step, the read is in bounds,
+and modular addition is associative. Other recursion remains rejected
+by ordinary lowering/call-depth checks. The single inline(never)
+attribute is accepted as an explicit no-inlining hint.
+
+Five candidate regressions include the verbatim frozen checksum
+function with every runtime u8 depth, host prefix-sum comparisons,
+a maximum hardware return-stack depth of one in the direct-call harness,
+empty and forwarded slices, alpha-renaming, negative recurrence
+mutations, and classic targets. These are not yet verified CI results.
+No frozen fixture is modified. The complete TRS-CH-001 still needs
+trait dispatch, zero-sized types and the formatting/MMIO runtime.
+
+### TRS-CH-002 review follow-up (Gemini feedback)
+
+Baseline measured at the verified evidence workflow: 486 native words,
+23 foreground variable slots, 44679 simulated cycles under the existing
+external Timer0 stimulus (not fixed-workload CPU timing). The review
+identifies redundant bank selects, repeated FSR setup, duplicated
+constant-table dispatch and avoidable temporary copies. Track as separate
+optimization tasks: (1) explicit FSR preservation or verified ISR
+non-clobber contract; (2) control-flow-aware bank state and mirrored SFR
+analysis; (3) sequential FSR accesses; (4) shared bounded RETLW tables
+with PCLATH/256-word boundary/call-depth proof; (5) branch-safe peephole
+and dataflow copy elimination. The suggested 200–240 word target is
+an external estimate, not a measured result. Keep original-source
+functional tests, interrupt-context tests, and independent before/after
+size and cycle evidence. Physical F887 validation and atomic counter
+access remain separate from unchanged-source acceptance. Prioritize
+TRS-CH-001 acceptance before broad optimization work.
