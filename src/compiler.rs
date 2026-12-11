@@ -9,6 +9,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 }
 
 mod aggregate;
+mod reference;
 mod wide;
 mod memory;
 mod inference;
@@ -24,7 +25,7 @@ type R<T> = Result<T,String>;
 // CEP-07A: typed boolean HIR. Byte operands retain the established native
 // expression lowering; boolean values are canonical bytes (0 or 1).
 enum BoolExpr<'a> {
-    Literal(bool), Load(Var,proc_macro2::Span), Field(Var,u8,u8,proc_macro2::Span), Not(Box<BoolExpr<'a>>),
+    Literal(bool), Deref(&'a syn::ExprUnary), Load(Var,proc_macro2::Span), Field(Var,u8,u8,proc_macro2::Span), Not(Box<BoolExpr<'a>>),
     And(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Or(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Equal(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>, bool),
@@ -54,6 +55,7 @@ struct Compiler {
     bindings:Vec<flow::BindingInfo>,
     accesses:Vec<place::PlaceAccess>,
     has_record_moves:bool,
+    loan_error:Option<String>,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
 fn ident(e:&Expr)->R<String>{
@@ -314,6 +316,13 @@ impl Compiler{
         self.next=spill_base;self.depth=live;Ok(())
     }
     fn observe(&mut self,binding:usize,projection:Projection,ty:PlaceType,kind:AccessKind,span:proc_macro2::Span){
+        if self.loan_error.is_none(){
+            let p=place::Place{binding,projection:projection.clone()};
+            if let Err(e)=self.check_loan(&p,kind!=AccessKind::CopyRead){self.loan_error=Some(located(e,span));}
+        }
+        self.observe_raw(binding,projection,ty,kind,span);
+    }
+    fn observe_raw(&mut self,binding:usize,projection:Projection,ty:PlaceType,kind:AccessKind,span:proc_macro2::Span){
         let p=span.start();
         self.accesses.push(place::PlaceAccess{place:place::Place{binding,projection},ty,kind,line:p.line,column:p.column+1,symbolic_pc:self.pos()});
     }
@@ -324,7 +333,7 @@ impl Compiler{
         self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
             layout:flow::BindingLayout::from(&layout),mutable,parameter,line:p.line,column:p.column+1,
             bank_zero_address:addr,storage_begin:self.code.len(),lexical_end:None});
-        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,Layout::Wide(w)=>wide::wide_place(*w),_=>PlaceType::Aggregate};
+        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,Layout::Wide(w)=>wide::wide_place(*w),Layout::Reference(_)=>PlaceType::Reference,_=>PlaceType::Aggregate};
         self.observe(id,Projection::Whole,ty,AccessKind::Initialize,span);
         self.scopes.last_mut().unwrap().insert(name,Var{addr,mutable,layout,binding_id:id});
     }
@@ -382,6 +391,7 @@ impl Compiler{
             Expr::Lit(_)=>self.byte(number(e)?),
             Expr::Path(_)=>{let name=ident(e)?;if let Ok(v)=self.var(&name){if !matches!(v.layout,Layout::Byte){return err("select a byte element or field");}self.observe(v.binding_id,Projection::Whole,PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}else if let Some(&n)=self.constants.get(&name){self.byte(n as u16)}else{Err(format!("unknown variable {name}"))}}
             Expr::Paren(p)=>self.expr(&p.expr),
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>{let addr=self.deref_read(&u.expr,Scalar::Byte,e.span())?;self.emit(I::Byte(O::Movf,addr,Dest::W));Ok(())},
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{self.expr(&u.expr)?;self.emit(I::Literal(L::Xorlw,255));Ok(())}
             Expr::Binary(b)=>{
                 let op=match b.op{BinOp::BitAnd(_)=>O::Andwf,BinOp::BitOr(_)=>O::Iorwf,BinOp::BitXor(_)=>O::Xorwf,
@@ -407,6 +417,7 @@ impl Compiler{
             Expr::Field(f)=>self.field(f).map_or(false,|(_,_,_,ty)|ty==Scalar::Bool),
             Expr::Paren(p)=>self.bool_shape(&p.expr),
             Expr::Call(c)=>ident(&c.func).ok().and_then(|n|self.functions.get(&n)).map_or(false,|f|f.returns==Some(Scalar::Bool)),
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>self.deref_loan(&u.expr).map_or(false,|(_,l)|l.ty==Scalar::Bool),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.bool_shape(&u.expr),
             Expr::Binary(b)=>matches!(b.op,BinOp::Eq(_)|BinOp::Ne(_)|BinOp::Lt(_)|BinOp::Le(_)|BinOp::Gt(_)|BinOp::Ge(_)|BinOp::And(_)|BinOp::Or(_)),
             _=>false,
@@ -424,6 +435,7 @@ impl Compiler{
                 if f.returns==Some(Scalar::Bool)&&f.params.len()==c.args.len(){Ok(BoolExpr::Call(c))}
                 else{err("function argument count or bool return type mismatch")}
             },
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>{if self.deref_loan(&u.expr)?.1.ty!=Scalar::Bool{return err("expected bool reference")}Ok(BoolExpr::Deref(u))},
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>Ok(BoolExpr::Not(Box::new(self.bool_ir(&u.expr)?))),
             Expr::Binary(b)=>{
                 match b.op{
@@ -449,6 +461,7 @@ impl Compiler{
     fn emit_bool(&mut self,e:&BoolExpr<'_>)->R<()>{
         match e{
             BoolExpr::Literal(v)=>self.byte(if *v{1}else{0}),
+            BoolExpr::Deref(u)=>{let addr=self.deref_read(&u.expr,Scalar::Bool,u.span())?;self.emit(I::Byte(O::Movf,addr,Dest::W));Ok(())},
             BoolExpr::Load(v,span)=>{self.observe(v.binding_id,Projection::Whole,PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
             BoolExpr::Field(v,offset,i,span)=>{self.observe(v.binding_id,Projection::Field(*i),PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr+*offset,Dest::W));Ok(())},
             BoolExpr::Call(c)=>self.user_call(c,Some(Scalar::Bool)),
@@ -530,6 +543,13 @@ impl Compiler{
                 let (p,ty)=match &l.pat{Pat::Type(t)=>(&*t.pat,Some(&*t.ty)),other=>(other,None)};
                 let init=l.init.as_ref().ok_or("initializer required")?;
                 if init.diverge.is_some(){return err("let-else unsupported");}
+                if let Expr::Reference(r)=&*init.expr{
+                    let Pat::Ident(p)=p else{return err("expected simple reference binding")};
+                    if p.by_ref.is_some()||p.subpat.is_some()||p.mutability.is_some()||!p.attrs.is_empty(){return err("reference binding must be immutable and simple")}
+                    let n=p.ident.to_string();
+                    if self.scopes.last().unwrap().contains_key(&n){return err("same-scope shadowing unsupported")}
+                    return self.bind_loan(n,ty,r,p.ident.span())
+                }
                 let layout=match ty{
                     Some(ty)=>self.local_layout(ty)?,
                     None=>match &*init.expr{
@@ -538,6 +558,7 @@ impl Compiler{
                         _=>if let Some(w)=self.wide_hint(&init.expr){Layout::Wide(w)}else{self.infer_local(&init.expr)?.layout()},
                     },
                 };
+                if matches!(layout,Layout::Reference(_)){return err("reference copying, moving or reassignment unsupported")}
                 if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
                 let Pat::Ident(p)=p else{return err("expected simple local binding");};
                 if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
@@ -554,6 +575,7 @@ impl Compiler{
     fn statement_expr(&mut self,e:&Expr)->R<()>{
         match e {
             Expr::Assign(a)=>{
+                if let Expr::Unary(u)=&*a.left{if matches!(u.op,syn::UnOp::Deref(_)){return self.deref_write(&u.expr,&a.right,a.left.span())}}
                 if let Expr::Index(i)=&*a.left{
                     let v=self.var(&ident(&i.expr)?)?;if !v.mutable{return err("array is immutable")}
                     if let Layout::WideArray(_,w)=v.layout{let saved=self.next;let temp=self.wide_alloc(w)?;self.wide_value(&a.right,temp,w)?;self.wide_array_access(v,&i.index,temp,true)?;self.next=saved;return Ok(())}
@@ -783,6 +805,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             I::Nop,I::Nop,I::Nop,I::Nop,I::Return]);
     }
     if c.timer2_isr&&c.code.len()>2048{return err("interrupt firmware currently limited to 2048 program words");}
+    if let Some(e)=c.loan_error.take(){return Err(e)}
     // Move-aware subset must pass the structured source dataflow gate.
     // This is independent of the native instruction graph.
     if c.has_record_moves{
