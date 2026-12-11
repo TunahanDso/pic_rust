@@ -712,3 +712,33 @@ a side-effect-free bounded recurrence with wrapping addition can be
 equivalently evaluated as an accumulator loop if the source structure,
 termination and aliasing conditions are verified. No general recursion
 support or full first-challenge execution is claimed.
+
+
+## CEP-08E3 — shared u16 slice ABI (candidate)
+
+Private functions may accept shared &[u16] parameters. A descriptor
+occupies two bank-zero bytes: the compiler-produced base address and
+element count (at most 32 elements because the backing arrays remain
+bounded to 64 bytes). Callers can borrow a named local u16 array, a
+constant open-ended suffix (including an empty suffix), or forward an
+existing shared slice parameter. Call-site loans conservatively cover
+the entire backing array. The callee can read indexed elements, len()
+as target usize, and is_empty() as bool. The dynamic index is checked
+against the actual descriptor length before FSR/INDF loads. No mutable
+slices, escaping references, local slice bindings, dynamically sized
+allocation, slice returns, or subslicing an existing slice yet. Bounds
+failure enters the existing nonreturning fault loop. This is a private
+target ABI, not Rust's general slice ABI.
+
+Seven regression definitions cover distinct owners, empty/suffix slices,
+forwarding, bounds checks, alias conflicts, restrictions and classic
+profiles. The Windows iterator regression failure in workflow
+48841753724 came from locating the frozen method using LF-only text;
+the test now locates the next item independently of line endings.
+The fixture and original method body are unchanged. Controller evidence
+workflow 48841753744 passed with 486 instruction words, 23 foreground
+variable slots and 44679 simulated cycles. The new slice candidate must
+pass its own CI. Next: verified recursive checksum reduction using the
+slice descriptor and bounded iteration, without a recursive hardware
+call chain. Neither full TRS-CH-001 acceptance nor physical silicon
+verification is claimed.
