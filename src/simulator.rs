@@ -634,3 +634,82 @@ mod frozen_filter_runtime{
         println!("TRS-CH-001 exact source: target={} words={} bank_zero_slots={} peak_hardware_stack={} cycles={} samples={} TXREG_lines={:?}",b.target,b.words,b.bank_zero_slots,peak,m.cycles,samples.len(),lines);
     }
 }
+
+
+#[cfg(test)]
+mod cross_compiler_benchmark {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::path::Path;
+    // Intel HEX: reject bad checksums, incomplete words, conflicting bytes.
+    fn image(path:&Path)->Vec<u16>{
+        let mut bytes=BTreeMap::new();let mut base=0u32;let mut eof=false;
+        for line in std::fs::read_to_string(path).unwrap().lines(){
+            let h=line.trim().strip_prefix(':').unwrap();
+            assert!(h.len()%2==0);
+            let v:Vec<u8>=(0..h.len()).step_by(2).map(|i|u8::from_str_radix(&h[i..i+2],16).unwrap()).collect();
+            assert!(v.len()>=5&&v.len()==v[0] as usize+5);
+            assert_eq!(v.iter().fold(0u8,|s,&b|s.wrapping_add(b)),0);
+            assert!(!eof);
+            let a=u16::from_be_bytes([v[1],v[2]])as u32;
+            match v[3]{
+                0=>for (i,&b) in v[4..v.len()-1].iter().enumerate(){let addr=base+a+i as u32;if let Some(old)=bytes.insert(addr,b){assert_eq!(old,b);}},
+                1=>{assert_eq!(v[0],0);eof=true;},
+                2=>{assert_eq!(v[0],2);base=(u16::from_be_bytes([v[4],v[5]])as u32)<<4;},
+                4=>{assert_eq!(v[0],2);base=(u16::from_be_bytes([v[4],v[5]])as u32)<<16;},
+                3|5=>{},
+                _=>panic!("unsupported Intel HEX record"),
+            }
+        }
+        assert!(eof);
+        let mut words=vec![0x3fff;8192];
+        for i in 0..8192u32{
+            match (bytes.get(&(2*i)),bytes.get(&(2*i+1))){
+                (Some(&l),Some(&h))=>{words[i as usize]=u16::from_le_bytes([l,h]);assert!(words[i as usize]<=0x3fff);},
+                (None,None)=>{},
+                _=>panic!("partial program word"),
+            }
+        }
+        words
+    }
+    fn execute(name:&str,program:Vec<u16>)->Result<String,String>{
+        let mut m=Machine::new("pic16f887",program)?;
+        // Identical settling time and Timer0 stimulus, no source alterations.
+        while m.cycles<10000 {m.step()?;}
+        if m.latch(0x86)!=0||m.latch(6)!=0||m.memory(11)&0xa0!=0{return Err("unexpected reset state".into())}
+        m.ram[0x81]=(m.ram[0x81]&!0x20)|8;
+        m.ram[1]=0;m.timer0_phase=0;m.timer0_inhibit=0;m.ram[11]=0xa0;
+        let start=m.cycles;let mut last=0;let mut seen=Vec::new();let mut cycles=Vec::new();let mut peak=0;
+        let mut isr=0;let mut active=false;let mut instructions=0;
+        let expected=[15,35,70,120,180,225,255,225,180,120,70,35,15,0];
+        while m.cycles-start<1000000{
+            m.step()?;instructions+=1;peak=peak.max(m.stack.len());
+            let now=m.interrupt_active();if now&&!active{isr+=1;}active=now;
+            let out=m.latch(6);
+            if out!=last{seen.push(out);cycles.push(m.cycles-start);last=out;if seen.len()==expected.len(){break}}
+        }
+        if seen.as_slice()!=&expected{return Err(format!("unexpected transitions {seen:?}"))}
+        Ok(format!("{name}: PASS elapsed_cycles={} instructions={} peak_stack={peak} interrupt_entries={isr} transitions={seen:?} transition_cycles={cycles:?}",m.cycles-start,instructions))
+    }
+    #[test]
+    fn controller_cross_compiler_benchmark(){
+        let Ok(dir)=std::env::var("XC8_BENCHMARK_DIR")else{return};
+        let dir=Path::new(&dir);
+        let source=include_str!("../tests/fixtures/gemini_challenge/controller.rs");
+        let rust=crate::build(source,crate::TARGET,crate::CLOCK_HZ).unwrap();
+        let out=dir.join("RustPIC");std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("controller.hex"),&rust.hex).unwrap();
+        std::fs::write(out.join("controller.lst"),&rust.listing).unwrap();
+        std::fs::write(out.join("controller.rs"),source).unwrap();
+        std::fs::write(out.join("memory.txt"),format!("bank_zero_variable_slots={} (reserved scratch excluded)\n",rust.bank_zero_slots)).unwrap();
+        let mut results=Vec::new();
+        results.push(execute("RustPIC",rust.image).unwrap());
+        for name in ["O0","O1","O2","O3","Os"]{
+            let p=dir.join(name).join("controller.hex");
+            if !p.exists(){results.push(format!("{name}: NO IMAGE"));continue}
+            match execute(name,image(&p)){Ok(line)=>results.push(line),Err(e)=>results.push(format!("{name}: SIMULATION NOT VERIFIED: {e}"))}
+        }
+        let report=results.join("\n");println!("{report}");
+        std::fs::write(dir.join("simulation-results.txt"),report).unwrap();
+    }
+}
