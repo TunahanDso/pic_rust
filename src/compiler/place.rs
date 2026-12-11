@@ -18,7 +18,7 @@ impl Place {
     }
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum PlaceType{U8,Bool,Aggregate}
+pub enum PlaceType{U8,Bool,U16,U32,Aggregate}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum AccessKind{Initialize,CopyRead,Move,Write,IntrinsicWrite}
 #[derive(Clone,Debug,PartialEq,Eq)]
