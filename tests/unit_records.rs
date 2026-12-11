@@ -55,3 +55,16 @@ fn classic_profiles_compile_unit_record(){
         assert!(build(s,d.id,CLOCK_HZ).is_ok(),"{}",d.id);
     }
 }
+
+
+#[test]
+fn process_shape_combines_dyn_unit_sink_inferred_repeat_and_checksum(){
+    // Small filter to isolate the ABI combination from the full MovingAvg
+    // frame pressure. The formatting runtime is intentionally not substituted.
+    let source=include_str!("fixtures/gemini_challenge/original.rs");
+    let start=source.find("fn recursive_checksum(").unwrap();
+    let end=source[start..].find("// 3.").unwrap()+start;
+    let s=format!("{} trait Filter{{fn apply(&mut self,input:u16)->u16;}} struct F{{x:u16}} impl Filter for F{{fn apply(&mut self,input:u16)->u16{{self.x=input;self.x}}}} struct DummyUart; fn process(filter:&mut dyn Filter,uart:&mut DummyUart,raw:u16,depth:u8){{let filtered=filter.apply(raw);let data=[filtered;12];let chk=recursive_checksum(&data,depth);if chk==504{{write_reg(PORTD,42);}}}} fn main(){{let mut f=F{{x:0}};let mut uart=DummyUart;process(&mut f,&mut uart,42,15);loop{{}}}}",&source[start..end]);
+    assert_eq!(run(&s),42);
+    assert!(analyze_source_flow(&s,TARGET,CLOCK_HZ).unwrap().functions.iter().all(|f|f.facts.invalid_reads.is_empty()));
+}
