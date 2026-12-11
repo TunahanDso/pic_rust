@@ -38,7 +38,7 @@ fn inferred_repeat_arrays_keep_element_width(){
 }
 #[test]
 fn fully_qualified_volatile_and_widening(){
-    let s="fn main(){unsafe{core::ptr::write_volatile(0x08 as *mut u8,42);}let n=unsafe{core::ptr::read_volatile(0x08 as *const u8)} as u16;if n==42{write_reg(PORTD,42);}loop{}}";
+    let s="fn main(){write_reg(TRISB,0);unsafe{core::ptr::write_volatile(0x06 as *mut u8,42);}let n=unsafe{core::ptr::read_volatile(0x06 as *const u8)} as u16;if n==42{write_reg(PORTD,42);}loop{}}";
     let b=build(s,TARGET,CLOCK_HZ).unwrap();let mut m=Machine::from_build(&b).unwrap();m.run(3000).unwrap();assert_eq!(m.latch(8),42);
     assert!(analyze_source_flow(s,TARGET,CLOCK_HZ).unwrap().functions.iter().all(|f|f.facts.invalid_reads.is_empty()));
     for s in [
