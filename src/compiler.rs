@@ -33,11 +33,13 @@ enum BoolExpr<'a> {
 #[derive(Clone)]
 struct Var { addr:u8, mutable:bool, layout:Layout, binding_id:usize }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Scalar { Byte, Bool }
+enum Scalar { Byte, Bool, Wide(u8) }
 impl Scalar {
-    fn layout(self)->Layout { match self { Self::Byte=>Layout::Byte, Self::Bool=>Layout::Bool } }
+    fn layout(self)->Layout { match self { Self::Byte=>Layout::Byte, Self::Bool=>Layout::Bool, Self::Wide(w)=>Layout::Wide(w) } }
+    fn width(self)->u8{match self{Self::Wide(w)=>w,_=>1}}
     fn from_type(t:&Type)->Option<Self>{
         if is_u8(t){Some(Self::Byte)}
+        else if let Some(w)=wide::width_of_type(t){Some(Self::Wide(w))}
         else if matches!(t,Type::Path(p) if p.qself.is_none()&&p.path.is_ident("bool")){Some(Self::Bool)}
         else{None}
     }
@@ -251,14 +253,21 @@ impl Compiler{
         self.code.extend(code);Ok(())
     }
     fn scalar_value(&mut self,e:&Expr,ty:Scalar)->R<()>{
-        match ty { Scalar::Byte=>self.expr(e), Scalar::Bool=>self.bool_value(e) }
+        match ty { Scalar::Byte=>self.expr(e), Scalar::Bool=>self.bool_value(e),Scalar::Wide(_)=>err("wide result requires a destination") }
     }
     fn user_call(&mut self,c:&syn::ExprCall,wants_value:Option<Scalar>)->R<()>{
+        self.user_call_into(c,wants_value,None)
+    }
+    fn user_call_into(&mut self,c:&syn::ExprCall,wants_value:Option<Scalar>,destination:Option<u8>)->R<()>{
         if !c.attrs.is_empty(){return err("call attributes unsupported");}
         if self.memory.leaf{return err("ISR leaf cannot call user functions");}
         let name=ident(&c.func)?;
         let f=self.functions.get(&name).cloned().ok_or_else(||format!("unknown function {name}"))?;
         if f.returns!=wants_value || c.args.len()!=f.params.len(){return err("function argument or return type mismatch");}
+        let wide_return=match wants_value{Some(Scalar::Wide(w))=>Some(w),_=>None};
+        if wide_return.is_some()!=destination.is_some(){return err("invalid wide return destination");}
+        let arg_bytes:u8=f.params.iter().map(|(_,t)|t.width()).sum();
+        if arg_bytes>self.memory.scratch_len{return err("function argument bytes exceed ABI scratch budget");}
         // Common scratch belongs to the currently evaluating expression, not the callee.
         // Spill live bytes into this caller's statically disjoint frame BEFORE argument
         // evaluation; nested argument calls may also clobber common scratch.
@@ -269,13 +278,16 @@ impl Compiler{
             self.emit(I::Byte(O::Movf,self.memory.scratch(i)?,Dest::W));self.emit(I::Movwf(slot));
         }
         self.depth=0;
-        if c.args.len()<=1 {
+        if arg_bytes<=1 {
             if let Some(a)=c.args.first(){self.scalar_value(a,f.params[0].1)?;}
         }else{
             // Caller-owned temporaries survive nested calls while later arguments evaluate.
             let base=self.next;
-            for (arg,(_,ty)) in c.args.iter().zip(&f.params) {self.scalar_value(arg,*ty)?;let slot=self.alloc()?;self.emit(I::Movwf(slot));}
-            for index in 0..c.args.len() as u8 {
+            for (arg,(_,ty)) in c.args.iter().zip(&f.params) {
+                if let Scalar::Wide(w)=*ty{let slot=self.wide_alloc(w)?;self.wide_value(arg,slot,w)?;}
+                else{self.scalar_value(arg,*ty)?;let slot=self.alloc()?;self.emit(I::Movwf(slot));}
+            }
+            for index in 0..arg_bytes {
                 self.emit(I::Byte(O::Movf,base+index,Dest::W));self.emit(I::Movwf(self.memory.scratch(index)?));
             }
             self.next=base;
@@ -284,7 +296,15 @@ impl Compiler{
         self.edges.entry(self.current.clone()).or_default().push(name);
         // Callee result in W. 0x72 is reserved common scratch; no calls or
         // conditional lowering intervene between the save and reload.
-        if live>0{
+        if let (Some(w),Some(to))=(wide_return,destination){
+            // Capture all return bytes before restoring caller scratch.
+            for i in 0..w{
+                self.emit(I::Byte(O::Movf,self.memory.scratch(i)?,Dest::W));self.emit(I::Movwf(to+i));
+            }
+            for i in 0..live{
+                self.emit(I::Byte(O::Movf,spill_base+i,Dest::W));self.emit(I::Movwf(self.memory.scratch(i)?));
+            }
+        }else if live>0{
             self.emit(I::Movwf(self.memory.temp));
             for i in 0..live{
                 self.emit(I::Byte(O::Movf,spill_base+i,Dest::W));self.emit(I::Movwf(self.memory.scratch(i)?));
@@ -600,11 +620,11 @@ fn signature(f:&ItemFn)->R<Function>{
     for a in &s.inputs{
         let FnArg::Typed(t)=a else{return err("expected scalar parameter");};
         let Pat::Ident(p)=&*t.pat else{return err("expected named parameter");};
-        let ty=Scalar::from_type(&t.ty).ok_or("expected u8 or bool parameter")?;
+        let ty=Scalar::from_type(&t.ty).ok_or("expected u8, u16, u32 or bool parameter")?;
         if p.by_ref.is_some() || p.mutability.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("expected immutable scalar parameter");}
         let name=p.ident.to_string();if params.iter().any(|(n,_)|n==&name){return err("duplicate parameter");}params.push((name,ty));
     }
-    let returns=match &s.output{ReturnType::Default=>None,ReturnType::Type(_,t)=>Some(Scalar::from_type(t).ok_or("expected unit, u8 or bool return")?)};
+    let returns=match &s.output{ReturnType::Default=>None,ReturnType::Type(_,t)=>Some(Scalar::from_type(t).ok_or("expected unit, u8, u16, u32 or bool return")?)};
     Ok(Function{ast:f.clone(),params,returns})
 }
 fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<String>,max_calls:usize)->R<()>{
@@ -713,17 +733,28 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     let funcs:Vec<_>=c.functions.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
     for (name,f) in funcs{
         c.current=name.clone();c.addresses.insert(name,c.pos());c.next=c.high;c.enter();
-        let multi=f.params.len()>1;
+        let bytes:u8=f.params.iter().map(|(_,t)|t.width()).sum();
+        if bytes>c.memory.scratch_len{return err("function argument bytes exceed ABI scratch budget");}
+        let mut offset=0;
         for (index,(p,ty)) in f.params.into_iter().enumerate(){
-            if multi{c.emit(I::Byte(O::Movf,c.memory.scratch(index as u8)?,Dest::W));}
-            let addr=c.alloc()?;c.emit(I::Movwf(addr));c.bind(p,addr,false,ty.layout(),true,f.ast.sig.inputs[index].span());
+            let addr=c.wide_alloc(ty.width())?;
+            for i in 0..ty.width(){
+                if bytes>1{c.emit(I::Byte(O::Movf,c.memory.scratch(offset+i)?,Dest::W));}
+                c.emit(I::Movwf(addr+i));
+            }
+            offset+=ty.width();
+            c.bind(p,addr,false,ty.layout(),true,f.ast.sig.inputs[index].span());
         }
         let stmts=&f.ast.block.stmts;
         if let Some(ty)=f.returns {
             let Some((last,rest))=stmts.split_last() else{return err("missing scalar tail expression");};
             for s in rest{c.stmt(s)?;}
             let Stmt::Expr(e,None)=last else{return err("scalar function must end in a tail expression");};
-            c.scalar_value(e,ty)?;
+            if let Scalar::Wide(w)=ty{
+                let saved=c.next;let result=c.wide_alloc(w)?;c.wide_value(e,result,w)?;
+                for i in 0..w{c.emit(I::Byte(O::Movf,result+i,Dest::W));c.emit(I::Movwf(c.memory.scratch(i)?));}
+                c.next=saved;
+            }else{c.scalar_value(e,ty)?;}
         }else{for s in stmts{c.stmt(s)?;}}
         c.leave();c.emit(I::Return);
     }
