@@ -1,13 +1,14 @@
 use super::*;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub(super) enum Layout { Byte, Bool, Array(u8), Record(String,Vec<String>) }
+pub(super) enum Layout { Byte, Bool, Wide(u8), Array(u8), Record(String,Vec<String>) }
 impl Layout{
- pub(super) fn width(&self)->u8{match self{Self::Byte|Self::Bool=>1,Self::Array(n)=>*n,Self::Record(_,fields)=>fields.len() as u8}}
+ pub(super) fn width(&self)->u8{match self{Self::Byte|Self::Bool=>1,Self::Wide(w)=>*w,Self::Array(n)=>*n,Self::Record(_,fields)=>fields.len() as u8}}
 }
 impl Compiler{
  pub(super) fn local_layout(&self,ty:&Type)->R<Layout>{
     if is_u8(ty){return Ok(Layout::Byte)}
+    if let Some(w)=wide::width_of_type(ty){return Ok(Layout::Wide(w))}
     if matches!(ty, Type::Path(p) if p.qself.is_none() && p.path.is_ident("bool")){return Ok(Layout::Bool)}
     if let Type::Array(a)=ty{
         let len=number(&a.len)?;
