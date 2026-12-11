@@ -786,3 +786,29 @@ functional tests, interrupt-context tests, and independent before/after
 size and cycle evidence. Physical F887 validation and atomic counter
 access remain separate from unchanged-source acceptance. Prioritize
 TRS-CH-001 acceptance before broad optimization work.
+
+
+## CEP-08E5A — local trait contracts and concrete dispatch (candidate)
+
+Private non-generic local traits may declare required methods with elided
+&self / &mut self, up to two scalar arguments and scalar or unit results.
+Implementations must target declared nominal records and match every
+required method's receiver, parameter types and return type. Incomplete,
+extra, duplicate and incompatible implementations are rejected. The
+existing record receiver ABI handles calls on a concrete owner; multiple
+record types may implement the same trait. Ambiguous method names on a
+single record are conservatively rejected rather than using full Rust
+method-resolution rules. Trait defaults, supertraits, generics,
+associated items, UFCS and trait objects remain unsupported.
+
+Six candidate regression definitions include the verbatim Filter trait,
+MovingAvg record and trait implementation from TRS-CH-001 in a concrete
+receiver harness, independent implementations, forward declarations,
+signature mismatch and existing borrow/move checks. This is not yet
+dynamic dispatch. Next: validate unique concrete implementor sets and
+lower restricted borrowed dyn parameters with a proven devirtualization
+contract; multiple implementations must not silently select one target.
+Windows CRLF test correction passed all four workflows at 62cb8c9.
+Shared Slice ABI RustPIC CI passed at b5061ea. Recursive reduction
+and trait candidate require exact-commit CI results. Both frozen source
+files remain unchanged.
