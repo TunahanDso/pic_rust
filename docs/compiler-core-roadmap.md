@@ -781,3 +781,33 @@ checks are preserved. All four volatile-MMIO workflows passed at
 38d81425e9fe415e0ca17d1f36a2290b29de62db. The new exact-source acceptance
 candidate and corrected suite must pass their own CI before either is
 reported as successful. No frozen fixture content was altered.
+
+
+## CEP-08E1 — integer array fields (candidate)
+
+Packed nominal records may contain fixed arrays of u8, u16, u32 or target
+usize. The existing 64-byte aggregate ceiling and target frame budget
+remain enforced. Literal/repeat initialization and Copy from an exact
+matching local array are supported. Direct owned fields and borrowed
+record parameter fields support indexed scalar reads/writes and len().
+The receiver's nominal field layout determines the offset; the index is
+evaluated once, with the existing usize high-byte guard and checked
+dispatch. Indirect accesses use existing FSR/INDF record operations.
+A field access is conservatively recorded at the entire array field
+projection, not at a distinct nested element place. Shared receivers
+cannot mutate. Whole record moves still require the source-flow check.
+No nested arrays, bool arrays, general array-field assignment, borrowing
+array elements inside records, slices or iterator lowering yet.
+
+Seven candidate tests include ring update and wrap for the exact
+MovingAvg field types, multiple owners, mixed width layout, dynamic
+bounds, move and borrow checks, and classic target profiles. The two
+ring update statements are identical to the frozen first challenge,
+inside an inherent method harness; the full Filter trait and original
+apply body are not yet supported. MovingAvg payload is 18 bytes
+(16 array bytes plus a 2-byte usize), excluding frame temporaries.
+The final CEP-08D3A commit a84d420 passed all four CI workflows,
+including unchanged TRS-CH-002 native simulation with external Timer0
+configuration. TRS-CH-001 remains pending. Next: iterator reduction
+and verified RAM-efficient lowering, followed by restricted slice ABI
+and trait dispatch. No frozen challenge source changed.
