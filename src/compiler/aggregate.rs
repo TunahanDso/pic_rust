@@ -1,13 +1,14 @@
 use super::*;
 
 #[derive(Clone)]
-pub(super) enum Layout { Byte, Array(u8), Record(Vec<String>) }
+pub(super) enum Layout { Byte, Bool, Array(u8), Record(Vec<String>) }
 impl Layout{
- pub(super) fn width(&self)->u8{match self{Self::Byte=>1,Self::Array(n)=>*n,Self::Record(fields)=>fields.len() as u8}}
+ pub(super) fn width(&self)->u8{match self{Self::Byte|Self::Bool=>1,Self::Array(n)=>*n,Self::Record(fields)=>fields.len() as u8}}
 }
 impl Compiler{
  pub(super) fn local_layout(&self,ty:&Type)->R<Layout>{
     if is_u8(ty){return Ok(Layout::Byte)}
+    if matches!(ty, Type::Path(p) if p.qself.is_none() && p.path.is_ident("bool")){return Ok(Layout::Bool)}
     if let Type::Array(a)=ty{
         let len=number(&a.len)?;
         if is_u8(&a.elem)&&(1..=64).contains(&len){return Ok(Layout::Array(len as u8))}
@@ -15,7 +16,7 @@ impl Compiler{
     if let Type::Path(t)=ty{
         if let Some(fields)=t.path.get_ident().and_then(|n|self.records.get(&n.to_string())){return Ok(Layout::Record(fields.clone()))}
     }
-    err("expected u8, [u8; 1..64], or a named byte record")
+    err("expected u8, bool, [u8; 1..64], or a named byte record")
  }
  pub(super) fn init_aggregate(&mut self,ty:&Type,layout:&Layout,expr:&Expr)->R<u8>{
     let base=self.next;
