@@ -1,9 +1,9 @@
 use super::*;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub(super) enum Layout { Byte, Bool, Wide(u8), Array(u8), WideArray(u8,u8), Record(String,Vec<(String,Scalar)>), Reference(reference::Loan), ReferenceParam(Scalar,bool) }
+pub(super) enum Layout { Byte, Bool, Wide(u8), Array(u8), WideArray(u8,u8), Record(String,Vec<(String,Scalar)>), Reference(reference::Loan), ReferenceParam(Scalar,bool), Enum(enumeration::EnumDef) }
 impl Layout{
- pub(super) fn width(&self)->u8{match self{Self::Reference(_)=>0,Self::ReferenceParam(_,_)=>1,Self::Byte|Self::Bool=>1,Self::Wide(w)=>wide::bytes(*w),Self::Array(n)=>*n,Self::WideArray(n,w)=>n*wide::bytes(*w),Self::Record(_,fields)=>fields.iter().map(|(_,t)|t.width()).sum()}}
+ pub(super) fn width(&self)->u8{match self{Self::Enum(e)=>e.width(),Self::Reference(_)=>0,Self::ReferenceParam(_,_)=>1,Self::Byte|Self::Bool=>1,Self::Wide(w)=>wide::bytes(*w),Self::Array(n)=>*n,Self::WideArray(n,w)=>n*wide::bytes(*w),Self::Record(_,fields)=>fields.iter().map(|(_,t)|t.width()).sum()}}
 }
 impl Compiler{
  pub(super) fn local_layout(&self,ty:&Type)->R<Layout>{
@@ -16,13 +16,14 @@ impl Compiler{
         if let Some(w)=wide::width_of_type(&a.elem){if len>=1&&len<=64/u16::from(wide::bytes(w)){return Ok(Layout::WideArray(len as u8,w))}}
     }
     if let Type::Path(t)=ty{
-        if let Some(name)=t.path.get_ident(){if let Some(fields)=self.records.get(&name.to_string()){return Ok(Layout::Record(name.to_string(),fields.clone()))}}
+        if let Some(name)=t.path.get_ident(){if let Some(def)=self.enums.get(&name.to_string()){return Ok(Layout::Enum(def.clone()))}if let Some(fields)=self.records.get(&name.to_string()){return Ok(Layout::Record(name.to_string(),fields.clone()))}}
     }
     err("expected u8, bool, [u8; 1..64], or a named byte record")
  }
  pub(super) fn init_aggregate(&mut self,layout:&Layout,expr:&Expr)->R<u8>{
     let base=self.next;
     for _ in 0..layout.width(){self.alloc()?;}
+    if let Layout::Enum(def)=layout{self.enum_value(expr,def,base)?;return Ok(base)}
     match (layout,expr){
         (Layout::Array(len),Expr::Array(a)) if a.elems.len()==*len as usize=>{
             for (i,e) in a.elems.iter().enumerate(){self.expr(e)?;self.emit(I::Movwf(base+i as u8));}
