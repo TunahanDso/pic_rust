@@ -67,3 +67,41 @@ Val: 33, Chk: 0x00000000
 After eight consecutive 255 inputs the filtered result is 255 and checksum
 3060 (0x00000BF4); the next input 0 gives 223 and checksum zero.
 These are reference expectations, not observations from the target.
+
+
+# TRS-CH-002 — second challenge: interrupt-driven controller
+
+Frozen source: [controller.rs](../tests/fixtures/gemini_challenge/controller.rs).
+TRS-CH-001 remains active; this second benchmark does not replace it.
+
+The original is expected to be rejected by the present compiler. It needs
+a target startup/panic policy, explicit ISR ABI and a runtime that assigns
+the reset/interrupt vectors. An extern C name alone does not bind an ISR
+to address 0x0004. In the original main there is no Timer0 configuration
+or T0IE/GIE enable; PORTB analog mode also needs configuration. The 16-bit
+read of TICK_COUNT is non-atomic. Preserve the exact source and separately
+document a hardware-correct variant with configured timer, digital GPIO,
+explicit vector, bit-specific T0IF clear and interrupt-state-preserving
+atomic snapshot. Volatile accesses alone do not provide atomicity. Do not
+silently modify the frozen benchmark.
+
+Current building blocks: bank switching for supported SFR intrinsics,
+program-memory literal table lowering via comparison chains (not a RETLW
+table), restricted Timer2 ISR context save/restore. Timer0 HAL polling
+is not Timer0 ISR support. Missing: general raw pointers and unsafe,
+static mutable storage, u16, enum payloads, match guards and or-patterns,
+impl and references, Timer0 ISR and shared atomic snapshot. Each needs
+its own tests and integration.
+
+Acceptance: compare the host reference state-machine outputs under
+deterministic ticks, including u16 wraparound and delayed ticks; independently
+check timer vector and preserved context; verify program-memory placement,
+RAM budget and flash words; then capture actual PORTB sequence on silicon.
+Exact original plus documented platform support is a separate acceptance
+gate from a corrected hardware-safe demonstration. PORTB output is a
+byte pattern, not automatically a PWM waveform.
+
+At 10-tick intervals starting from reset, expected outputs are
+0, 0, 15, 35, 70, 120, 180, 225, 255, 255, 225, 180, 120, 70, 35, 15, 0, 0.
+At last_tick=65530 in RampUp(2), tick 3 leaves output 35; tick 4 changes
+it to 70. Host oracle test definitions are not target measurements.
