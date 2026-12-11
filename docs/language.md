@@ -25,3 +25,42 @@ CEP-05D adds native F887 ADC polling: hal_adc_sample(channel, clock_div, polls) 
 CEP-05E adds F887 polling TX HAL: `hal_uart_configure(baud)`, `hal_uart_send(value, polls) -> u8`, `hal_uart_flush(polls) -> u8`, `hal_uart_stop()`. See [UART HAL](uart-hal.md).
 
 CEP-05F: `hal_uart_rx_enable() -> u8`, `hal_uart_receive(destination, polls) -> u8` and `hal_uart_rx_recover() -> u8`. Destination must be an existing mutable scalar u8; this special intrinsic writes it directly, not general references. See [UART RX HAL](uart-rx-hal.md).
+
+
+## CEP-07A — typed boolean candidate
+
+This development branch introduces a distinct `bool` scalar in the native
+compiler, represented by a canonical byte (0 or 1) in the existing static
+frame. Explicitly typed local bindings, assignment to mutable bindings,
+boolean conditions, `!`, short-circuit `&&` / `||`, boolean equality and
+inequality, and existing u8 comparisons as boolean values are supported
+by the candidate. The frontend builds a typed boolean expression tree
+and consumes it in native code generation. Existing direct literal and
+u8 comparison condition lowering is retained.
+
+```rust
+fn main() {
+    let mut enabled: bool = true;
+    let mut count: u8 = 0;
+    while enabled {
+        count = count.wrapping_add(1);
+        enabled = count < 3;
+    }
+    if !enabled && count == 3 {
+        write_reg(PORTD, count);
+    }
+    loop {}
+}
+```
+
+No implicit bool/u8 conversion. Both sides of a short-circuit expression
+must compile, even if the right operand will never execute. Evaluation
+is left to right. Bool storage is distinct from byte storage, including
+the raw register and UART APIs. This initial slice is not a general
+typed HIR/MIR: no inferred locals, bool parameters/returns/aggregates,
+bool bitwise operators, ordered bool comparisons, bool ISR locals,
+references, ownership, borrow checker or lifetime support. No claim of
+full Rust compatibility. Five test definitions cover simulator output,
+short circuit side effects, nested equality, negative cases and all nine
+classic profiles. Tests have not been executed in the authoring
+environment; exact-commit CI and silicon acceptance remain separate.
