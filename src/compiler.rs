@@ -19,6 +19,7 @@ mod freestanding;
 mod methods;
 mod traits;
 mod devirtualize;
+mod formatting;
 mod enumeration;
 mod reference;
 mod wide;
@@ -80,6 +81,7 @@ struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, timer0_isr:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,FieldType)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     unit_records:std::collections::BTreeSet<String>,
+    fmt_sinks:std::collections::BTreeSet<String>,
     trait_contracts:traits::Traits,
     trait_impls:std::collections::BTreeSet<(String,String)>,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
@@ -625,6 +627,10 @@ impl Compiler{
                 let (p,ty)=match &l.pat{Pat::Type(t)=>(&*t.pat,Some(&*t.ty)),other=>(other,None)};
                 let init=l.init.as_ref().ok_or("initializer required")?;
                 if init.diverge.is_some(){return err("let-else unsupported");}
+                if matches!(p,Pat::Wild(w) if w.attrs.is_empty())&&ty.is_none(){
+                    if let Expr::Macro(m)=&*init.expr{if m.attrs.is_empty(){return self.fmt_writeln(&m.mac)}}
+                    return err("wildcard initializer requires supported writeln")
+                }
                 if let Expr::Reference(r)=&*init.expr{
                     let Pat::Ident(p)=p else{return err("expected simple reference binding")};
                     if p.by_ref.is_some()||p.subpat.is_some()||p.mutability.is_some()||!p.attrs.is_empty(){return err("reference binding must be immutable and simple")}
@@ -824,6 +830,8 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
     let free=freestanding::crate_mode(&ast)?;
     let trait_contracts=traits::collect(&ast)?;
+    let fmt_imports=ast.items.iter().filter(|i|matches!(i,Item::Use(u) if formatting::write_import(u))).count();
+    if fmt_imports>1||fmt_imports==1&&trait_contracts.contains_key("Write"){return err("duplicate Write trait import")}
     let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
     let mut handler:Option<Function>=None;
     let timer0=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="timer0"))));
@@ -839,7 +847,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     }
     for item in &ast.items{
         if matches!(item,Item::Enum(_)|Item::Impl(_)|Item::Trait(_)){continue}
-        if let Item::Use(u)=item{c.collect_ptr_import(u)?;continue}
+        if let Item::Use(u)=item{if !formatting::write_import(u){c.collect_ptr_import(u)?;}continue}
         if let Item::Static(s)=item{c.collect_static(s)?;continue}
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
@@ -894,6 +902,11 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     let mut trait_impls=std::collections::BTreeSet::new();
     for item in &ast.items{
         if let Item::Impl(i)=item{
+            if fmt_imports==1&&formatting::is_write_impl(i){
+                let n=formatting::sink(i)?;
+                if !c.unit_records.contains(&n)||!c.fmt_sinks.insert(n){return err("Write sink must be a distinct declared unit record")}
+                continue
+            }
             traits::validate(i,&trait_contracts)?;
             let Type::Path(t)=&*i.self_ty else{return err("impl requires named record")};
             let n=t.path.get_ident().ok_or("impl requires named record")?.to_string();
