@@ -166,3 +166,25 @@ Seven regression test definitions use host wrapping arithmetic/comparison
 results and native simulation, including the second challenge's tick wrap
 subproblem. Exact-commit CI and silicon validation remain separate. This is
 not acceptance of either complete Gemini program.
+
+
+## CEP-08A2 — multi-byte function ABI (candidate)
+
+Private functions with up to three immutable scalar parameters now accept
+u8, bool, u16 and u32, and can return these scalar types by tail expression.
+The original zero/single-byte call convention is retained: a single argument
+and narrow return use W. Multiple argument bytes (including a single wide
+argument) occupy consecutive common scratch slots, in little-endian order;
+wide returns occupy the first two/four slots. The caller evaluates arguments
+left-to-right in its statically allocated private frame and spills live scratch
+before evaluation. Wide return bytes are captured in caller storage before
+restoring scratch. The callee copies incoming arguments into its own frame.
+Argument bytes must fit the selected scratch budget (13 normal, 10 interrupt
+foreground); total bank-zero slots and call depth remain enforced. No recursion,
+aggregate ABI, reference ABI, general bank allocator or wide ISR locals yet.
+
+Eight regression test definitions cover wide returns, mixed parameters,
+nested calls, scratch preservation, wraparound, type rejection, device profiles
+and outline metadata. CEP-08A1 compiler, AVR and Linux CI succeeded at
+c2b6f1194dc10ca1b48cda926608ce0f5b96bca7; exact CEP-08A2 CI is required.
+Neither frozen Gemini benchmark is accepted by this change alone.
