@@ -315,3 +315,41 @@ CEP-08A4 compiler and AVR CI passed; target usize and this candidate
 require independent verification. Neither frozen Gemini source is accepted
 yet. Next: validate exact CI, design reference ABI and explicit call loans,
 then expand aggregate referents and enum/match.
+
+
+## CEP-OWN-02B — bounded scalar reference parameter ABI (candidate)
+
+Private functions accept immutable bindings of type &T or &mut T for
+T = u8, bool, u16, u32, usize, alongside existing scalar arguments.
+Call sites must use explicit &place or &mut place with exactly matching
+pointee type and mutability. The compiler resolves an existing local
+scalar, flat scalar record field, or constant array element to a
+bank-zero GPR address. Arguments evaluate left to right; temporary
+call loans remain active across subsequent argument evaluation, including
+nested calls, then end at the call boundary. Overlap checks prohibit
+conflicting simultaneous loans and direct overlapping accesses. The
+existing source ownership check rejects borrowing from moved records.
+Shared loans may alias. Mutable loans to disjoint fields/constant indices
+may coexist. No user-controlled numeric pointer is accepted by this ABI.
+
+The reference parameter occupies one address byte in the static callee
+frame. It uses the existing W/common-scratch convention. Dereference
+loads/stores reload FSR with the address plus byte offset and clear
+STATUS.IRP, then access INDF. FSR is not live across calls or RHS
+evaluation; wide writes stage the RHS before storing. Static local
+references retain the no-pointer-storage lowering. The simulator now
+models INDF via FSR/IRP, including self-address reads as zero and ignored
+writes. The inspection report marks parameter referents as abstract
+rather than falsely assigning a concrete source owner to a callee.
+
+This is a restricted bank-zero ABI, not general Rust pointer layout,
+NLL or complete interprocedural borrow analysis. No forwarding existing
+references, reborrowing, aggregate reference parameters, explicit lifetimes,
+reference returns, escaping values, raw-pointer casts, or cross-bank
+allocation. Call depth and static frame budgets still apply; raw
+register and concurrent effects remain outside the source alias guarantee.
+Nine reference ABI test definitions and two simulator addressing tests
+are included. Exact-commit CI and silicon verification remain separate.
+The original two Gemini programs remain unchanged and unsupported.
+Next: verify the queued candidates before promotion, then expand aggregate
+references and impl/method lowering or enum/match with explicit tests.
