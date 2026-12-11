@@ -7,6 +7,7 @@ mod interrupt_abi;
 mod hal;
 pub use hal::INTRINSICS as HAL_INTRINSICS;
 pub use compiler::flow::{BindingLayout,BindingInfo,EdgeKind,Edge,BasicBlock,FlowReport};
+pub use compiler::place::{Projection,Place,PlaceType,AccessKind,PlaceAccess};
 /// Compile with the normal validation path and inspect symbolic native
 /// control flow before page relocation. The reported addresses are not
 /// final device PCs or a source-level lifetime proof.
@@ -238,5 +239,42 @@ mod cep07d_flow_tests{
             assert_eq!(r.bindings[0].layout,BindingLayout::Bool);
             assert_eq!(r.reset_entry,0);
         }
+    }
+}
+
+#[cfg(test)]
+mod cep07d2_place_tests{
+    use super::*;
+    #[test]fn access_observations_follow_scalar_lowering(){
+        let src="fn main(){let mut x=1u8;let mut go=true;x=x.wrapping_add(1);go=x==2;if go{write_reg(PORTD,x);}loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let x=r.bindings.iter().find(|b|b.name=="x").unwrap().id;
+        let go=r.bindings.iter().find(|b|b.name=="go").unwrap().id;
+        let kinds=|id|r.accesses.iter().filter(|a|a.place.binding==id).map(|a|a.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(x),vec![AccessKind::Initialize,AccessKind::CopyRead,AccessKind::Write,AccessKind::CopyRead,AccessKind::CopyRead]);
+        assert_eq!(kinds(go),vec![AccessKind::Initialize,AccessKind::Write,AccessKind::CopyRead]);
+        assert!(r.accesses.iter().filter(|a|a.place.binding==go).all(|a|a.ty==PlaceType::Bool));
+        assert!(r.accesses.iter().all(|a|a.symbolic_pc<=r.symbolic_instruction_count));
+    }
+    #[test]fn field_and_index_projection_distinction(){
+        let src="struct Pair{a:u8,b:u8} fn main(){let mut p:Pair=Pair{a:1,b:2};let mut a:[u8;2]=[3,4];let i=1u8;p.b=p.a;a[0]=a[i];write_reg(PORTD,p.b);loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let p=r.bindings.iter().find(|b|b.name=="p").unwrap().id;
+        let a=r.bindings.iter().find(|b|b.name=="a").unwrap().id;
+        let get=|id,kind,projection:&Projection|r.accesses.iter().find(|x|x.place.binding==id&&x.kind==kind&&&x.place.projection==projection).unwrap();
+        let read=get(p,AccessKind::CopyRead,&Projection::Field(0));
+        let write=get(p,AccessKind::Write,&Projection::Field(1));
+        assert!(!read.place.may_overlap(&write.place));
+        let read=get(a,AccessKind::CopyRead,&Projection::DynamicIndex);
+        let write=get(a,AccessKind::Write,&Projection::ConstantIndex(0));
+        assert!(read.place.may_overlap(&write.place));
+        assert!(read.symbolic_pc<write.symbolic_pc);
+    }
+    #[test]fn observations_do_not_confuse_reused_storage(){
+        let r=analyze_control_flow("fn main(){{let x=1u8;write_reg(PORTD,x);}{let x=2u8;write_reg(PORTD,x);}loop{}}",TARGET,CLOCK_HZ).unwrap();
+        assert_eq!(r.bindings[0].bank_zero_address,r.bindings[1].bank_zero_address);
+        let p:Vec<_>=r.accesses.iter().filter(|a|a.kind==AccessKind::CopyRead).collect();
+        assert_eq!(p.len(),2);
+        assert!(!p[0].place.may_overlap(&p[1].place));
     }
 }
