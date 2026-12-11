@@ -52,7 +52,7 @@ impl Compiler{
             Expr::Index(i)=>match self.var(&ident(&i.expr).ok()?).ok()?.layout{Layout::WideArray(_,w)=>Some(w),_=>None},
             Expr::Paren(p)=>self.wide_hint(&p.expr),
             Expr::Unsafe(b)=>self.wide_hint(globals::unsafe_tail(b).ok()?),
-            Expr::Call(c)=>{let name=ident(&c.func).ok()?;if name=="atomic_read_u16"{return Some(2)}if name=="read_volatile"{return match self.volatile_type(c).ok()?{Scalar::Wide(w)=>Some(w),_=>None}}let f=self.functions.get(&name)?;match f.returns{Some(Scalar::Wide(w))=>Some(w),_=>None}},
+            Expr::Call(c)=>{let name=volatile::call_name(&c.func).ok()?;if name=="atomic_read_u16"{return Some(2)}if name=="read_volatile"{return match self.volatile_type(c).ok()?{Scalar::Wide(w)=>Some(w),_=>None}}let f=self.functions.get(&name)?;match f.returns{Some(Scalar::Wide(w))=>Some(w),_=>None}},
             Expr::Cast(c)=>width_of_type(&c.ty),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>match self.deref_loan(&u.expr).ok()?.1.ty{Scalar::Wide(w)=>Some(w),_=>None},
             Expr::Unary(u)=>self.wide_hint(&u.expr),
@@ -100,7 +100,7 @@ impl Compiler{
             Expr::Paren(p)=>self.wide_value(&p.expr,to,w),
             Expr::Unsafe(b)=>{let e=globals::unsafe_tail(b)?;self.with_unsafe(|c|c.wide_value(e,to,w))},
             Expr::Call(c) if ident(&c.func)?=="atomic_read_u16"=>self.atomic_read_u16(c,to,w),
-            Expr::Call(c) if ident(&c.func)?=="read_volatile"=>self.volatile_read(c,Scalar::Wide(w),Some(to)),
+            Expr::Call(c) if volatile::call_name(&c.func).ok().as_deref()==Some("read_volatile")=>self.volatile_read(c,Scalar::Wide(w),Some(to)),
             Expr::Call(c)=>self.user_call_into(c,Some(Scalar::Wide(w)),Some(to)),
             Expr::Cast(c)=>{
                 if width_of_type(&c.ty)!=Some(w){return err("wide cast target mismatch")}
