@@ -146,3 +146,23 @@ semantics. This restricted check is not a proof of whole-language memory
 safety, especially for raw register access or interrupt effects. Five new
 ownership test definitions include native simulator expectations and
 negative compiler cases; exact-commit CI and silicon remain pending.
+
+
+## CEP-08A1 — local multi-byte unsigned integers (candidate)
+
+Native local `u16` and `u32` values use two or four consecutive little-endian
+bank-zero bytes. Explicit local declarations, suffix-anchored initializers,
+local copies, mutable assignment, wrapping_add/wrapping_sub, bitwise AND/OR/XOR
+and NOT, unsigned comparisons and explicit casts among u8/u16/u32 are supported
+by the candidate. Casts from u8 require an established byte type; narrowing
+keeps low bytes and widening zero-extends. Intermediate expressions allocate
+statically budgeted temporaries; carry/borrow is propagated using native ALU flags.
+No general + or - operator, signed type, multiplication/division, shifts,
+wide function ABI, wide fields/arrays, wide statics or ISR wide locals yet.
+Previously accepted narrow programs retain their lowering. Wide local types
+participate in binding/access inspection and source dataflow.
+
+Seven regression test definitions use host wrapping arithmetic/comparison
+results and native simulation, including the second challenge's tick wrap
+subproblem. Exact-commit CI and silicon validation remain separate. This is
+not acceptance of either complete Gemini program.
