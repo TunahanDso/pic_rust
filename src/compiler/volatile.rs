@@ -67,14 +67,31 @@ impl Compiler{
         Ok(self.pointer(&c.args[0])?.ty)
     }
     fn check_volatile(&self,c:&syn::ExprCall,name:&str,count:usize)->R<()>{
-        if !self.in_unsafe||self.memory!=MemoryLayout::default(){return err("volatile access requires unsafe non-interrupt firmware")}
+        if !self.in_unsafe||self.memory!=MemoryLayout::default()&&!(self.freestanding&&self.timer0_isr){return err("volatile access requires unsafe supported firmware mode")}
         if !self.volatile_imports.contains(name)||c.args.len()!=count||!c.attrs.is_empty(){return err("volatile call requires matching core::ptr import and arguments")}
         Ok(())
+    }
+    pub(super) fn is_intcon_snapshot(&self,e:&Expr)->bool{
+        if let Expr::Call(c)=e{
+            return ident(&c.func).ok().as_deref()==Some("read_volatile")&&c.args.len()==1&&self.pointer(&c.args[0]).is_ok_and(|p|p.binding.is_none()&&p.address==11)
+        }
+        false
+    }
+    fn valid_intcon_ack(&self,e:&Expr)->bool{
+        let Expr::Binary(b)=e else{return false};
+        if !matches!(b.op,BinOp::BitAnd(_)){return false}
+        let Ok(name)=ident(&b.left)else{return false};
+        let Ok(v)=self.var(&name)else{return false};
+        let Expr::Unary(u)=&*b.right else{return false};
+        self.irq_snapshots.contains(&v.binding_id)&&matches!(u.op,syn::UnOp::Not(_))&&number(&u.expr)==Ok(4)
     }
     pub(super) fn volatile_read(&mut self,c:&syn::ExprCall,expected:Scalar,to:Option<u8>)->R<()>{
         self.check_volatile(c,"read_volatile",1)?;
         let p=self.pointer(&c.args[0])?;
         if p.ty!=expected{return err("volatile pointee type mismatch")}
+        if self.memory.leaf&&(p.binding.is_some()||p.address!=11){return err("freestanding ISR volatile read permits INTCON only")}
+        // In freestanding mode the explicit unsafe read remains non-atomic.
+        // No implicit interrupt masking is inserted.
         if let Some(id)=p.binding{
             self.observe_raw(id,Projection::Whole,reference::place_type(p.ty),AccessKind::CopyRead,c.span());
         }
@@ -90,6 +107,11 @@ impl Compiler{
         self.check_volatile(c,"write_volatile",2)?;
         let p=self.pointer(&c.args[0])?;
         if !p.mutable{return err("volatile write requires mutable pointer")}
+        if self.freestanding&&self.timer0_isr{
+            if self.memory.leaf{
+                if p.binding.is_some()||p.address!=11||!self.valid_intcon_ack(&c.args[1]){return err("ISR volatile write requires immutable INTCON snapshot & !0x04")}
+            }else if p.binding.is_some()||!matches!(p.address,5|6|7|8|0x85|0x86|0x87|0x88){return err("freestanding foreground volatile write restricted to GPIO and TRIS")}
+        }
         if p.binding.is_none()&&p.address==3{return err("volatile STATUS write would invalidate compiler bank invariants")}
         match p.ty{
             Scalar::Wide(w)=>{
