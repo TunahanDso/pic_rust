@@ -20,7 +20,7 @@ impl Place {
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum PlaceType{U8,Bool,Aggregate}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum AccessKind{Initialize,CopyRead,Write,IntrinsicWrite}
+pub enum AccessKind{Initialize,CopyRead,Move,Write,IntrinsicWrite}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct PlaceAccess{
     pub place:Place,
