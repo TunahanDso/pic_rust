@@ -85,6 +85,11 @@ impl Compiler {
                         if t==Scalar::Bool&&!matches!(b.op,BinOp::Eq(_)|BinOp::Ne(_)){return err("ordered bool comparison unsupported")}
                         Ok(Some(Scalar::Bool))
                     }
+                    BinOp::Add(_)|BinOp::Sub(_)=>{
+                        let t=unify(a,c)?;
+                        if t.is_some()&&t!=Some(Scalar::Byte){return err("checked byte arithmetic requires u8 operands")}
+                        Ok(t)
+                    }
                     BinOp::BitAnd(_)|BinOp::BitOr(_)|BinOp::BitXor(_)=>{
                         let t=unify(a,c)?;
                         if t==Some(Scalar::Bool){return err("bool bitwise operators unsupported")}
