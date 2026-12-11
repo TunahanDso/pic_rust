@@ -48,6 +48,7 @@ impl Compiler {
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.scalar_evidence(&u.expr),
             Expr::Field(f)=>Ok(Some(self.field(f)?.3)),
             Expr::Index(i)=>{
+                if let Expr::Field(f)=&*i.expr{return Ok(Some(self.record_array(f)?.4))}
                 let name=ident(&i.expr)?;
                 if let Ok(v)=self.var(&name){
                     match v.layout{Layout::Array(_)=>{},Layout::WideArray(_,w)=>return Ok(Some(Scalar::Wide(w))),_=>return err("expected scalar array")}
