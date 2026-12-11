@@ -44,11 +44,11 @@ impl Compiler {
             Expr::Paren(p)=>self.scalar_evidence(&p.expr),
             Expr::Cast(c) if is_u8(&c.ty)&&self.wide_hint(&c.expr).is_some()=>Ok(Some(Scalar::Byte)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.scalar_evidence(&u.expr),
-            Expr::Field(f)=>{self.field(f)?;Ok(Some(Scalar::Byte))}
+            Expr::Field(f)=>Ok(Some(self.field(f)?.3))
             Expr::Index(i)=>{
                 let name=ident(&i.expr)?;
                 if let Ok(v)=self.var(&name){
-                    if !matches!(v.layout,Layout::Array(_)){return err("expected byte array")}
+                    match v.layout{Layout::Array(_)=>{},Layout::WideArray(_,w)=>return Ok(Some(Scalar::Wide(w))),_=>return err("expected scalar array")}
                 }else if !self.tables.contains_key(&name){return err("expected byte table")}
                 Ok(Some(Scalar::Byte))
             }
