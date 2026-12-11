@@ -56,6 +56,7 @@ impl Compiler {
             }
             Expr::Call(c)=>{
                 let name=ident(&c.func)?;
+                if name=="atomic_read_u16"{return Ok(Some(Scalar::Wide(2)))}
                 if name=="read_volatile"{return self.volatile_type(c).map(Some)}
                 if name=="read_reg"||crate::hal::known(&name)&&crate::hal::value(&name){return Ok(Some(Scalar::Byte))}
                 let f=self.functions.get(&name).ok_or_else(||format!("unknown scalar function {name}"))?;
