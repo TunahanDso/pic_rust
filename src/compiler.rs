@@ -21,12 +21,22 @@ enum BoolExpr<'a> {
     And(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Or(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Equal(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>, bool),
-    ByteComparison(&'a Expr),
+    ByteComparison(&'a Expr), Call(&'a syn::ExprCall),
 }
 #[derive(Clone)]
 struct Var { addr:u8, mutable:bool, layout:Layout }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scalar { Byte, Bool }
+impl Scalar {
+    fn layout(self)->Layout { match self { Self::Byte=>Layout::Byte, Self::Bool=>Layout::Bool } }
+    fn from_type(t:&Type)->Option<Self>{
+        if is_u8(t){Some(Self::Byte)}
+        else if matches!(t,Type::Path(p) if p.qself.is_none()&&p.path.is_ident("bool")){Some(Self::Bool)}
+        else{None}
+    }
+}
 #[derive(Clone)]
-struct Function { ast:ItemFn, params:Vec<String>, returns:bool }
+struct Function { ast:ItemFn, params:Vec<(String,Scalar)>, returns:Option<Scalar> }
 #[derive(Default)]
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, hal_claims:crate::hal::Claims,
@@ -229,12 +239,15 @@ impl Compiler{
         self.hal_claims.claim(name,&args)?;
         self.code.extend(code);Ok(())
     }
-    fn user_call(&mut self,c:&syn::ExprCall,wants_value:bool)->R<()>{
+    fn scalar_value(&mut self,e:&Expr,ty:Scalar)->R<()>{
+        match ty { Scalar::Byte=>self.expr(e), Scalar::Bool=>self.bool_value(e) }
+    }
+    fn user_call(&mut self,c:&syn::ExprCall,wants_value:Option<Scalar>)->R<()>{
         if !c.attrs.is_empty(){return err("call attributes unsupported");}
         if self.memory.leaf{return err("ISR leaf cannot call user functions");}
         let name=ident(&c.func)?;
         let f=self.functions.get(&name).cloned().ok_or_else(||format!("unknown function {name}"))?;
-        if f.returns!=wants_value || c.args.len()!=f.params.len(){return err("function argument or return mismatch");}
+        if f.returns!=wants_value || c.args.len()!=f.params.len(){return err("function argument or return type mismatch");}
         // Common scratch belongs to the currently evaluating expression, not the callee.
         // Spill live bytes into this caller's statically disjoint frame BEFORE argument
         // evaluation; nested argument calls may also clobber common scratch.
@@ -246,11 +259,11 @@ impl Compiler{
         }
         self.depth=0;
         if c.args.len()<=1 {
-            if let Some(a)=c.args.first(){self.expr(a)?;}
+            if let Some(a)=c.args.first(){self.scalar_value(a,f.params[0].1)?;}
         }else{
             // Caller-owned temporaries survive nested calls while later arguments evaluate.
             let base=self.next;
-            for arg in &c.args {self.expr(arg)?;let slot=self.alloc()?;self.emit(I::Movwf(slot));}
+            for (arg,(_,ty)) in c.args.iter().zip(&f.params) {self.scalar_value(arg,*ty)?;let slot=self.alloc()?;self.emit(I::Movwf(slot));}
             for index in 0..c.args.len() as u8 {
                 self.emit(I::Byte(O::Movf,base+index,Dest::W));self.emit(I::Movwf(self.memory.scratch(index)?));
             }
@@ -333,7 +346,7 @@ impl Compiler{
             }
             Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(self.register(&c.args[0])?),
             Expr::Call(c) if crate::hal::known(&ident(&c.func)?)=>self.hal_call(c,&ident(&c.func)?,true),
-            Expr::Call(c)=>self.user_call(c,true),
+            Expr::Call(c)=>self.user_call(c,Some(Scalar::Byte)),
             _=>err("unsupported u8 expression"),
         }
     }
@@ -343,6 +356,7 @@ impl Compiler{
             Expr::Lit(l)=>matches!(l.lit,Lit::Bool(_)),
             Expr::Path(_)=>ident(e).ok().and_then(|n|self.var(&n).ok()).map_or(false,|v|matches!(v.layout,Layout::Bool)),
             Expr::Paren(p)=>self.bool_shape(&p.expr),
+            Expr::Call(c)=>ident(&c.func).ok().and_then(|n|self.functions.get(&n)).map_or(false,|f|f.returns==Some(Scalar::Bool)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.bool_shape(&u.expr),
             Expr::Binary(b)=>matches!(b.op,BinOp::Eq(_)|BinOp::Ne(_)|BinOp::Lt(_)|BinOp::Le(_)|BinOp::Gt(_)|BinOp::Ge(_)|BinOp::And(_)|BinOp::Or(_)),
             _=>false,
@@ -353,6 +367,12 @@ impl Compiler{
             Expr::Lit(l)=>match &l.lit { Lit::Bool(b)=>Ok(BoolExpr::Literal(b.value)),_=>err("expected bool, found non-boolean literal") },
             Expr::Path(_)=>{let v=self.var(&ident(e)?)?;if matches!(v.layout,Layout::Bool){Ok(BoolExpr::Load(v.addr))}else{err("expected bool binding")}},
             Expr::Paren(p)=>self.bool_ir(&p.expr),
+            Expr::Call(c)=>{
+                let name=ident(&c.func)?;
+                let f=self.functions.get(&name).ok_or_else(||format!("unknown boolean function {name}"))?;
+                if f.returns==Some(Scalar::Bool)&&f.params.len()==c.args.len(){Ok(BoolExpr::Call(c))}
+                else{err("function argument count or bool return type mismatch")}
+            },
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>Ok(BoolExpr::Not(Box::new(self.bool_ir(&u.expr)?))),
             Expr::Binary(b)=>{
                 match b.op{
@@ -379,6 +399,7 @@ impl Compiler{
         match e{
             BoolExpr::Literal(v)=>self.byte(if *v{1}else{0}),
             BoolExpr::Load(addr)=>{self.emit(I::Byte(O::Movf,*addr,Dest::W));Ok(())}
+            BoolExpr::Call(c)=>self.user_call(c,Some(Scalar::Bool)),
             BoolExpr::Not(inner)=>{self.emit_bool(inner)?;self.emit(I::Literal(L::Xorlw,1));Ok(())}
             BoolExpr::And(left,right)|BoolExpr::Or(left,right)=>{
                 self.emit_bool(left)?;
@@ -502,7 +523,7 @@ impl Compiler{
                         self.expr(&c.args[1])?;self.write_reg(a)
                     }
                     name if crate::hal::known(name)=>self.hal_call(c,name,false),
-                    _=>self.user_call(c,false),
+                    _=>self.user_call(c,None),
                 }
             }
             Expr::If(i)=>{
@@ -538,12 +559,13 @@ fn signature(f:&ItemFn)->R<Function>{
     if !f.attrs.is_empty() || !matches!(f.vis,syn::Visibility::Inherited) || s.constness.is_some() || s.asyncness.is_some() || s.unsafety.is_some() || s.abi.is_some() || s.variadic.is_some() || !s.generics.params.is_empty() || s.generics.where_clause.is_some() || s.inputs.len()>3{return err("unsupported function signature");}
     let mut params=Vec::new();
     for a in &s.inputs{
-        let FnArg::Typed(t)=a else{return err("expected u8 parameter");};
+        let FnArg::Typed(t)=a else{return err("expected scalar parameter");};
         let Pat::Ident(p)=&*t.pat else{return err("expected named parameter");};
-        if !is_u8(&t.ty) || p.by_ref.is_some() || p.mutability.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("expected immutable u8 parameter");}
-        let name=p.ident.to_string();if params.contains(&name){return err("duplicate parameter");}params.push(name);
+        let ty=Scalar::from_type(&t.ty).ok_or("expected u8 or bool parameter")?;
+        if p.by_ref.is_some() || p.mutability.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("expected immutable scalar parameter");}
+        let name=p.ident.to_string();if params.iter().any(|(n,_)|n==&name){return err("duplicate parameter");}params.push((name,ty));
     }
-    let returns=match &s.output{ReturnType::Default=>false,ReturnType::Type(_,t) if is_u8(t)=>true,_=>return err("expected unit or u8 return")};
+    let returns=match &s.output{ReturnType::Default=>None,ReturnType::Type(_,t)=>Some(Scalar::from_type(t).ok_or("expected unit, u8 or bool return")?)};
     Ok(Function{ast:f.clone(),params,returns})
 }
 fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<String>,max_calls:usize)->R<()>{
@@ -604,7 +626,7 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
             if handler.is_some()||name=="main"{return err("expected exactly one distinct Timer2 ISR");}
             let mut bare=f.clone();bare.attrs.clear();
             let fun=signature(&bare)?;
-            if fun.returns||!fun.params.is_empty(){return err("ISR must have no arguments or return");}
+            if fun.returns.is_some()||!fun.params.is_empty(){return err("ISR must have no arguments or return");}
             handler=Some(fun);continue;
         }
         if c.functions.insert(name,signature(f)?).is_some(){return err("duplicate function");}
@@ -628,23 +650,23 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
         c.code=leaf.code;c.timer2_isr=true;
     }
     let main=c.functions.remove("main").ok_or("missing fn main()")?;
-    if !main.params.is_empty() || main.returns{return err("main must have no arguments or return");}
+    if !main.params.is_empty() || main.returns.is_some(){return err("main must have no arguments or return");}
     c.block(&main.ast.block)?;
     let halt=c.pos();c.back(halt)?;
     let funcs:Vec<_>=c.functions.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
     for (name,f) in funcs{
         c.current=name.clone();c.addresses.insert(name,c.pos());c.next=c.high;c.enter();
         let multi=f.params.len()>1;
-        for (index,p) in f.params.into_iter().enumerate(){
+        for (index,(p,ty)) in f.params.into_iter().enumerate(){
             if multi{c.emit(I::Byte(O::Movf,c.memory.scratch(index as u8)?,Dest::W));}
-            let addr=c.alloc()?;c.scopes.last_mut().unwrap().insert(p,Var{addr,mutable:false,layout:Layout::Byte});c.emit(I::Movwf(addr));
+            let addr=c.alloc()?;c.scopes.last_mut().unwrap().insert(p,Var{addr,mutable:false,layout:ty.layout()});c.emit(I::Movwf(addr));
         }
         let stmts=&f.ast.block.stmts;
-        if f.returns {
-            let Some((last,rest))=stmts.split_last() else{return err("missing u8 tail expression");};
+        if let Some(ty)=f.returns {
+            let Some((last,rest))=stmts.split_last() else{return err("missing scalar tail expression");};
             for s in rest{c.stmt(s)?;}
-            let Stmt::Expr(e,None)=last else{return err("u8 function must end in a tail expression");};
-            c.expr(e)?;
+            let Stmt::Expr(e,None)=last else{return err("scalar function must end in a tail expression");};
+            c.scalar_value(e,ty)?;
         }else{for s in stmts{c.stmt(s)?;}}
         c.leave();c.emit(I::Return);
     }
@@ -820,5 +842,46 @@ mod cep07a_bool_tests {
     }
     #[test] fn all_classic_profiles_compile_typed_bool(){
         for d in crate::DEVICES{assert!(build("fn main(){let b:bool=true;if b{gpio_high();}loop{}}",d.id,CLOCK_HZ).is_ok(),"{}",d.id);}
+    }
+}
+
+#[cfg(test)]
+mod cep07b_scalar_abi_tests {
+    use crate::{build,simulator::Machine,TARGET,CLOCK_HZ,DEVICES};
+    fn run(source:&str)->u8{
+        let b=build(source,TARGET,CLOCK_HZ).unwrap();
+        let mut m=Machine::from_build(&b).unwrap();m.run(5000).unwrap();
+        assert!(m.stack.is_empty());m.latch(8)
+    }
+    #[test] fn bool_return_and_mixed_arguments(){
+        let source="fn greater(a:u8,b:u8)->bool{a>b} fn choose(flag:bool,x:u8,y:u8)->u8{let mut n:u8=y;if flag{n=x;}n} fn main(){let v:u8=choose(greater(5,2),42,99);write_reg(PORTD,v);loop{}}";
+        assert_eq!(run(source),42);
+    }
+    #[test] fn bool_calls_short_circuit_and_equality(){
+        let source="fn probe()->bool{write_reg(PORTD,99);true} fn invert(x:bool)->bool{!x} fn main(){write_reg(PORTD,7);let a:bool=false&&probe();let b:bool=true||probe();if invert(a)==b{loop{}}write_reg(PORTD,55);loop{}}";
+        assert_eq!(run(source),7);
+        assert_eq!(run("fn probe()->bool{write_reg(PORTD,99);true} fn main(){if probe(){loop{}}}"),99);
+    }
+    #[test] fn nested_mixed_calls_preserve_live_byte_operands(){
+        let source="fn pred(x:u8)->bool{x==3} fn choose(b:bool,v:u8)->u8{let mut n:u8=0;if b{n=v;}n} fn main(){let x:u8=10u8.wrapping_add(choose(pred(3),choose(pred(3),32)));write_reg(PORTD,x);loop{}}";
+        assert_eq!(run(source),42);
+    }
+    #[test] fn rejects_type_mismatch_in_calls_and_returns(){
+        for source in [
+            "fn f(b:bool){} fn main(){f(1);}",
+            "fn f(a:u8){} fn main(){f(true);}",
+            "fn f()->bool{1} fn main(){}",
+            "fn f()->u8{true} fn main(){}",
+            "fn f()->bool{true} fn main(){let x:u8=f();}",
+            "fn f()->u8{1} fn main(){let x:bool=f();}",
+            "fn f(b:bool)->bool{b} fn main(){let x:bool=false&&f(1);}",
+            "fn f()->bool{f()} fn main(){}",
+            "fn main()->bool{true}",
+        ] {assert!(build(source,TARGET,CLOCK_HZ).is_err(),"{source}");}
+    }
+    #[test] fn mixed_scalar_abi_all_classic_profiles(){
+        for d in DEVICES{
+            assert!(build("fn f(a:bool,b:u8)->bool{a&&b==7} fn main(){if f(true,7){gpio_high();}loop{}}",d.id,CLOCK_HZ).is_ok(),"{}",d.id);
+        }
     }
 }
