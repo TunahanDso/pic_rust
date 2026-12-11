@@ -79,6 +79,7 @@ struct Function { ast:ItemFn, params:Vec<(String,Parameter)>, returns:Option<Sca
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, timer0_isr:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,FieldType)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
+    unit_records:std::collections::BTreeSet<String>,
     trait_contracts:traits::Traits,
     trait_impls:std::collections::BTreeSet<(String,String)>,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
@@ -382,7 +383,7 @@ impl Compiler{
     }
     fn enter(&mut self){self.scopes.push(BTreeMap::new());}
     fn bind(&mut self,name:String,addr:u8,mutable:bool,layout:Layout,parameter:bool,span:proc_macro2::Span){
-        if self.globals.contains_key(&name)||self.pointers.contains_key(&name)||self.volatile_imports.contains(&name){self.loan_error=Some(located("local cannot shadow scalar static".into(),span));}
+        if self.globals.contains_key(&name)||self.pointers.contains_key(&name)||self.volatile_imports.contains(&name)||self.unit_records.contains(&name){self.loan_error=Some(located("local cannot shadow scalar static".into(),span));}
         let id=self.bindings.len();
         let p=span.start();
         self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
@@ -474,7 +475,7 @@ impl Compiler{
                 let op=match m.method.to_string().as_str(){"wrapping_add"=>O::Addwf,"wrapping_sub"=>O::Subwf,_=>return err("unsupported method")};
                 let f=self.operands(&m.receiver,&m.args[0])?;self.emit(I::Byte(op,f,Dest::W));Ok(())
             }
-            Expr::Call(c) if ident(&c.func)?=="read_volatile"=>self.volatile_read(c,Scalar::Byte,None),
+            Expr::Call(c) if volatile::call_name(&c.func).ok().as_deref()==Some("read_volatile")=>self.volatile_read(c,Scalar::Byte,None),
             Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(self.register(&c.args[0])?),
             Expr::Call(c) if crate::hal::known(&ident(&c.func)?)=>self.hal_call(c,&ident(&c.func)?,true),
             Expr::Call(c)=>self.user_call(c,Some(Scalar::Byte)),
@@ -635,7 +636,8 @@ impl Compiler{
                     Some(ty)=>self.local_layout(ty)?,
                     None=>if let Some(def)=self.enum_hint(&init.expr){Layout::Enum(def)}else{match &*init.expr{
                         Expr::Struct(s)=>{let name=s.path.get_ident().ok_or("expected named record initializer")?.to_string();let fields=self.records.get(&name).ok_or("unknown record type")?;Layout::Record(name,fields.clone())}
-                        Expr::Path(_)=>{let name=ident(&init.expr)?;match self.var(&name){Ok(v)=>v.layout,Err(_)=>self.infer_local(&init.expr)?.layout()}}
+                        Expr::Path(_)=>{let name=ident(&init.expr)?;if self.unit_records.contains(&name){Layout::Record(name,vec![])}else{match self.var(&name){Ok(v)=>v.layout,Err(_)=>self.infer_local(&init.expr)?.layout()}}}
+                        Expr::Repeat(a)=>{let len=number(&a.len)?;let t=self.array_repeat_type(&a.expr)?;if len==0||len>64/u16::from(t.width()){return err("inferred repeat array exceeds layout budget")}match t{Scalar::Byte=>Layout::Array(len as u8),Scalar::Wide(w)=>Layout::WideArray(len as u8,w),_=>return err("unsupported inferred repeat element")}}
                         _=>if let Some(w)=self.wide_hint(&init.expr){Layout::Wide(w)}else{self.infer_local(&init.expr)?.layout()},
                     }},
                 };
@@ -719,7 +721,7 @@ impl Compiler{
                 if !c.attrs.is_empty(){return err("call attributes unsupported");}
                 match ident(&c.func)?.as_str(){
                     "gpio_high"|"gpio_low" if c.args.is_empty()=>{
-                        self.byte(if ident(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(self.device.gpio_port())
+                        self.byte(if volatile::call_name(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(self.device.gpio_port())
                     }
                     "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
                     "enable_timer0_interrupt" if c.args.is_empty()=>self.enable_timer0(),
@@ -841,7 +843,8 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         if let Item::Static(s)=item{c.collect_static(s)?;continue}
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
-            let syn::Fields::Named(fields)=&st.fields else{return err("expected named byte fields")};
+            if matches!(st.fields,syn::Fields::Unit){let n=st.ident.to_string();if c.enums.contains_key(&n)||c.records.insert(n.clone(),vec![]).is_some(){return err("duplicate record type")}c.unit_records.insert(n);continue;}
+            let syn::Fields::Named(fields)=&st.fields else{return err("expected named or unit record fields")};
             if fields.named.is_empty()||fields.named.len()>64{return err("expected 1..64 fields")}
             let mut names=Vec::new();
             for field in &fields.named{let n=field.ident.as_ref().unwrap().to_string();let ty=if let Some(t)=Scalar::from_type(&field.ty){FieldType::Scalar(t)}else if let Type::Array(a)=&field.ty{let t=Scalar::from_type(&a.elem).filter(|t|*t!=Scalar::Bool).ok_or("record array requires integer elements")?;let n=number(&a.len)?;if n==0||n>64/u16::from(t.width()){return err("record array exceeds 64 byte layout budget")}FieldType::Array(n as u8,t)}else if let Type::Path(p)=&field.ty{let name=p.path.get_ident().filter(|_|p.qself.is_none()).ok_or("expected scalar or Copy enum field")?;FieldType::Enum(c.enums.get(&name.to_string()).ok_or("expected scalar or Copy enum field")?.clone())}else{return err("expected scalar or Copy enum field")};if !field.attrs.is_empty()||!matches!(field.vis,syn::Visibility::Inherited)||names.iter().any(|(name,_)|name==&n){return err("expected distinct private scalar fields")}names.push((n,ty));}
@@ -900,6 +903,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         }
     }
     c.trait_contracts=trait_contracts;c.trait_impls=trait_impls;
+    for n in &c.unit_records{if c.functions.contains_key(n)||c.globals.contains_key(n)||c.constants.contains_key(n)||c.tables.contains_key(n)||c.pointers.contains_key(n)||c.volatile_imports.contains(n){return err("duplicate unit constructor value name")}}
     for n in c.functions.keys(){if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate module value name")}}
     for n in &c.volatile_imports{if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate volatile import name")}}
     if let Some(handler)=handler{
