@@ -1,9 +1,9 @@
 use super::*;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub(super) enum FieldType{Scalar(Scalar),Enum(enumeration::EnumDef)}
+pub(super) enum FieldType{Scalar(Scalar),Enum(enumeration::EnumDef),Array(u8,Scalar)}
 impl FieldType{
-    pub(super) fn width(&self)->u8{match self{Self::Scalar(t)=>t.width(),Self::Enum(e)=>e.width()}}
+    pub(super) fn width(&self)->u8{match self{Self::Scalar(t)=>t.width(),Self::Enum(e)=>e.width(),Self::Array(n,t)=>n*t.width()}}
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(super) enum Layout { Byte, Bool, Wide(u8), Array(u8), WideArray(u8,u8), Record(String,Vec<(String,FieldType)>), Reference(reference::Loan), ReferenceParam(Scalar,bool), RecordReference(String,bool), Enum(enumeration::EnumDef) }
@@ -55,6 +55,7 @@ impl Compiler{
                     FieldType::Scalar(Scalar::Wide(w))=>self.wide_value(&field.expr,base+offset,*w)?,
                     FieldType::Scalar(ty)=>{self.scalar_value(&field.expr,*ty)?;self.emit(I::Movwf(base+offset));}
                     FieldType::Enum(def)=>self.enum_value(&field.expr,def,base+offset)?,
+                    FieldType::Array(n,t)=>self.init_record_array(&field.expr,base+offset,*n,*t)?,
                 }
             }
         }
@@ -71,6 +72,64 @@ impl Compiler{
         _=>return err("aggregate initializer does not match declaration"),
     }
     Ok(base)
+ }
+ fn init_record_array(&mut self,e:&Expr,base:u8,n:u8,t:Scalar)->R<()>{
+    let width=t.width();
+    let store=|c:&mut Compiler,e:&Expr,to:u8|->R<()>{
+        match t{Scalar::Wide(w)=>c.wide_value(e,to,w),Scalar::Byte=>{c.expr(e)?;c.emit(I::Movwf(to));Ok(())},_=>err("unsupported record array element")}
+    };
+    match e{
+        Expr::Array(a) if a.elems.len()==n as usize=>{
+            for (i,e) in a.elems.iter().enumerate(){store(self,e,base+i as u8*width)?;}
+        }
+        Expr::Repeat(a) if number(&a.len)?==n as u16=>{
+            store(self,&a.expr,base)?;
+            for i in 1..n{for j in 0..width{
+                self.emit(I::Byte(O::Movf,base+j,Dest::W));self.emit(I::Movwf(base+i*width+j));
+            }}
+        }
+        Expr::Path(_)=>{
+            let v=self.var(&ident(e)?)?;
+            let expected=match t{Scalar::Byte=>Layout::Array(n),Scalar::Wide(w)=>Layout::WideArray(n,w),_=>return err("unsupported array element")};
+            if v.layout!=expected{return err("record array initializer type mismatch")}
+            self.observe(v.binding_id,Projection::Whole,PlaceType::Aggregate,AccessKind::CopyRead,e.span());
+            for i in 0..n*width{self.emit(I::Byte(O::Movf,v.addr+i,Dest::W));self.emit(I::Movwf(base+i));}
+        }
+        _=>return err("record array initializer requires matching literal, repeat or local Copy array"),
+    }
+    Ok(())
+ }
+ pub(super) fn record_array(&self,e:&syn::ExprField)->R<(Var,u8,u8,u8,Scalar)>{
+    let (v,offset,ordinal,t)=self.record_field(e)?;
+    let FieldType::Array(n,t)=t else{return err("expected record array field")};
+    Ok((v,offset,ordinal,n,t))
+ }
+ // Each element access is conservatively a read/write of the entire array
+ // field for the existing one-level place model. Evaluate the index once.
+ pub(super) fn record_array_access(&mut self,f:&syn::ExprField,index:&Expr,t:Scalar,buffer:Option<u8>,store:bool)->R<()>{
+    if self.memory.leaf{return err("ISR leaf cannot index record arrays")}
+    let (v,offset,ordinal,n,actual)=self.record_array(f)?;
+    if t!=actual||store&&buffer.is_none()||store&&!self.record_writable(&v){return err("record array element type or mutability mismatch")}
+    self.observe(v.binding_id,Projection::Field(ordinal),PlaceType::Aggregate,if store{AccessKind::Write}else{AccessKind::CopyRead},f.span());
+    let access=|c:&mut Compiler,i:u8|{
+        let at=offset+i*t.width();
+        if let Some(buf)=buffer{
+            if store{c.record_store(&v,at,buf,t.width())}else{c.record_load(&v,at,buf,t.width())}
+        }else{c.record_read_byte(&v,at)}
+    };
+    if let Ok(i)=wide::index_literal(index){
+        if i>=u16::from(n){return err("record array index out of bounds")}
+        access(self,i as u8);return Ok(())
+    }
+    self.index_byte(index)?;let slot=self.alloc()?;self.emit(I::Movwf(slot));
+    let mut exits=Vec::new();
+    for i in 0..n{
+        self.emit(I::Byte(O::Movf,slot,Dest::W));self.emit(I::Literal(L::Xorlw,i));self.emit(I::Bit(B::Btfss,d::STATUS,2));
+        let miss=self.jump();access(self,i);exits.push(self.jump());self.patch(miss,self.pos())?;
+    }
+    self.back(self.pos())?;
+    for p in exits{self.patch(p,self.pos())?;}
+    self.next=slot;Ok(())
  }
  pub(super) fn record_field(&self,e:&syn::ExprField)->R<(Var,u8,u8,FieldType)>{
     let v=self.var(&ident(&e.base)?)?;
