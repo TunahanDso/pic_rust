@@ -215,7 +215,7 @@ fn function_flow(name:String,f:&ItemFn,catalog:&[BindingInfo],conservative:bool)
         b.scopes[0].insert(p.name.clone(),p.id);initial.insert(p.id);
     }
     // Function params and body locals share the native root scope.
-    let returns=!matches!(&f.sig.output,syn::ReturnType::Default);
+    let returns=matches!(&f.sig.output,syn::ReturnType::Type(_,t) if !matches!(&**t,syn::Type::Never(_)));
     for (i,s) in f.block.stmts.iter().enumerate(){
         if returns&&i+1==f.block.stmts.len(){
             match s{Stmt::Expr(Expr::Return(_),_)=>b.stmt(s)?,Stmt::Expr(e,None)=>b.value(e)?,_=>return Err("source flow: missing tail value".into())}
