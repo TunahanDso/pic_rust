@@ -1,0 +1,69 @@
+# Gemini challenge — frozen acceptance target (TRS-CH-001)
+
+The user-supplied challenge is preserved verbatim in
+[original.rs](../tests/fixtures/gemini_challenge/original.rs). It is a target,
+not a supported program. The current compiler is expected to reject it;
+the host tests in tests/gemini_challenge.rs do not execute PIC firmware.
+
+## Acceptance levels
+
+1. Preserve the input and record current rejection. Do not count a hand
+   rewrite as compiling the original.
+2. Specify a freestanding target runtime (startup, panic policy, pointer
+   mapping, usize width, volatile semantics). The original standalone
+   no_std/no_main binary lacks a panic handler and target startup/linking
+   configuration. Supply platform support separately and report all changes.
+3. Implement and test each language feature with independent positive and
+   negative examples, then compile the unchanged source plus documented
+   platform support.
+4. Validate emitted Intel HEX, count flash words, unique GPR bytes and
+   worst-case hardware stack depth. F887 limits: 8192 14-bit program
+   words, 368 bytes total GPR RAM, eight return addresses. No hidden
+   host execution or C translation.
+5. Compare output to the host oracle under identical sampled inputs.
+   Raw TXREG stores in the original do not wait for buffer readiness;
+   distinguish MMIO write trace from actual transmitted UART bytes.
+   A separate explicitly identified hardware-safe variant must configure
+   ADC/UART and poll TX readiness; do not silently substitute it.
+6. Reproduce on silicon with exact source/commit/HEX digest, clock,
+   wiring, input samples, logic analyzer or serial capture.
+
+## Feature gates
+
+| Gate | Engineering requirement |
+|---|---|
+| Numeric | u16/u32, target usize, checked/wrapping arithmetic, shifts, casts, remainder |
+| Aggregate | Multi-byte arrays, records, mutable field and slice indexing |
+| Semantics | References, ownership, borrowing, lifetime and unsafe boundary |
+| Dispatch | impl, traits, statically resolved calls, bounded dyn dispatch or proven devirtualization |
+| Control | Runtime recursion with a proven bound or verified semantics-preserving lowering |
+| Runtime | no_std target ABI, core subset, iterators, closures, strings, fmt::Write and formatting |
+| Backend | Bank-aware layout, indirect addressing, code-size and stack accounting |
+| Evidence | Independent simulator/oracle and hardware captures |
+
+For this particular algorithm the depth is capped by the 12-element slice.
+A compiler may transform the recursive accumulation into a loop if it proves
+equivalence for the wrapping arithmetic. There is only one concrete Filter
+implementation at the supplied call site; closed-world devirtualization may
+avoid indirect CALL for this program, but does not demonstrate general dyn
+Trait support. The formatting expression is constant, allowing a specialized
+implementation if exact output and failure semantics are preserved. None of
+these transformations is implemented by this fixture alone.
+
+The two explicit u16 arrays require 40 payload bytes together (16 + 24);
+this does not establish total RAM fit. Flash fit and cycle budgets are unknown
+until the native compiler supports the code. Do not claim hardware validation
+from a host oracle.
+
+## Behavioral vectors
+
+From cold start, raw sequence 15, 255, 0 produces:
+```text
+Val: 1, Chk: 0x0000000C
+Val: 33, Chk: 0x0000018C
+Val: 33, Chk: 0x00000000
+```
+
+After eight consecutive 255 inputs the filtered result is 255 and checksum
+3060 (0x00000BF4); the next input 0 gives 223 and checksum zero.
+These are reference expectations, not observations from the target.
