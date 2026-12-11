@@ -6,9 +6,9 @@ impl FieldType{
     pub(super) fn width(&self)->u8{match self{Self::Scalar(t)=>t.width(),Self::Enum(e)=>e.width(),Self::Array(n,t)=>n*t.width()}}
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub(super) enum Layout { Byte, Bool, Wide(u8), Array(u8), WideArray(u8,u8), Record(String,Vec<(String,FieldType)>), Reference(reference::Loan), ReferenceParam(Scalar,bool), RecordReference(String,bool), Enum(enumeration::EnumDef) }
+pub(super) enum Layout { Byte, Bool, Wide(u8), Array(u8), WideArray(u8,u8), Record(String,Vec<(String,FieldType)>), Reference(reference::Loan), ReferenceParam(Scalar,bool), RecordReference(String,bool), Enum(enumeration::EnumDef), SliceU16 }
 impl Layout{
- pub(super) fn width(&self)->u8{match self{Self::Enum(e)=>e.width(),Self::Reference(_)=>0,Self::ReferenceParam(_,_)|Self::RecordReference(_,_)=>1,Self::Byte|Self::Bool=>1,Self::Wide(w)=>wide::bytes(*w),Self::Array(n)=>*n,Self::WideArray(n,w)=>n*wide::bytes(*w),Self::Record(_,fields)=>fields.iter().map(|(_,t)|t.width()).sum()}}
+ pub(super) fn width(&self)->u8{match self{Self::SliceU16=>2,Self::Enum(e)=>e.width(),Self::Reference(_)=>0,Self::ReferenceParam(_,_)|Self::RecordReference(_,_)=>1,Self::Byte|Self::Bool=>1,Self::Wide(w)=>wide::bytes(*w),Self::Array(n)=>*n,Self::WideArray(n,w)=>n*wide::bytes(*w),Self::Record(_,fields)=>fields.iter().map(|(_,t)|t.width()).sum()}}
 }
 impl Compiler{
  pub(super) fn local_layout(&self,ty:&Type)->R<Layout>{
