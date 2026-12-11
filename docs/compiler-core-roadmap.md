@@ -645,3 +645,35 @@ CEP-08C1 and CEP-08C2 require their own exact-commit CI confirmation.
 Next: global storage, restricted volatile MMIO, unsafe syntax and Timer0
 interrupt runtime, with explicit separation of original-source acceptance
 and hardware initialization/atomicity fixes.
+
+
+## CEP-08D1 — scalar global storage and lexical unsafe (candidate)
+
+Private static scalar declarations support u8, bool, u16, u32 and
+target usize with literal initializers. Each receives a permanent
+bank-zero allocation before foreground frames. Startup emits initialization
+once per reset, not once per function invocation. Mutable statics require
+a lexical unsafe block for reads and writes. Unsafe statement blocks
+and single-tail-expression scalar unsafe blocks are supported; the unsafe
+context is restored at block exit and is not inherited by a called function.
+Immutable scalar statics cannot be written. Source inspection identifies
+global bindings separately, initially initialized across function entries
+and not killed on function exit. The compiler rejects local shadowing
+of scalar statics, duplicate global value names and borrowing their storage.
+
+Immutable literal static u8 tables reuse the existing constant-table
+lowering, with no table payload in RAM. This subset does not implement
+address identity of static arrays or a RETLW table placement guarantee.
+Scalar statics are currently restricted to non-interrupt firmware;
+the Timer2 memory partition is unchanged. Raw pointers, volatile access,
+interrupt-shared globals, static reference creation, arbitrary constant
+evaluation and mutable static arrays are not yet supported. Unsafe does
+not disable type, borrow or memory-budget checks.
+
+Seven regression definitions cover reset initialization and persistence,
+mixed scalar types, static-table equivalence, lexical unsafe isolation,
+invalid declarations, RAM exhaustion, source metadata and device profiles.
+The candidate is not accepted until exact-commit CI passes. Both frozen
+Gemini programs remain untouched. Next: establish explicit shared-memory
+and interrupt initialization rules, then add restricted volatile MMIO
+and Timer0 runtime with separate tests for torn reads and atomic access.
