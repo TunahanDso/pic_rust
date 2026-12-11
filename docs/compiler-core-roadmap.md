@@ -264,3 +264,19 @@ four CI workflows. Later candidates require separate exact-commit checks.
 Next: verify source CFG facts against reference cases, introduce non-Copy
 record moves and Copy array/scalar behavior in a restricted source subset,
 with negative tests and native execution evidence before enabling references.
+
+
+## CEP-OWN-01 — local whole-record move gate (candidate)
+
+Nominal byte-record type identity, native aggregate transfer, array Copy,
+inferred record literal and direct binding initialization, typed Move access
+observations, and mandatory conservative source dataflow for record-move
+programs are connected to normal compilation. Rejects invalid whole-record
+uses in the restricted control-flow subset; no general borrowing, partial
+moves, aggregate reinitialization or Copy derives. Five ownership test
+definitions and two TRS-CH-002 test definitions added. Both frozen Gemini
+benchmarks remain active; neither is currently compilable. See language
+and challenge docs. CEP-07D1 exact commit passed all four CI workflows;
+later commits require exact CI confirmation. Next: inspect CI failures,
+add typed multi-byte scalar/layout ABI and separately design restricted
+reference loans and safe reinitialization. Do not release before acceptance.
