@@ -17,6 +17,7 @@ mod volatile;
 mod timer0;
 mod freestanding;
 mod methods;
+mod traits;
 mod enumeration;
 mod reference;
 mod wide;
@@ -816,6 +817,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     if memory!=MemoryLayout::default()&&device.id!="pic16f887"{return err("experimental interrupt memory layout requires PIC16F887");}
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
     let free=freestanding::crate_mode(&ast)?;
+    let trait_contracts=traits::collect(&ast)?;
     let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
     let mut handler:Option<Function>=None;
     let timer0=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="timer0"))));
@@ -830,7 +832,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         }
     }
     for item in &ast.items{
-        if matches!(item,Item::Enum(_)|Item::Impl(_)){continue}
+        if matches!(item,Item::Enum(_)|Item::Impl(_)|Item::Trait(_)){continue}
         if let Item::Use(u)=item{c.collect_ptr_import(u)?;continue}
         if let Item::Static(s)=item{c.collect_static(s)?;continue}
         if let Item::Struct(st)=item{
@@ -881,12 +883,16 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         }
         if c.functions.insert(name,signature(f)?).is_some(){return err("duplicate function");}
     }
+    for name in trait_contracts.keys(){if c.records.contains_key(name)||c.enums.contains_key(name){return err("duplicate nominal type")}}
+    let mut trait_impls=std::collections::BTreeSet::new();
     for item in &ast.items{
         if let Item::Impl(i)=item{
+            traits::validate(i,&trait_contracts)?;
             let Type::Path(t)=&*i.self_ty else{return err("impl requires named record")};
             let n=t.path.get_ident().ok_or("impl requires named record")?.to_string();
             if !c.records.contains_key(&n){return err("impl requires declared record")}
-            for (key,f) in methods::lower_impl(i)?{if c.functions.insert(key,f).is_some(){return err("duplicate inherent method")}}
+            if let Some((_,t,_))=&i.trait_{if !trait_impls.insert((n.clone(),t.get_ident().unwrap().to_string())){return err("duplicate trait implementation")}}
+            for (key,f) in methods::lower_impl(i)?{if c.functions.insert(key,f).is_some(){return err("duplicate or ambiguous record method")}}
         }
     }
     for n in c.functions.keys(){if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate module value name")}}
