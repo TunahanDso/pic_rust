@@ -130,6 +130,28 @@ impl Compiler{
                 let method=m.method.to_string();
                 if !matches!(method.as_str(),"wrapping_add"|"wrapping_sub"|"wrapping_mul"){return err("unsupported wide integer method")}
                 if self.wide_hint(&m.receiver)!=Some(w){return err("wide wrapping receiver requires known type")}
+                // A literal unit increment needs no separate operands or carry
+                // byte. Stage the receiver in the already allocated destination,
+                // then propagate zero across its little-endian bytes.
+                if method=="wrapping_add"{
+                    if let Expr::Lit(l)=&m.args[0]{
+                        if let Lit::Int(n)=&l.lit{
+                            if n.base10_parse::<u32>().ok()==Some(1)&&matches!((w,n.suffix()),(_,"")|(2,"u16")|(4,"u32")|(USIZE,"usize")){
+                                self.wide_value(&m.receiver,to,w)?;
+                                let mut done=Vec::new();
+                                for i in 0..bytes(w){
+                                    self.emit(I::Byte(O::Incf,to+i,Dest::F));
+                                    if i+1<bytes(w){
+                                        self.emit(I::Bit(B::Btfss,d::STATUS,2));
+                                        done.push(self.jump());
+                                    }
+                                }
+                                for p in done{self.patch(p,self.pos())?;}
+                                return Ok(())
+                            }
+                        }
+                    }
+                }
                 let saved=self.next;let a=self.wide_alloc(w)?;let b=self.wide_alloc(w)?;
                 self.wide_value(&m.receiver,a,w)?;self.wide_value(&m.args[0],b,w)?;
                 if method=="wrapping_mul"{self.wide_multiply(a,b,to,bytes(w))?;}else{self.wide_arithmetic(a,b,to,bytes(w),method=="wrapping_add")?;}
