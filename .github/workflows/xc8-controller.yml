@@ -1,0 +1,52 @@
+name: XC8 Controller benchmark
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'benchmarks/xc8_controller/**'
+      - '.github/workflows/xc8-controller.yml'
+      - 'src/simulator.rs'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fetch official XC8 4.00 Linux archive
+        run: |
+          mkdir -p benchmark-output /tmp/xc8
+          curl --fail --location --retry 2 --connect-timeout 30 --max-time 600 'https://ww1.microchip.com/downloads/aemDocuments/documents/DEV/ProductDocuments/SoftwareTools/xc8-v4.00-full-install-linux-x64.tar.xz' -o /tmp/xc8.tar.xz
+          sha256sum /tmp/xc8.tar.xz | tee benchmark-output/xc8-download-sha256.txt
+          tar -xJf /tmp/xc8.tar.xz -C /tmp/xc8
+          XC8="$(find /tmp/xc8 -type f -name xc8-cc -print -quit)"
+          test -n "$XC8"
+          dirname "$XC8" >> "$GITHUB_PATH"
+      - name: Compile unchanged C at every optimization level
+        run: |
+          xc8-cc --version | tee benchmark-output/xc8-version.txt
+          cp benchmarks/xc8_controller/controller.c benchmark-output/controller.c
+          for opt in O0 O1 O2 O3 Os; do
+            mkdir -p "benchmark-output/$opt"
+            (
+              cd "benchmark-output/$opt"
+              cp ../controller.c .
+              xc8-cc -mcpu=16F887 "-$opt" -Wl,-Map=controller.map -Wa,-a -o controller.elf controller.c 2>&1 | tee build.log
+              xc8-cc -mcpu=16F887 "-$opt" -S -o controller.s controller.c 2>&1 | tee assembly.log
+              test -s controller.hex
+            )
+          done
+      - name: Generate RustPIC comparison image and simulate all images
+        env:
+          XC8_BENCHMARK_DIR: benchmark-output
+        run: cargo test controller_cross_compiler_benchmark -- --nocapture 2>&1 | tee benchmark-output/simulation.log
+      - name: Summarize HEX word counts and configuration
+        if: always()
+        run: python3 benchmarks/xc8_controller/report.py benchmark-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xc8-controller-comparison
+          path: benchmark-output/
