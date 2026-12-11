@@ -82,6 +82,7 @@ impl<'a> Builder<'a>{
             Expr::Path(_)=>self.read_path(e),
             Expr::Paren(p)=>self.value(&p.expr),
             Expr::Cast(c)=>self.value(&c.expr),
+            Expr::Reference(r)=>self.value(&r.expr),
             Expr::Unary(u)=>self.value(&u.expr),
             Expr::Binary(b) if matches!(b.op,BinOp::And(_)|BinOp::Or(_))=>{
                 let yes=self.fresh();let no=self.fresh();let join=self.fresh();
@@ -132,6 +133,7 @@ impl<'a> Builder<'a>{
             Expr::Assign(a)=>{
                 self.value(&a.right)?;
                 match &*a.left{
+                    Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>self.value(&u.expr),
                     Expr::Index(i)=>{self.value(&i.index)?;self.read_path(&i.expr)},
                     Expr::Field(f)=>self.read_path(&f.base),
                     _=>{
