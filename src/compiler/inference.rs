@@ -1,0 +1,95 @@
+//! CEP-07C: bounded, initializer-local scalar inference.
+//! No default-to-u8 rule for unconstrained integer literals; no whole-function
+//! constraint solving or Rust's i32 fallback (i32 is not a supported target type).
+use super::*;
+
+fn unify(a:Option<Scalar>,b:Option<Scalar>)->R<Option<Scalar>>{
+    match (a,b){
+        (Some(a),Some(b)) if a!=b=>err("incompatible scalar types in inferred expression"),
+        (Some(t),_)|(_,Some(t))=>Ok(Some(t)),
+        (None,None)=>Ok(None),
+    }
+}
+
+impl Compiler {
+    pub(super) fn infer_local(&self,e:&Expr)->R<Scalar>{
+        self.scalar_evidence(e)?.ok_or_else(||located(
+            "cannot infer supported scalar type: annotate the binding or use a u8 suffix".into(),e.span()))
+    }
+
+    // None means an unsuffixed integer expression with no type anchor.
+    // This analysis does not emit code or allocate target resources.
+    fn scalar_evidence(&self,e:&Expr)->R<Option<Scalar>>{
+        self.scalar_evidence_inner(e).map_err(|message|located(message,e.span()))
+    }
+
+    fn scalar_evidence_inner(&self,e:&Expr)->R<Option<Scalar>>{
+        match e{
+            Expr::Lit(l)=>match &l.lit{
+                Lit::Bool(_)=>Ok(Some(Scalar::Bool)),
+                Lit::Int(n)=>{
+                    let ty=match n.suffix(){""=>None,"u8"=>Some(Scalar::Byte),_=>return err("integer suffix unsupported in inferred expression")};
+                    if n.base10_parse::<u8>().is_err(){return err("integer literal exceeds supported u8 range")}
+                    Ok(ty)
+                }
+                _=>err("unsupported literal in scalar inference"),
+            },
+            Expr::Path(_)=>{
+                let name=ident(e)?;
+                if let Ok(v)=self.var(&name){
+                    match v.layout{Layout::Byte=>Ok(Some(Scalar::Byte)),Layout::Bool=>Ok(Some(Scalar::Bool)),_=>err("aggregate inference is not supported")}
+                }else if self.constants.contains_key(&name){Ok(Some(Scalar::Byte))}
+                else{err("unknown scalar binding or constant")}
+            }
+            Expr::Paren(p)=>self.scalar_evidence(&p.expr),
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.scalar_evidence(&u.expr),
+            Expr::Field(f)=>{self.field(f)?;Ok(Some(Scalar::Byte))}
+            Expr::Index(i)=>{
+                let name=ident(&i.expr)?;
+                if let Ok(v)=self.var(&name){
+                    if !matches!(v.layout,Layout::Array(_)){return err("expected byte array")}
+                }else if !self.tables.contains_key(&name){return err("expected byte table")}
+                Ok(Some(Scalar::Byte))
+            }
+            Expr::Call(c)=>{
+                let name=ident(&c.func)?;
+                if name=="read_reg"||crate::hal::known(&name)&&crate::hal::value(&name){return Ok(Some(Scalar::Byte))}
+                let f=self.functions.get(&name).ok_or_else(||format!("unknown scalar function {name}"))?;
+                f.returns.map(Some).ok_or_else(||"unit-valued call cannot initialize a scalar".into())
+            }
+            Expr::MethodCall(m)=>{
+                if !matches!(m.method.to_string().as_str(),"wrapping_add"|"wrapping_sub")||m.args.len()!=1{
+                    return err("unsupported method in scalar inference")
+                }
+                if self.scalar_evidence(&m.receiver)?!=Some(Scalar::Byte){
+                    return err("wrapping method receiver needs a known u8 type")
+                }
+                if self.scalar_evidence(&m.args[0])?==Some(Scalar::Bool){return err("wrapping method requires u8 argument")}
+                Ok(Some(Scalar::Byte))
+            }
+            Expr::Binary(b)=>{
+                let a=self.scalar_evidence(&b.left)?;
+                let c=self.scalar_evidence(&b.right)?;
+                match b.op{
+                    BinOp::And(_)|BinOp::Or(_)=>{
+                        if a!=Some(Scalar::Bool)||c!=Some(Scalar::Bool){return err("logical operands must be bool")}
+                        Ok(Some(Scalar::Bool))
+                    }
+                    BinOp::Eq(_)|BinOp::Ne(_)|BinOp::Lt(_)|BinOp::Le(_)|BinOp::Gt(_)|BinOp::Ge(_)=>{
+                        let t=unify(a,c)?.ok_or("comparison needs a known operand type in inferred initializer")?;
+                        if t==Scalar::Bool&&(a!=Some(t)||c!=Some(t)){return err("boolean comparison requires two bool operands")}
+                        if t==Scalar::Bool&&!matches!(b.op,BinOp::Eq(_)|BinOp::Ne(_)){return err("ordered bool comparison unsupported")}
+                        Ok(Some(Scalar::Bool))
+                    }
+                    BinOp::BitAnd(_)|BinOp::BitOr(_)|BinOp::BitXor(_)=>{
+                        let t=unify(a,c)?;
+                        if t==Some(Scalar::Bool){return err("bool bitwise operators unsupported")}
+                        Ok(t)
+                    }
+                    _=>err("unsupported binary operator in inferred expression"),
+                }
+            }
+            _=>err("unsupported inferred initializer; use an explicitly supported type"),
+        }
+    }
+}
