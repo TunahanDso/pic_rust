@@ -21,6 +21,9 @@ impl Compiler{
                 }
             }
         }
+        for l in &self.call_loans{
+            if p.may_overlap(&l.place)&&(exclusive||l.mutable){return err("borrow conflict: overlapping call argument loan")}
+        }
         Ok(())
     }
     fn loan_place(&self,e:&Expr)->R<(Var,u8,Projection,Scalar)>{
@@ -62,17 +65,44 @@ impl Compiler{
         self.bind(name,v.addr+offset,false,Layout::Reference(Loan{place:p,ty,mutable}),false,span);
         Ok(())
     }
+    pub(super) fn reference_argument(&mut self,e:&Expr,expected:Scalar,mutable:bool)->R<()>{
+        let Expr::Reference(r)=e else{return err("reference argument requires explicit &place or &mut place")};
+        if !r.attrs.is_empty()||r.mutability.is_some()!=mutable{return err("reference argument mutability mismatch")}
+        let (v,offset,projection,ty)=self.loan_place(&r.expr)?;
+        if ty!=expected{return err("reference argument pointee type mismatch")}
+        if mutable&&!v.mutable{return err("cannot mutably borrow an immutable binding")}
+        let p=place::Place{binding:v.binding_id,projection};
+        self.check_loan(&p,mutable)?;
+        self.observe_raw(p.binding,p.projection.clone(),place_type(ty),if mutable{AccessKind::BorrowMut}else{AccessKind::BorrowShared},e.span());
+        self.call_loans.push(Loan{place:p,ty,mutable});
+        self.byte(u16::from(v.addr)+u16::from(offset))
+    }
     pub(super) fn deref_loan(&self,e:&Expr)->R<(Var,Loan)>{
         if let Expr::Paren(p)=e{return self.deref_loan(&p.expr)}
         let v=self.var(&ident(e)?)?;
-        let Layout::Reference(l)=v.layout.clone() else{return err("dereference requires a local reference binding")};
+        let l=match v.layout.clone(){Layout::Reference(l)=>l,Layout::ReferenceParam(ty,mutable)=>Loan{place:place::Place{binding:v.binding_id,projection:Projection::Whole},ty,mutable},_=>return err("dereference requires a reference binding")};
         Ok((v,l))
     }
-    pub(super) fn deref_read(&mut self,e:&Expr,expected:Scalar,span:proc_macro2::Span)->R<u8>{
+    // Dynamic references are compiler-produced bank-zero GPR addresses.
+    // Reload FSR for each byte; no FSR value is live across expression/calls.
+    fn select_indirect(&mut self,slot:u8,offset:u8){
+        self.emit(I::Bit(B::Bcf,d::STATUS,7));
+        self.emit(I::Byte(O::Movf,slot,Dest::W));
+        if offset!=0{self.emit(I::Literal(L::Addlw,offset));}
+        self.emit(I::Movwf(4));
+    }
+    pub(super) fn deref_read(&mut self,e:&Expr,expected:Scalar,span:proc_macro2::Span,dest:Option<u8>)->R<()>{
         let (v,l)=self.deref_loan(e)?;
         if l.ty!=expected{return err("dereference type mismatch")}
         self.observe_raw(l.place.binding,l.place.projection,place_type(l.ty),AccessKind::DerefRead,span);
-        Ok(v.addr)
+        if let Some(to)=dest{
+            if matches!(v.layout,Layout::ReferenceParam(_, _)){
+                for i in 0..expected.width(){self.select_indirect(v.addr,i);self.emit(I::Byte(O::Movf,0,Dest::W));self.emit(I::Movwf(to+i));}
+            }else{self.wide_copy(v.addr,to,expected.width());}
+        }else if matches!(v.layout,Layout::ReferenceParam(_, _)){
+            self.select_indirect(v.addr,0);self.emit(I::Byte(O::Movf,0,Dest::W));
+        }else{self.emit(I::Byte(O::Movf,v.addr,Dest::W));}
+        Ok(())
     }
     pub(super) fn deref_write(&mut self,e:&Expr,value:&Expr,span:proc_macro2::Span)->R<()>{
         let (v,l)=self.deref_loan(e)?;
@@ -80,9 +110,12 @@ impl Compiler{
         match l.ty{
             Scalar::Wide(w)=>{
                 let saved=self.next;let tmp=self.wide_alloc(w)?;
-                self.wide_value(value,tmp,w)?;self.wide_copy(tmp,v.addr,w);self.next=saved;
+                self.wide_value(value,tmp,w)?;
+                if matches!(v.layout,Layout::ReferenceParam(_, _)){for i in 0..wide::bytes(w){self.select_indirect(v.addr,i);self.emit(I::Byte(O::Movf,tmp+i,Dest::W));self.emit(I::Movwf(0));}}
+                else{self.wide_copy(tmp,v.addr,w);}
+                self.next=saved;
             }
-            ty=>{self.scalar_value(value,ty)?;self.emit(I::Movwf(v.addr));}
+            ty=>{self.scalar_value(value,ty)?;if matches!(v.layout,Layout::ReferenceParam(_, _)){let saved=self.next;let temp=self.alloc()?;self.emit(I::Movwf(temp));self.select_indirect(v.addr,0);self.emit(I::Byte(O::Movf,temp,Dest::W));self.emit(I::Movwf(0));self.next=saved;}else{self.emit(I::Movwf(v.addr));}}
         }
         self.observe_raw(l.place.binding,l.place.projection,place_type(l.ty),AccessKind::DerefWrite,span);
         Ok(())
