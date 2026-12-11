@@ -10,6 +10,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 
 mod aggregate;
 mod globals;
+mod volatile;
 mod methods;
 mod enumeration;
 mod reference;
@@ -79,6 +80,8 @@ struct Compiler {
     return_context:Option<Option<Scalar>>,
     globals:BTreeMap<String,Var>,
     in_unsafe:bool,
+    pointers:BTreeMap<String,volatile::Pointer>,
+    volatile_imports:std::collections::BTreeSet<String>,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
 fn ident(e:&Expr)->R<String>{
@@ -362,7 +365,7 @@ impl Compiler{
     }
     fn enter(&mut self){self.scopes.push(BTreeMap::new());}
     fn bind(&mut self,name:String,addr:u8,mutable:bool,layout:Layout,parameter:bool,span:proc_macro2::Span){
-        if self.globals.contains_key(&name){self.loan_error=Some(located("local cannot shadow scalar static".into(),span));}
+        if self.globals.contains_key(&name)||self.pointers.contains_key(&name)||self.volatile_imports.contains(&name){self.loan_error=Some(located("local cannot shadow scalar static".into(),span));}
         let id=self.bindings.len();
         let p=span.start();
         self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
@@ -453,6 +456,7 @@ impl Compiler{
                 let op=match m.method.to_string().as_str(){"wrapping_add"=>O::Addwf,"wrapping_sub"=>O::Subwf,_=>return err("unsupported method")};
                 let f=self.operands(&m.receiver,&m.args[0])?;self.emit(I::Byte(op,f,Dest::W));Ok(())
             }
+            Expr::Call(c) if ident(&c.func)?=="read_volatile"=>self.volatile_read(c,Scalar::Byte,None),
             Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(self.register(&c.args[0])?),
             Expr::Call(c) if crate::hal::known(&ident(&c.func)?)=>self.hal_call(c,&ident(&c.func)?,true),
             Expr::Call(c)=>self.user_call(c,Some(Scalar::Byte)),
@@ -694,6 +698,7 @@ impl Compiler{
                         self.bank(0x8c)?;self.emit(I::Bit(B::Bsf,0x0c,1));
                         self.bank(0)?;self.emit(I::Bit(B::Bsf,d::INTCON,6));self.emit(I::Bit(B::Bsf,d::INTCON,7));Ok(())
                     }
+                    "write_volatile"=>self.volatile_write(c),
                     "write_reg" if c.args.len()==2=>{
                         let a=self.register(&c.args[0])?;
                         if self.timer2_isr&&matches!(a,0x0c|0x0d){return err("interrupt firmware reserves peripheral flag writes");}
@@ -795,6 +800,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     }
     for item in &ast.items{
         if matches!(item,Item::Enum(_)|Item::Impl(_)){continue}
+        if let Item::Use(u)=item{c.collect_ptr_import(u)?;continue}
         if let Item::Static(s)=item{c.collect_static(s)?;continue}
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
@@ -808,7 +814,8 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         if let Item::Const(k)=item{
             if !k.attrs.is_empty()||!matches!(k.vis,syn::Visibility::Inherited)||!k.generics.params.is_empty(){return err("only private literal u8 constants supported");}
             let name=k.ident.to_string();
-            if c.constants.contains_key(&name)||c.tables.contains_key(&name)||c.globals.contains_key(&name){return err("duplicate constant");}
+            if c.constants.contains_key(&name)||c.tables.contains_key(&name)||c.globals.contains_key(&name)||c.pointers.contains_key(&name){return err("duplicate constant");}
+            if let Type::Ptr(t)=&*k.ty{c.collect_mmio_const(k,t)?;continue}
             if let Type::Array(ty)=&*k.ty{
                 let len=number(&ty.len)? as usize;
                 let Expr::Array(values)=&*k.expr else{return err("expected literal byte table");};
@@ -823,7 +830,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         }
         let Item::Fn(f)=item else{return err("only functions and literal u8 constants supported at module scope");};
         let name=f.sig.ident.to_string();
-        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt"].contains(&name.as_str())||crate::hal::known(&name){return err("reserved intrinsic name");}
+        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
         if f.attrs.iter().any(|a|a.path().is_ident("interrupt")){
             if device.id!="pic16f887"||memory!=MemoryLayout::interrupt_main(){return err("interrupt compiler supports PIC16F887 only");}
             if f.attrs.len()!=1||f.attrs[0].parse_args::<syn::Ident>().map(|x|x!="timer2").unwrap_or(true){
@@ -845,7 +852,8 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             for (key,f) in methods::lower_impl(i)?{if c.functions.insert(key,f).is_some(){return err("duplicate inherent method")}}
         }
     }
-    for n in c.functions.keys(){if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n){return err("duplicate module value name")}}
+    for n in c.functions.keys(){if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate module value name")}}
+    for n in &c.volatile_imports{if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate volatile import name")}}
     if let Some(handler)=handler{
         if c.functions.contains_key(&handler.ast.sig.ident.to_string()){return err("duplicate ISR name");}
         // Vector begins with context save, not a page-dependent branch.
