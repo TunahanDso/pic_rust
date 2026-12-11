@@ -719,9 +719,9 @@ impl Compiler{
             }
             Expr::Call(c)=>{
                 if !c.attrs.is_empty(){return err("call attributes unsupported");}
-                match ident(&c.func)?.as_str(){
+                match volatile::call_name(&c.func)?.as_str(){
                     "gpio_high"|"gpio_low" if c.args.is_empty()=>{
-                        self.byte(if volatile::call_name(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(self.device.gpio_port())
+                        self.byte(if ident(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(self.device.gpio_port())
                     }
                     "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
                     "enable_timer0_interrupt" if c.args.is_empty()=>self.enable_timer0(),
