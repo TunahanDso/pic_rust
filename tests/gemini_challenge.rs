@@ -34,3 +34,38 @@ fn steady_state_and_ring_wrap(){
     assert_eq!(r.step(255),"Val: 255, Chk: 0x00000BF4\n");
     assert_eq!(r.step(0),"Val: 223, Chk: 0x00000000\n");
 }
+
+
+const CONTROLLER:&str=include_str!("fixtures/gemini_challenge/controller.rs");
+#[derive(Clone,Copy)]
+enum Mode{Idle,Ramp(u8),Hold(u8)}
+struct Controller{mode:Mode,last:u16}
+impl Controller{
+    fn step(&mut self,now:u16)->u8{
+        if now.wrapping_sub(self.last)>=10{
+            self.last=now;
+            self.mode=match self.mode{
+                Mode::Idle=>Mode::Ramp(0),
+                Mode::Ramp(i) if i<7=>Mode::Ramp(i+1),
+                Mode::Ramp(_)=>Mode::Hold(7),
+                Mode::Hold(i) if i>0=>Mode::Hold(i-1),
+                Mode::Hold(_)=>Mode::Idle,
+            };
+        }
+        const LUT:[u8;8]=[0,15,35,70,120,180,225,255];
+        match self.mode{Mode::Idle=>0,Mode::Ramp(i)|Mode::Hold(i)=>LUT[(i&7) as usize]}
+    }
+}
+#[test]
+fn controller_frozen_source_currently_unsupported(){
+    assert!(syn::parse_file(CONTROLLER).is_ok());
+    assert!(rustpic::build(CONTROLLER,rustpic::TARGET,rustpic::CLOCK_HZ).is_err());
+}
+#[test]
+fn controller_oracle_ramp_hold_wrap(){
+    let mut c=Controller{mode:Mode::Idle,last:0};
+    let expected=[0,0,15,35,70,120,180,225,255,255,225,180,120,70,35,15,0,0];
+    for (i,&value) in expected.iter().enumerate(){assert_eq!(c.step(i as u16*10),value);}
+    let mut c=Controller{mode:Mode::Ramp(2),last:65530};
+    assert_eq!(c.step(3),35);assert_eq!(c.step(4),70);
+}
