@@ -11,6 +11,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 mod aggregate;
 mod globals;
 mod volatile;
+mod timer0;
 mod methods;
 mod enumeration;
 mod reference;
@@ -68,7 +69,7 @@ impl Parameter{
 struct Function { ast:ItemFn, params:Vec<(String,Parameter)>, returns:Option<Scalar> }
 #[derive(Default)]
 struct Compiler {
-    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, hal_claims:crate::hal::Claims,
+    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, timer0_isr:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,FieldType)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
     bindings:Vec<flow::BindingInfo>,
@@ -121,7 +122,10 @@ impl Compiler{
     fn back(&mut self,to:usize)->R<()>{let p=self.jump();self.patch(p,to)}
     fn var(&self,n:&str)->R<Var>{
         let v=self.type_var(n)?;
-        if self.is_global(&v)&&v.mutable&&!self.in_unsafe{return err("mutable static access requires unsafe block")}
+        if self.is_global(&v)&&v.mutable{
+            if self.timer0_isr&&!self.memory.leaf{return err("interrupt-shared mutable static requires atomic_read_u16 in foreground")}
+            if !self.in_unsafe{return err("mutable static access requires unsafe block")}
+        }
         Ok(v)
     }
     fn alloc(&mut self)->R<u8>{
@@ -129,7 +133,7 @@ impl Compiler{
     }
     fn hal_call(&mut self,c:&syn::ExprCall,name:&str,wants_value:bool)->R<()>{
         if self.device.id!="pic16f887"{return err("HAL currently supports PIC16F887 only");}
-        if self.memory.leaf||self.timer2_isr{return err("HAL currently requires non-interrupt firmware");}
+        if self.memory.leaf||self.timer2_isr||self.timer0_isr{return err("HAL currently requires non-interrupt firmware");}
         if !c.attrs.is_empty()||crate::hal::value(name)!=wants_value{return err("HAL call argument or return mismatch");}
         if name=="hal_gpio_write"{
             if c.args.len()!=2{return err("hal_gpio_write requires a literal port and a byte expression");}
@@ -692,6 +696,7 @@ impl Compiler{
                         self.byte(if ident(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(self.device.gpio_port())
                     }
                     "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
+                    "enable_timer0_interrupt" if c.args.is_empty()=>self.enable_timer0(),
                     "enable_timer2_interrupt" if c.args.is_empty()=>{
                         if !self.timer2_isr||self.memory.leaf{return err("enable_timer2_interrupt requires #[interrupt(timer2)] in foreground");}
                         self.bank(0)?;self.emit(I::Bit(B::Bcf,0x0c,1));
@@ -701,7 +706,7 @@ impl Compiler{
                     "write_volatile"=>self.volatile_write(c),
                     "write_reg" if c.args.len()==2=>{
                         let a=self.register(&c.args[0])?;
-                        if self.timer2_isr&&matches!(a,0x0c|0x0d){return err("interrupt firmware reserves peripheral flag writes");}
+                        if (self.timer2_isr||self.timer0_isr)&&matches!(a,0x0c|0x0d)||self.timer0_isr&&matches!(a,0x01|0x81){return err("interrupt firmware reserves peripheral flag writes");}
                         self.expr(&c.args[1])?;self.write_reg(a)
                     }
                     name if crate::hal::known(name)=>self.hal_call(c,name,false),
@@ -790,6 +795,8 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
     let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
     let mut handler:Option<Function>=None;
+    let timer0=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="timer0"))));
+    c.timer0_isr=timer0;
     let mut interrupt_name=None;
     // Collect enum definitions first, independently of declaration order.
     for item in &ast.items{
@@ -830,11 +837,11 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         }
         let Item::Fn(f)=item else{return err("only functions and literal u8 constants supported at module scope");};
         let name=f.sig.ident.to_string();
-        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
+        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt","enable_timer0_interrupt","atomic_read_u16"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
         if f.attrs.iter().any(|a|a.path().is_ident("interrupt")){
             if device.id!="pic16f887"||memory!=MemoryLayout::interrupt_main(){return err("interrupt compiler supports PIC16F887 only");}
-            if f.attrs.len()!=1||f.attrs[0].parse_args::<syn::Ident>().map(|x|x!="timer2").unwrap_or(true){
-                return Err(located("expected #[interrupt(timer2)]".into(),f.span()));
+            if f.attrs.len()!=1||f.attrs[0].parse_args::<syn::Ident>().map(|x|x!=if timer0{"timer0"}else{"timer2"}).unwrap_or(true){
+                return Err(located("expected one #[interrupt(timer0)] or #[interrupt(timer2)]".into(),f.span()));
             }
             if handler.is_some()||name=="main"{return err("expected exactly one distinct Timer2 ISR");}
             let mut bare=f.clone();bare.attrs.clear();
@@ -861,17 +868,24 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         let leaf_memory=MemoryLayout::interrupt_leaf();
         let mut leaf=Compiler{device,code:vec![I::Goto(0),I::Nop,I::Nop,I::Nop],
             next:leaf_memory.vars_start,high:leaf_memory.vars_start,memory:leaf_memory,
-            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),..Default::default()};
+            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),timer0_isr:timer0,globals:c.globals.clone(),bindings:c.bindings.clone(),..Default::default()};
         leaf.code.extend(crate::interrupt_abi::enter());
-        leaf.emit(I::Bit(B::Bcf,0x0c,1));
+        let skip=if timer0{leaf.emit(I::Bit(B::Btfss,d::INTCON,2));let p=leaf.jump();leaf.emit(I::Bit(B::Bcf,d::INTCON,2));Some(p)}else{leaf.emit(I::Bit(B::Bcf,0x0c,1));None};
         leaf.block(&handler.ast.block)?;
+        if let Some(p)=skip{leaf.patch(p,leaf.pos())?;}
         leaf.code.extend(crate::interrupt_abi::leave());
         let reset=leaf.pos();
         if reset>=2048{return err("interrupt handler exceeds page zero");}
         leaf.code[0]=I::Goto(reset as u16);
         leaf.code.extend(d::startup_for(device).into_iter().skip(5));
         interrupt_name=Some(leaf.current.clone());
-        c.code=leaf.code;c.bindings=leaf.bindings;c.accesses=leaf.accesses;c.timer2_isr=true;
+        let startup_len=d::startup_for(device).len();
+        let delta=leaf.code.len()-startup_len;
+        for b in leaf.bindings.iter_mut().take(c.bindings.len()){b.storage_begin+=delta;}
+        for a in &mut c.accesses{a.symbolic_pc+=delta;}
+        leaf.code.extend_from_slice(&c.code[startup_len..]);
+        c.accesses.extend(leaf.accesses);
+        c.code=leaf.code;c.bindings=leaf.bindings;c.timer2_isr=!timer0;
     }
     for f in c.functions.values(){for (_,p) in &f.params{if let Parameter::RecordReference(n,_)=p{if !c.records.contains_key(n){return err("unknown record reference parameter type")}}}}
     let main=c.functions.remove("main").ok_or("missing fn main()")?;
@@ -924,7 +938,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             I::Byte(O::Decfsz,d::DELAY_COUNTER,Dest::F),I::Goto((routine+2) as u16),
             I::Nop,I::Nop,I::Nop,I::Nop,I::Return]);
     }
-    if c.timer2_isr&&c.code.len()>2048{return err("interrupt firmware currently limited to 2048 program words");}
+    if (c.timer2_isr||c.timer0_isr)&&c.code.len()>2048{return err("interrupt firmware currently limited to 2048 program words");}
     if let Some(e)=c.loan_error.take(){return Err(e)}
     // Move-aware subset must pass the structured source dataflow gate.
     // This is independent of the native instruction graph.
@@ -941,7 +955,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         let mut entries:Vec<_>=c.addresses.iter().map(|(name,pc)|(name.clone(),*pc)).collect();
         entries.push(("main".into(),main_entry));
         if let Some(name)=interrupt_name{entries.push((name,4));}
-        Some(flow::report(&c.code,c.bindings,entries,if c.timer2_isr{Some(4)}else{None},c.accesses))
+        Some(flow::report(&c.code,c.bindings,entries,if c.timer2_isr||c.timer0_isr{Some(4)}else{None},c.accesses))
     }else{None};
     let code=relocate_pages(c.code,device.flash_words)?;
     let words=code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect::<R<Vec<_>>>()?;
