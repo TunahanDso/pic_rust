@@ -36,12 +36,13 @@ impl Compiler {
             },
             Expr::Path(_)=>{
                 let name=ident(e)?;
-                if let Ok(v)=self.var(&name){
+                if let Ok(v)=self.type_var(&name){
                     match v.layout{Layout::Byte=>Ok(Some(Scalar::Byte)),Layout::Bool=>Ok(Some(Scalar::Bool)),_=>err("aggregate inference is not supported")}
                 }else if self.constants.contains_key(&name){Ok(Some(Scalar::Byte))}
                 else{err("unknown scalar binding or constant")}
             }
             Expr::Paren(p)=>self.scalar_evidence(&p.expr),
+            Expr::Unsafe(b)=>self.scalar_evidence(globals::unsafe_tail(b)?),
             Expr::Cast(c) if is_u8(&c.ty)&&self.wide_hint(&c.expr).is_some()=>Ok(Some(Scalar::Byte)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>Ok(Some(self.deref_loan(&u.expr)?.1.ty)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.scalar_evidence(&u.expr),
