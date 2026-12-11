@@ -32,6 +32,8 @@ impl Compiler{
     }
     pub(super) fn collect_mmio_const(&mut self,k:&syn::ItemConst,t:&TypePtr)->R<()>{
         let (ty,mutable)=pointer_type(t)?;
+        let Expr::Cast(c)=&*k.expr else{return err("pointer constant requires numeric SFR cast")};
+        number(&c.expr)?;
         let p=self.pointer(&k.expr)?;
         if p.binding.is_some()||p.ty!=ty||p.mutable!=mutable{return err("pointer constant requires exact numeric SFR cast")}
         self.pointers.insert(k.ident.to_string(),p);Ok(())
