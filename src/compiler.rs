@@ -18,6 +18,7 @@ mod timer0;
 mod freestanding;
 mod methods;
 mod traits;
+mod devirtualize;
 mod enumeration;
 mod reference;
 mod wide;
@@ -56,13 +57,14 @@ impl Scalar {
     }
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
-enum Parameter{Value(Scalar),Reference(Scalar,bool),RecordReference(String,bool),SliceU16}
+enum Parameter{Value(Scalar),Reference(Scalar,bool),RecordReference(String,bool),SliceU16,DynReference(String,bool)}
 impl Parameter{
-    fn width(&self)->u8{match self{Self::Value(t)=>t.width(),Self::Reference(_,_)|Self::RecordReference(_,_)=>1,Self::SliceU16=>2}}
-    fn layout(&self)->Layout{match self{Self::Value(t)=>t.layout(),Self::Reference(t,m)=>Layout::ReferenceParam(*t,*m),Self::RecordReference(n,m)=>Layout::RecordReference(n.clone(),*m),Self::SliceU16=>Layout::SliceU16}}
+    fn width(&self)->u8{match self{Self::Value(t)=>t.width(),Self::Reference(_,_)|Self::RecordReference(_,_)|Self::DynReference(_,_)=>1,Self::SliceU16=>2}}
+    fn layout(&self)->Layout{match self{Self::Value(t)=>t.layout(),Self::Reference(t,m)=>Layout::ReferenceParam(*t,*m),Self::RecordReference(n,m)=>Layout::RecordReference(n.clone(),*m),Self::SliceU16=>Layout::SliceU16,Self::DynReference(n,m)=>Layout::DynReference(n.clone(),*m)}}
     fn from_type(t:&Type)->Option<Self>{
         if let Type::Reference(r)=t{
             if r.lifetime.is_some(){return None}
+            if let Type::TraitObject(t)=&*r.elem{return devirtualize::trait_name(t).map(|n|Self::DynReference(n,r.mutability.is_some()))}
             if let Type::Slice(s)=&*r.elem{return if r.mutability.is_none()&&Scalar::from_type(&s.elem)==Some(Scalar::Wide(2)){Some(Self::SliceU16)}else{None}}
             if let Some(ty)=Scalar::from_type(&r.elem){return Some(Self::Reference(ty,r.mutability.is_some()))}
             if let Type::Path(p)=&*r.elem{if p.qself.is_none(){return p.path.get_ident().map(|n|Self::RecordReference(n.to_string(),r.mutability.is_some()))}}
@@ -77,6 +79,8 @@ struct Function { ast:ItemFn, params:Vec<(String,Parameter)>, returns:Option<Sca
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, timer0_isr:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,FieldType)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
+    trait_contracts:traits::Traits,
+    trait_impls:std::collections::BTreeSet<(String,String)>,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
     bindings:Vec<flow::BindingInfo>,
     accesses:Vec<place::PlaceAccess>,
@@ -327,7 +331,7 @@ impl Compiler{
         self.depth=0;
         let loan_base=self.call_loans.len();
         if arg_bytes<=1 {
-            if let Some(a)=args.first(){match &f.params[0].1{Parameter::Value(t)=>self.scalar_value(a,*t)?,Parameter::Reference(t,m)=>self.reference_argument(a,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(a,n,*m)?,Parameter::SliceU16=>return err("slice requires multi-byte ABI"),}}
+            if let Some(a)=args.first(){match &f.params[0].1{Parameter::Value(t)=>self.scalar_value(a,*t)?,Parameter::Reference(t,m)=>self.reference_argument(a,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(a,n,*m)?,Parameter::SliceU16=>return err("slice requires multi-byte ABI"),Parameter::DynReference(n,m)=>self.dyn_argument(a,n,*m)?,}}
         }else{
             // Caller-owned temporaries survive nested calls while later arguments evaluate.
             let base=self.next;
@@ -335,7 +339,7 @@ impl Compiler{
                 match ty{
                     Parameter::SliceU16=>{let slot=self.wide_alloc(2)?;self.slice_argument(arg,slot)?;}
                     Parameter::Value(Scalar::Wide(w))=>{let slot=self.wide_alloc(*w)?;self.wide_value(arg,slot,*w)?;}
-                    other=>{match other{Parameter::Value(t)=>self.scalar_value(arg,*t)?,Parameter::Reference(t,m)=>self.reference_argument(arg,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(arg,n,*m)?,Parameter::SliceU16=>unreachable!(),}let slot=self.alloc()?;self.emit(I::Movwf(slot));}
+                    other=>{match other{Parameter::Value(t)=>self.scalar_value(arg,*t)?,Parameter::Reference(t,m)=>self.reference_argument(arg,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(arg,n,*m)?,Parameter::SliceU16=>unreachable!(),Parameter::DynReference(n,m)=>self.dyn_argument(arg,n,*m)?,}let slot=self.alloc()?;self.emit(I::Movwf(slot));}
                 }
             }
             for index in 0..arg_bytes {
@@ -384,7 +388,7 @@ impl Compiler{
         self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
             layout:flow::BindingLayout::from(&layout),mutable,parameter,line:p.line,column:p.column+1,
             bank_zero_address:addr,storage_begin:self.code.len(),lexical_end:None});
-        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,Layout::Wide(w)=>wide::wide_place(*w),Layout::Reference(_)|Layout::ReferenceParam(_,_)|Layout::RecordReference(_,_)|Layout::SliceU16=>PlaceType::Reference,_=>PlaceType::Aggregate};
+        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,Layout::Wide(w)=>wide::wide_place(*w),Layout::Reference(_)|Layout::ReferenceParam(_,_)|Layout::RecordReference(_,_)|Layout::SliceU16|Layout::DynReference(_,_)=>PlaceType::Reference,_=>PlaceType::Aggregate};
         self.observe(id,Projection::Whole,ty,AccessKind::Initialize,span);
         self.scopes.last_mut().unwrap().insert(name,Var{addr,mutable,layout,binding_id:id});
     }
@@ -635,7 +639,7 @@ impl Compiler{
                         _=>if let Some(w)=self.wide_hint(&init.expr){Layout::Wide(w)}else{self.infer_local(&init.expr)?.layout()},
                     }},
                 };
-                if matches!(layout,Layout::Reference(_)|Layout::ReferenceParam(_, _)|Layout::RecordReference(_, _)|Layout::SliceU16){return err("reference copying, moving or reassignment unsupported")}
+                if matches!(layout,Layout::Reference(_)|Layout::ReferenceParam(_, _)|Layout::RecordReference(_, _)|Layout::SliceU16|Layout::DynReference(_, _)){return err("reference copying, moving or reassignment unsupported")}
                 if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
                 let Pat::Ident(p)=p else{return err("expected simple local binding");};
                 if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
@@ -769,7 +773,7 @@ impl Compiler{
 fn signature(f:&ItemFn)->R<Function>{
     let s=&f.sig;
     let inline_hint=f.attrs.len()==1&&f.attrs[0].path().is_ident("inline")&&f.attrs[0].parse_args::<syn::Ident>().is_ok_and(|i|i=="never");
-    if (!f.attrs.is_empty()&&!inline_hint) || !matches!(f.vis,syn::Visibility::Inherited) || s.constness.is_some() || s.asyncness.is_some() || s.unsafety.is_some() || s.abi.is_some() || s.variadic.is_some() || !s.generics.params.is_empty() || s.generics.where_clause.is_some() || s.inputs.len()>3{return err("unsupported function signature");}
+    if (!f.attrs.is_empty()&&!inline_hint) || !matches!(f.vis,syn::Visibility::Inherited) || s.constness.is_some() || s.asyncness.is_some() || s.unsafety.is_some() || s.abi.is_some() || s.variadic.is_some() || !s.generics.params.is_empty() || s.generics.where_clause.is_some() || s.inputs.len()>4||s.inputs.len()==4&&!s.inputs.iter().any(|a|matches!(a,FnArg::Typed(t) if matches!(Parameter::from_type(&t.ty),Some(Parameter::DynReference(_, _))))){return err("unsupported function signature");}
     let mut params=Vec::new();
     for a in &s.inputs{
         let FnArg::Typed(t)=a else{return err("expected scalar parameter");};
@@ -895,6 +899,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             for (key,f) in methods::lower_impl(i)?{if c.functions.insert(key,f).is_some(){return err("duplicate or ambiguous record method")}}
         }
     }
+    c.trait_contracts=trait_contracts;c.trait_impls=trait_impls;
     for n in c.functions.keys(){if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate module value name")}}
     for n in &c.volatile_imports{if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate volatile import name")}}
     if let Some(handler)=handler{
@@ -924,7 +929,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         if let Some(e)=leaf.loan_error.take(){return Err(e)}
         c.code=leaf.code;c.bindings=leaf.bindings;c.timer2_isr=!timer0;
     }
-    for f in c.functions.values(){for (_,p) in &f.params{if let Parameter::RecordReference(n,_)=p{if !c.records.contains_key(n){return err("unknown record reference parameter type")}}}}
+    for f in c.functions.values(){for (_,p) in &f.params{match p{Parameter::RecordReference(n,_)=>{if !c.records.contains_key(n){return err("unknown record reference parameter type")}},Parameter::DynReference(n,_)=>{c.singleton_impl(n)?;},_=>{}}}}
     let main=c.functions.remove("main").ok_or("missing fn main()")?;
     if !main.params.is_empty() || main.returns.is_some(){return err("main must have no arguments or return");}
     let main_entry=c.pos();
