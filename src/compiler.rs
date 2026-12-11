@@ -12,6 +12,8 @@ mod aggregate;
 mod memory;
 mod inference;
 pub(crate) mod flow;
+pub(crate) mod place;
+use place::{Projection,PlaceType,AccessKind};
 use aggregate::Layout;
 use memory::MemoryLayout;
 
@@ -19,7 +21,7 @@ type R<T> = Result<T,String>;
 // CEP-07A: typed boolean HIR. Byte operands retain the established native
 // expression lowering; boolean values are canonical bytes (0 or 1).
 enum BoolExpr<'a> {
-    Literal(bool), Load(u8), Not(Box<BoolExpr<'a>>),
+    Literal(bool), Load(Var,proc_macro2::Span), Not(Box<BoolExpr<'a>>),
     And(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Or(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Equal(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>, bool),
@@ -45,6 +47,7 @@ struct Compiler {
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<String>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
     bindings:Vec<flow::BindingInfo>,
+    accesses:Vec<place::PlaceAccess>,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
 fn ident(e:&Expr)->R<String>{
@@ -108,6 +111,7 @@ impl Compiler{
             let dest=if receive{
                 let v=self.var(&ident(&c.args[0])?)?;
                 if !v.mutable||!matches!(v.layout,Layout::Byte){return err("UART receive destination must be a mutable u8 variable");}
+                self.observe(v.binding_id,Projection::Whole,PlaceType::U8,AccessKind::IntrinsicWrite,c.args[0].span());
                 self.emit(I::Clrf(v.addr));Some(v.addr)
             }else{None};
             let mut invalid=Vec::new();
@@ -285,6 +289,10 @@ impl Compiler{
         }
         self.next=spill_base;self.depth=live;Ok(())
     }
+    fn observe(&mut self,binding:usize,projection:Projection,ty:PlaceType,kind:AccessKind,span:proc_macro2::Span){
+        let p=span.start();
+        self.accesses.push(place::PlaceAccess{place:place::Place{binding,projection},ty,kind,line:p.line,column:p.column+1,symbolic_pc:self.pos()});
+    }
     fn enter(&mut self){self.scopes.push(BTreeMap::new());}
     fn bind(&mut self,name:String,addr:u8,mutable:bool,layout:Layout,parameter:bool,span:proc_macro2::Span){
         let id=self.bindings.len();
@@ -292,6 +300,8 @@ impl Compiler{
         self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
             layout:flow::BindingLayout::from(&layout),mutable,parameter,line:p.line,column:p.column+1,
             bank_zero_address:addr,storage_begin:self.code.len(),lexical_end:None});
+        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,_=>PlaceType::Aggregate};
+        self.observe(id,Projection::Whole,ty,AccessKind::Initialize,span);
         self.scopes.last_mut().unwrap().insert(name,Var{addr,mutable,layout,binding_id:id});
     }
     fn leave(&mut self){
@@ -342,10 +352,10 @@ impl Compiler{
     }
     fn expr_inner(&mut self,e:&Expr)->R<()>{
         match e {
-            Expr::Field(e)=>{let (v,i)=self.field(e)?;self.emit(I::Byte(O::Movf,v.addr+i,Dest::W));Ok(())}
+            Expr::Field(e)=>{let (v,i)=self.field(e)?;self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr+i,Dest::W));Ok(())}
             Expr::Index(index)=>self.lookup_table(index),
             Expr::Lit(_)=>self.byte(number(e)?),
-            Expr::Path(_)=>{let name=ident(e)?;if let Ok(v)=self.var(&name){if !matches!(v.layout,Layout::Byte){return err("select an element or field");}self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}else if let Some(&n)=self.constants.get(&name){self.byte(n as u16)}else{Err(format!("unknown variable {name}"))}}
+            Expr::Path(_)=>{let name=ident(e)?;if let Ok(v)=self.var(&name){if !matches!(v.layout,Layout::Byte){return err("select a byte element or field");}self.observe(v.binding_id,Projection::Whole,PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}else if let Some(&n)=self.constants.get(&name){self.byte(n as u16)}else{Err(format!("unknown variable {name}"))}}
             Expr::Paren(p)=>self.expr(&p.expr),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{self.expr(&u.expr)?;self.emit(I::Literal(L::Xorlw,255));Ok(())}
             Expr::Binary(b)=>{
@@ -379,7 +389,7 @@ impl Compiler{
     fn bool_ir<'a>(&self,e:&'a Expr)->R<BoolExpr<'a>>{
         let result=match e {
             Expr::Lit(l)=>match &l.lit { Lit::Bool(b)=>Ok(BoolExpr::Literal(b.value)),_=>err("expected bool, found non-boolean literal") },
-            Expr::Path(_)=>{let v=self.var(&ident(e)?)?;if matches!(v.layout,Layout::Bool){Ok(BoolExpr::Load(v.addr))}else{err("expected bool binding")}},
+            Expr::Path(_)=>{let v=self.var(&ident(e)?)?;if matches!(v.layout,Layout::Bool){Ok(BoolExpr::Load(v,e.span()))}else{err("expected bool binding")}},
             Expr::Paren(p)=>self.bool_ir(&p.expr),
             Expr::Call(c)=>{
                 let name=ident(&c.func)?;
@@ -412,7 +422,7 @@ impl Compiler{
     fn emit_bool(&mut self,e:&BoolExpr<'_>)->R<()>{
         match e{
             BoolExpr::Literal(v)=>self.byte(if *v{1}else{0}),
-            BoolExpr::Load(addr)=>{self.emit(I::Byte(O::Movf,*addr,Dest::W));Ok(())}
+            BoolExpr::Load(v,span)=>{self.observe(v.binding_id,Projection::Whole,PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
             BoolExpr::Call(c)=>self.user_call(c,Some(Scalar::Bool)),
             BoolExpr::Not(inner)=>{self.emit_bool(inner)?;self.emit(I::Literal(L::Xorlw,1));Ok(())}
             BoolExpr::And(left,right)|BoolExpr::Or(left,right)=>{
@@ -516,10 +526,10 @@ impl Compiler{
                     self.expr(&a.right)?;let temp=self.alloc()?;self.emit(I::Movwf(temp));
                     self.array_access(v,&i.index,Some(temp))?;self.next=temp;return Ok(())
                 }
-                if let Expr::Field(e)=&*a.left{let (v,i)=self.field(e)?;if !v.mutable{return err("record is immutable")}self.expr(&a.right)?;self.emit(I::Movwf(v.addr+i));return Ok(())}
+                if let Expr::Field(e)=&*a.left{let (v,i)=self.field(e)?;if !v.mutable{return err("record is immutable")}self.expr(&a.right)?;self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::Write,e.span());self.emit(I::Movwf(v.addr+i));return Ok(())}
                 let v=self.var(&ident(&a.left)?)?;if !matches!(v.layout,Layout::Byte|Layout::Bool){return err("assign an element or field")};
                 if !v.mutable{return err("assignment to immutable variable");}
-                if matches!(v.layout,Layout::Bool){self.bool_value(&a.right)?;}else{self.expr(&a.right)?;}self.emit(I::Movwf(v.addr));Ok(())
+                let ty=if matches!(v.layout,Layout::Bool){self.bool_value(&a.right)?;PlaceType::Bool}else{self.expr(&a.right)?;PlaceType::U8};self.observe(v.binding_id,Projection::Whole,ty,AccessKind::Write,a.left.span());self.emit(I::Movwf(v.addr));Ok(())
             }
             Expr::Call(c)=>{
                 if !c.attrs.is_empty(){return err("call attributes unsupported");}
@@ -677,7 +687,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         leaf.code[0]=I::Goto(reset as u16);
         leaf.code.extend(d::startup_for(device).into_iter().skip(5));
         interrupt_name=Some(leaf.current.clone());
-        c.code=leaf.code;c.bindings=leaf.bindings;c.timer2_isr=true;
+        c.code=leaf.code;c.bindings=leaf.bindings;c.accesses=leaf.accesses;c.timer2_isr=true;
     }
     let main=c.functions.remove("main").ok_or("missing fn main()")?;
     if !main.params.is_empty() || main.returns.is_some(){return err("main must have no arguments or return");}
@@ -723,7 +733,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         let mut entries:Vec<_>=c.addresses.iter().map(|(name,pc)|(name.clone(),*pc)).collect();
         entries.push(("main".into(),main_entry));
         if let Some(name)=interrupt_name{entries.push((name,4));}
-        Some(flow::report(&c.code,c.bindings,entries,if c.timer2_isr{Some(4)}else{None}))
+        Some(flow::report(&c.code,c.bindings,entries,if c.timer2_isr{Some(4)}else{None},c.accesses))
     }else{None};
     let code=relocate_pages(c.code,device.flash_words)?;
     let words=code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect::<R<Vec<_>>>()?;
