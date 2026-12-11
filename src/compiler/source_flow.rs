@@ -81,6 +81,7 @@ impl<'a> Builder<'a>{
             Expr::Lit(_)=>Ok(()),
             Expr::Path(_)=>self.read_path(e),
             Expr::Paren(p)=>self.value(&p.expr),
+            Expr::Cast(c)=>self.value(&c.expr),
             Expr::Unary(u)=>self.value(&u.expr),
             Expr::Binary(b) if matches!(b.op,BinOp::And(_)|BinOp::Or(_))=>{
                 let yes=self.fresh();let no=self.fresh();let join=self.fresh();
