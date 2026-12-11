@@ -7,6 +7,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test
+      - run: cargo test original_controller_with_explicit_external_timer0_fixture -- --nocapture
       - run: |
           mkdir -p firmware
           for example in blink arithmetic keypad_scan lcd calculator calculator_jhd jhd_probe jhd_soft_probe; do
