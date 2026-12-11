@@ -64,3 +64,23 @@ full Rust compatibility. Five test definitions cover simulator output,
 short circuit side effects, nested equality, negative cases and all nine
 classic profiles. Tests have not been executed in the authoring
 environment; exact-commit CI and silicon acceptance remain separate.
+
+## CEP-07B — typed scalar call ABI (candidate)
+
+Functions now accept zero to three immutable parameters individually typed `u8` or `bool`, with unit (implicit), `u8`, or `bool` tail-expression results. Both scalar types occupy one static byte; bool values remain canonical 0/1. Calls check parameter and result types, including in short-circuit operands, and preserve left-to-right evaluation and existing scratch spills. Boolean-returning calls are usable in conditions and boolean expressions. The semantic outline displays the actual supported scalar signature.
+
+```rust
+fn greater(a: u8, b: u8) -> bool { a > b }
+fn choose(flag: bool, x: u8, y: u8) -> u8 {
+    let mut result: u8 = y;
+    if flag { result = x; }
+    result
+}
+fn main() {
+    let value: u8 = choose(greater(5, 2), 42, 99);
+    write_reg(PORTD, value);
+    loop {}
+}
+```
+
+This supersedes CEP-07A's restriction on bool function parameters/results. No general inference, references, ownership, bool aggregates, bool ISR locals or general MIR yet. Existing ABI call-depth and RAM limits apply. Five new compiler regression test definitions and one outline test are included; exact-commit CI and physical acceptance remain separate.
