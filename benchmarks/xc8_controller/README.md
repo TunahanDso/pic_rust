@@ -28,3 +28,23 @@ HEX configuration 1 is 0x23E1 for RustPIC and 0x20F1 for all XC8 variants; confi
 Artifact contains original C and Rust sources, all six HEX files, RustPIC listing, all five XC8 ELF/MAP/listing/assembly files, compiler version, toolchain hashes, memory summaries and simulation reports. The downloaded archive passed ZIP integrity; an additional local parser verified every HEX record checksum, complete words, counts and configuration values. All five C copies are byte-identical. All 486 RustPIC address/opcode pairs match HEX. XC8 relocatable assembler listings are not claimed to be final linked absolute opcode listings.
 
 XC8 Os saves 182 words (37.45% relative to RustPIC). RustPIC needs 59.87% more words relative to XC8 Os. No general superiority conclusion from a single test. Next optimization work: preserve baseline, measure isolated ISR/foreground cost under controlled stimuli, establish total RAM accounting, optimize mirrored SFR banks, sequential FSR and shared RETLW LUT, with exact source regression and before/after evidence.
+
+
+## Revised C source — matched configuration verified
+
+Gemini's revision 2 is preserved as controller_v2.c (first controller.c
+retained). Only the explanatory comment, PWRTE=ON and BOREN=ON differ.
+Source SHA256: 792efad4a476aa41bb67fea4487d705f9533376a45eadbbf45c0258996ee6abc.
+
+Workflow 48865852876 at commit 426c68c7ad618877dca76ed615c919f1c58d5123
+completed successfully; artifact 16565183603 contains all six builds.
+The downloaded v1 and v2 archives were independently decoded and
+compared at every programmed word address. For all five XC8 variants,
+the ONLY changed word is configuration word 0x2007 (0x20F1 -> 0x23E1).
+All program words and CONFIG2 are identical; the RustPIC HEX is
+unchanged. All six variants now match CONFIG1=0x23E1, CONFIG2=0x3FFF.
+Simulation-results.txt is byte-identical between the two workflows.
+The table above therefore remains valid with matched configuration.
+All six v2 HEX record checksums passed and all five C build copies
+are byte-identical to the v2 input. No physical silicon test performed.
+The optimization baseline remains 486 RustPIC / 304 XC8 Os words.
