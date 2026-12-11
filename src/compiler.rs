@@ -9,6 +9,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 }
 
 mod aggregate;
+mod wide;
 mod memory;
 mod inference;
 pub(crate) mod flow;
@@ -303,7 +304,7 @@ impl Compiler{
         self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
             layout:flow::BindingLayout::from(&layout),mutable,parameter,line:p.line,column:p.column+1,
             bank_zero_address:addr,storage_begin:self.code.len(),lexical_end:None});
-        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,_=>PlaceType::Aggregate};
+        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,Layout::Wide(w)=>wide::wide_place(*w),_=>PlaceType::Aggregate};
         self.observe(id,Projection::Whole,ty,AccessKind::Initialize,span);
         self.scopes.last_mut().unwrap().insert(name,Var{addr,mutable,layout,binding_id:id});
     }
@@ -357,6 +358,7 @@ impl Compiler{
         match e {
             Expr::Field(e)=>{let (v,i)=self.field(e)?;self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr+i,Dest::W));Ok(())}
             Expr::Index(index)=>self.lookup_table(index),
+            Expr::Cast(c)=>self.wide_cast_byte(c),
             Expr::Lit(_)=>self.byte(number(e)?),
             Expr::Path(_)=>{let name=ident(e)?;if let Ok(v)=self.var(&name){if !matches!(v.layout,Layout::Byte){return err("select a byte element or field");}self.observe(v.binding_id,Projection::Whole,PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}else if let Some(&n)=self.constants.get(&name){self.byte(n as u16)}else{Err(format!("unknown variable {name}"))}}
             Expr::Paren(p)=>self.expr(&p.expr),
@@ -472,6 +474,7 @@ impl Compiler{
             }
         }
         let Expr::Binary(b)=e else{return err("condition requires ==, !=, <, >, <=, >= or boolean literal");};
+        if let Some(w)=self.wide_hint(&b.left).or_else(||self.wide_hint(&b.right)){return self.wide_comparison(b,w)}
         let (op,bit,skip)=match b.op{
             BinOp::Eq(_)=>(O::Xorwf,2,B::Btfss),BinOp::Ne(_)=>(O::Xorwf,2,B::Btfsc),
             BinOp::Lt(_)=>(O::Subwf,0,B::Btfsc),BinOp::Ge(_)=>(O::Subwf,0,B::Btfss),
@@ -509,7 +512,7 @@ impl Compiler{
                     None=>match &*init.expr{
                         Expr::Struct(s)=>{let name=s.path.get_ident().ok_or("expected named record initializer")?.to_string();let fields=self.records.get(&name).ok_or("unknown record type")?;Layout::Record(name,fields.clone())}
                         Expr::Path(_)=>{let name=ident(&init.expr)?;match self.var(&name){Ok(v)=>v.layout,Err(_)=>self.infer_local(&init.expr)?.layout()}}
-                        _=>self.infer_local(&init.expr)?.layout(),
+                        _=>if let Some(w)=self.wide_hint(&init.expr){Layout::Wide(w)}else{self.infer_local(&init.expr)?.layout()},
                     },
                 };
                 if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
@@ -517,7 +520,7 @@ impl Compiler{
                 if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
                 let n=p.ident.to_string();
                 if self.scopes.last().unwrap().contains_key(&n){return err("same-scope shadowing unsupported");}
-                let addr=if matches!(layout,Layout::Byte|Layout::Bool){if matches!(layout,Layout::Bool){self.bool_value(&init.expr)?;}else{self.expr(&init.expr)?;}let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(&layout,&init.expr)?};
+                let addr=if let Layout::Wide(w)=layout{let addr=self.wide_alloc(w)?;self.wide_value(&init.expr,addr,w)?;addr}else if matches!(layout,Layout::Byte|Layout::Bool){if matches!(layout,Layout::Bool){self.bool_value(&init.expr)?;}else{self.expr(&init.expr)?;}let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(&layout,&init.expr)?};
                 self.bind(n,addr,p.mutability.is_some(),layout,false,p.ident.span());
                 Ok(())
             }
@@ -534,8 +537,10 @@ impl Compiler{
                     self.array_access(v,&i.index,Some(temp))?;self.next=temp;return Ok(())
                 }
                 if let Expr::Field(e)=&*a.left{let (v,i)=self.field(e)?;if !v.mutable{return err("record is immutable")}self.expr(&a.right)?;self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::Write,e.span());self.emit(I::Movwf(v.addr+i));return Ok(())}
-                let v=self.var(&ident(&a.left)?)?;if !matches!(v.layout,Layout::Byte|Layout::Bool){return err("assign an element or field")};
+                let v=self.var(&ident(&a.left)?)?;
                 if !v.mutable{return err("assignment to immutable variable");}
+                if let Layout::Wide(w)=v.layout{return self.wide_assign(&v,&a.right,w)}
+                if !matches!(v.layout,Layout::Byte|Layout::Bool){return err("assign an element or field")};
                 let ty=if matches!(v.layout,Layout::Bool){self.bool_value(&a.right)?;PlaceType::Bool}else{self.expr(&a.right)?;PlaceType::U8};self.observe(v.binding_id,Projection::Whole,ty,AccessKind::Write,a.left.span());self.emit(I::Movwf(v.addr));Ok(())
             }
             Expr::Call(c)=>{
@@ -796,7 +801,7 @@ fn relocate_pages(code:Vec<I>,limit:usize)->R<Vec<I>>{
 mod tests{
     use super::*;
     #[test]fn accepts_core(){assert!(compile("fn main(){let mut a:u8=12;let b:u8=56;a=a.wrapping_add(b);if a==68{gpio_high();}else{gpio_low();}while a>=1{a=a.wrapping_sub(1);}loop{break;}}").is_ok());}
-    #[test]fn rejects_bad(){for s in ["fn main(){let a:u8=256;}","fn main(){let a:u8=1;a=2;}","fn main(){let a:u8=1;let b:u8=a+1;}","fn main(){break;}","fn main(){write_reg(UNKNOWN,1);}","fn main(){let a:u16=1;}"]{assert!(compile(s).is_err(),"{s}");}}
+    #[test]fn rejects_bad(){for s in ["fn main(){let a:u8=256;}","fn main(){let a:u8=1;a=2;}","fn main(){let a:u8=1;let b:u8=a+1;}","fn main(){break;}","fn main(){write_reg(UNKNOWN,1);}","fn main(){let a:u16=65536;}"]{assert!(compile(s).is_err(),"{s}");}}
     #[test]fn functions(){
         assert!(compile("fn add(a:u8)->u8{a.wrapping_add(1)} fn main(){let b:u8=add(7);if b==8{gpio_high();}}").is_ok());
         assert!(compile("fn f(){f();} fn main(){f();}").is_err());
