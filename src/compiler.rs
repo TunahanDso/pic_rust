@@ -24,7 +24,7 @@ type R<T> = Result<T,String>;
 // CEP-07A: typed boolean HIR. Byte operands retain the established native
 // expression lowering; boolean values are canonical bytes (0 or 1).
 enum BoolExpr<'a> {
-    Literal(bool), Load(Var,proc_macro2::Span), Not(Box<BoolExpr<'a>>),
+    Literal(bool), Load(Var,proc_macro2::Span), Field(Var,u8,u8,proc_macro2::Span), Not(Box<BoolExpr<'a>>),
     And(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Or(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Equal(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>, bool),
@@ -49,7 +49,7 @@ struct Function { ast:ItemFn, params:Vec<(String,Scalar)>, returns:Option<Scalar
 #[derive(Default)]
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, hal_claims:crate::hal::Claims,
-    depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<String>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
+    depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,Scalar)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
     bindings:Vec<flow::BindingInfo>,
     accesses:Vec<place::PlaceAccess>,
@@ -376,7 +376,7 @@ impl Compiler{
     }
     fn expr_inner(&mut self,e:&Expr)->R<()>{
         match e {
-            Expr::Field(e)=>{let (v,i)=self.field(e)?;self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr+i,Dest::W));Ok(())}
+            Expr::Field(e)=>{let (v,offset,i,ty)=self.field(e)?;if ty!=Scalar::Byte{return err("expected u8 record field")}self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr+offset,Dest::W));Ok(())}
             Expr::Index(index)=>self.lookup_table(index),
             Expr::Cast(c)=>self.wide_cast_byte(c),
             Expr::Lit(_)=>self.byte(number(e)?),
@@ -404,6 +404,7 @@ impl Compiler{
         match e {
             Expr::Lit(l)=>matches!(l.lit,Lit::Bool(_)),
             Expr::Path(_)=>ident(e).ok().and_then(|n|self.var(&n).ok()).map_or(false,|v|matches!(v.layout,Layout::Bool)),
+            Expr::Field(f)=>self.field(f).map_or(false,|(_,_,_,ty)|ty==Scalar::Bool),
             Expr::Paren(p)=>self.bool_shape(&p.expr),
             Expr::Call(c)=>ident(&c.func).ok().and_then(|n|self.functions.get(&n)).map_or(false,|f|f.returns==Some(Scalar::Bool)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.bool_shape(&u.expr),
@@ -415,6 +416,7 @@ impl Compiler{
         let result=match e {
             Expr::Lit(l)=>match &l.lit { Lit::Bool(b)=>Ok(BoolExpr::Literal(b.value)),_=>err("expected bool, found non-boolean literal") },
             Expr::Path(_)=>{let v=self.var(&ident(e)?)?;if matches!(v.layout,Layout::Bool){Ok(BoolExpr::Load(v,e.span()))}else{err("expected bool binding")}},
+            Expr::Field(f)=>{let (v,offset,i,ty)=self.field(f)?;if ty!=Scalar::Bool{return err("expected bool field")}Ok(BoolExpr::Field(v,offset,i,e.span()))},
             Expr::Paren(p)=>self.bool_ir(&p.expr),
             Expr::Call(c)=>{
                 let name=ident(&c.func)?;
@@ -448,6 +450,7 @@ impl Compiler{
         match e{
             BoolExpr::Literal(v)=>self.byte(if *v{1}else{0}),
             BoolExpr::Load(v,span)=>{self.observe(v.binding_id,Projection::Whole,PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
+            BoolExpr::Field(v,offset,i,span)=>{self.observe(v.binding_id,Projection::Field(*i),PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr+*offset,Dest::W));Ok(())},
             BoolExpr::Call(c)=>self.user_call(c,Some(Scalar::Bool)),
             BoolExpr::Not(inner)=>{self.emit_bool(inner)?;self.emit(I::Literal(L::Xorlw,1));Ok(())}
             BoolExpr::And(left,right)|BoolExpr::Or(left,right)=>{
@@ -553,10 +556,13 @@ impl Compiler{
             Expr::Assign(a)=>{
                 if let Expr::Index(i)=&*a.left{
                     let v=self.var(&ident(&i.expr)?)?;if !v.mutable{return err("array is immutable")}
+                    if let Layout::WideArray(_,w)=v.layout{let saved=self.next;let temp=self.wide_alloc(w)?;self.wide_value(&a.right,temp,w)?;self.wide_array_access(v,&i.index,temp,true)?;self.next=saved;return Ok(())}
                     self.expr(&a.right)?;let temp=self.alloc()?;self.emit(I::Movwf(temp));
                     self.array_access(v,&i.index,Some(temp))?;self.next=temp;return Ok(())
                 }
-                if let Expr::Field(e)=&*a.left{let (v,i)=self.field(e)?;if !v.mutable{return err("record is immutable")}self.expr(&a.right)?;self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::Write,e.span());self.emit(I::Movwf(v.addr+i));return Ok(())}
+                if let Expr::Field(e)=&*a.left{let (v,offset,i,ty)=self.field(e)?;if !v.mutable{return err("record is immutable")}
+                    let kind=match ty{Scalar::Wide(w)=>{let saved=self.next;let temp=self.wide_alloc(w)?;self.wide_value(&a.right,temp,w)?;self.wide_copy(temp,v.addr+offset,w);self.next=saved;wide::wide_place(w)},_=>{self.scalar_value(&a.right,ty)?;self.emit(I::Movwf(v.addr+offset));if ty==Scalar::Bool{PlaceType::Bool}else{PlaceType::U8}}};
+                    self.observe(v.binding_id,Projection::Field(i),kind,AccessKind::Write,e.span());return Ok(())}
                 let v=self.var(&ident(&a.left)?)?;
                 if !v.mutable{return err("assignment to immutable variable");}
                 if let Layout::Wide(w)=v.layout{return self.wide_assign(&v,&a.right,w)}
@@ -671,7 +677,8 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             let syn::Fields::Named(fields)=&st.fields else{return err("expected named byte fields")};
             if fields.named.is_empty()||fields.named.len()>64{return err("expected 1..64 fields")}
             let mut names=Vec::new();
-            for field in &fields.named{let n=field.ident.as_ref().unwrap().to_string();if !is_u8(&field.ty)||!field.attrs.is_empty()||names.contains(&n){return err("expected distinct u8 fields")}names.push(n);}
+            for field in &fields.named{let n=field.ident.as_ref().unwrap().to_string();let ty=Scalar::from_type(&field.ty).ok_or("expected scalar record field")?;if !field.attrs.is_empty()||!matches!(field.vis,syn::Visibility::Inherited)||names.iter().any(|(name,_)|name==&n){return err("expected distinct private scalar fields")}names.push((n,ty));}
+            if names.iter().map(|(_,t)|usize::from(t.width())).sum::<usize>()>64{return err("record exceeds 64 byte layout budget")}
             if c.records.insert(st.ident.to_string(),names).is_some(){return err("duplicate record type")}continue;
         }
         if let Item::Const(k)=item{
