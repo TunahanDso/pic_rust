@@ -10,6 +10,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 
 mod aggregate;
 mod memory;
+mod inference;
 use aggregate::Layout;
 use memory::MemoryLayout;
 
@@ -474,16 +475,19 @@ impl Compiler{
         match s{
             Stmt::Local(l)=>{
                 if !l.attrs.is_empty(){return err("local attributes unsupported");}
-                let (p,ty)=match &l.pat{Pat::Type(t)=>(&*t.pat,&*t.ty),_=>return err("declare variables with an explicit supported type")};
-                let layout=self.local_layout(ty)?;
+                let (p,ty)=match &l.pat{Pat::Type(t)=>(&*t.pat,Some(&*t.ty)),other=>(other,None)};
+                let init=l.init.as_ref().ok_or("initializer required")?;
+                if init.diverge.is_some(){return err("let-else unsupported");}
+                let layout=match ty{
+                    Some(ty)=>self.local_layout(ty)?,
+                    None=>self.infer_local(&init.expr)?.layout(),
+                };
                 if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
                 let Pat::Ident(p)=p else{return err("expected simple local binding");};
                 if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
                 let n=p.ident.to_string();
                 if self.scopes.last().unwrap().contains_key(&n){return err("same-scope shadowing unsupported");}
-                let init=l.init.as_ref().ok_or("initializer required")?;
-                if init.diverge.is_some(){return err("let-else unsupported");}
-                let addr=if matches!(layout,Layout::Byte|Layout::Bool){if matches!(layout,Layout::Bool){self.bool_value(&init.expr)?;}else{self.expr(&init.expr)?;}let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(ty,&layout,&init.expr)?};
+                let addr=if matches!(layout,Layout::Byte|Layout::Bool){if matches!(layout,Layout::Bool){self.bool_value(&init.expr)?;}else{self.expr(&init.expr)?;}let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(ty.ok_or("aggregate requires explicit type")?,&layout,&init.expr)?};
                 self.scopes.last_mut().unwrap().insert(n,Var{addr,mutable:p.mutability.is_some(),layout});
                 Ok(())
             }
@@ -882,6 +886,52 @@ mod cep07b_scalar_abi_tests {
     #[test] fn mixed_scalar_abi_all_classic_profiles(){
         for d in DEVICES{
             assert!(build("fn f(a:bool,b:u8)->bool{a&&b==7} fn main(){if f(true,7){gpio_high();}loop{}}",d.id,CLOCK_HZ).is_ok(),"{}",d.id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod cep07c_inference_tests {
+    use crate::{build,simulator::Machine,TARGET,CLOCK_HZ,DEVICES};
+    fn run(source:&str)->u8{
+        let b=build(source,TARGET,CLOCK_HZ).unwrap();
+        let mut m=Machine::from_build(&b).unwrap();m.run(5000).unwrap();
+        assert!(m.stack.is_empty());m.latch(8)
+    }
+    #[test] fn infer_bool_byte_and_comparison(){
+        assert_eq!(run("fn main(){let mut n=10u8;let enabled=true;let mut go=enabled&&n<12;while go{n=n.wrapping_add(1);go=n<12;}if !go{write_reg(PORTD,n);}loop{}}"),12);
+    }
+    #[test] fn infer_calls_constants_fields_and_indices(){
+        let source="const LIMIT:u8=7;struct Pair{a:u8,b:u8} fn f(x:u8)->bool{x==LIMIT} fn main(){let p:Pair=Pair{a:7,b:9};let a:[u8;2]=[4,35];let x=p.a;let ok=f(x);let y=a[1];let z=LIMIT;if ok{write_reg(PORTD,y.wrapping_add(z));}loop{}}";
+        assert_eq!(run(source),42);
+    }
+    #[test] fn typed_and_inferred_legacy_hex_match(){
+        let explicit="fn main(){let n:u8=10u8;let b:bool=n<20;if b{write_reg(PORTD,n);}loop{}}";
+        let inferred="fn main(){let n=10u8;let b=n<20;if b{write_reg(PORTD,n);}loop{}}";
+        for d in DEVICES.iter().filter(|d|d.port_d){
+            assert_eq!(build(explicit,d.id,CLOCK_HZ).unwrap().hex,build(inferred,d.id,CLOCK_HZ).unwrap().hex);
+        }
+    }
+    #[test] fn inference_rejects_unanchored_or_invalid_types(){
+        for source in [
+            "fn main(){let n=10;}",
+            "fn main(){let b=1<2;}",
+            "fn main(){let n=256u8;}",
+            "fn main(){let n=10i32;}",
+            "fn main(){let b=true==1;}",
+            "fn main(){let b=true&&1u8;}",
+            "fn main(){let a=1u8;let b=a==true;}",
+            "fn main(){let n=1.wrapping_add(2);}",
+            "fn main(){let a=[1u8,2u8];}",
+            "fn f(){} fn main(){let x=f();}",
+            "fn f(x:u8)->u8{x} fn main(){let x=f(true);}",
+            "fn main(){let n=10u8;n=11;}",
+            "fn main(){let mut n=10u8;n=false;}",
+        ]{assert!(build(source,TARGET,CLOCK_HZ).is_err(),"{source}");}
+    }
+    #[test] fn inferred_scalar_all_classic_profiles(){
+        for d in DEVICES{
+            assert!(build("fn main(){let n=7u8;let b=n==7;if b{gpio_high();}loop{}}",d.id,CLOCK_HZ).is_ok(),"{}",d.id);
         }
     }
 }
