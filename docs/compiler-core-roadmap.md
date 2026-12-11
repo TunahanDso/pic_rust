@@ -748,3 +748,36 @@ remain unchanged. Next: verify these tests, support explicit freestanding
 entry attributes and interrupt-safe restricted volatile MMIO, then evaluate
 original-source versus corrected hardware runtime separately. No full
 challenge or silicon execution claimed.
+
+
+## CEP-08D3 — freestanding controller source acceptance candidate
+
+The paired #![no_std] / #![no_main] attributes now select a narrow
+freestanding convention. A public no_mangle extern "C" main() -> !
+requires a final nonbreaking loop. A public no_mangle unsafe extern "C"
+isr() is mapped to the F887 Timer0 vector; its unsafe function body is
+lowered in the explicit leaf context. The generated entry checks T0IF
+but does not clear it before the source handler. For this mode an ISR
+may read INTCON and acknowledge T0IF by writing an immutable snapshot
+masked with !0x04. Other interrupt-control volatile writes are rejected.
+Foreground volatile GPIO/TRIS writes and explicitly non-atomic volatile
+static reads are supported; the separate explicit atomic intrinsic remains
+available. No hidden Timer0 initialization is inserted.
+
+The unchanged TRS-CH-002 fixture now has candidate exact-source compile
+and reset-idle acceptance, plus a separate simulator test that explicitly
+configures Timer0 externally after reset and checks the complete first
+ramp/hold transition sequence. External setup is a test stimulus, not
+source behavior or an autonomous firmware claim. The original source
+omits Timer0 configuration and interrupt enable and its shared u16 read
+can tear. A hardware-corrected variant and physical verification remain
+separate. TRS-CH-001 remains unsupported.
+
+The prior Timer0 candidate's six dedicated Rust tests passed in workflow
+48832217903, but the overall workflow failed because the old Timer2
+negative test still rejected the newly supported Timer0 attribute.
+That negative case now uses unsupported Timer1; the remaining negative
+checks are preserved. All four volatile-MMIO workflows passed at
+38d81425e9fe415e0ca17d1f36a2290b29de62db. The new exact-source acceptance
+candidate and corrected suite must pass their own CI before either is
+reported as successful. No frozen fixture content was altered.
