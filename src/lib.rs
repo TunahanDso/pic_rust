@@ -6,6 +6,16 @@ mod compiler;
 mod interrupt_abi;
 mod hal;
 pub use hal::INTRINSICS as HAL_INTRINSICS;
+pub use compiler::flow::{BindingLayout,BindingInfo,EdgeKind,Edge,BasicBlock,FlowReport};
+/// Compile with the normal validation path and inspect symbolic native
+/// control flow before page relocation. The reported addresses are not
+/// final device PCs or a source-level lifetime proof.
+pub fn analyze_control_flow(source:&str,target:&str,clock_hz:u32)->Result<FlowReport,String>{
+    let device=*device_info(target).ok_or_else(||format!("Unsupported native target: {target}; see device catalog"))?;
+    if clock_hz!=CLOCK_HZ{return Err("Only XT 4 MHz is supported by this compiler".into());}
+    compiler::compile_flow(source,device)
+}
+
 pub mod simulator;
 
 pub use device::{Device, DEVICES, REGISTER_NAMES, lookup as device_info};
@@ -178,3 +188,55 @@ mod argument_tests {
 }
 
 #[cfg(test)]mod cep07b_outline_tests{use super::*;#[test]fn scalar_signature_is_not_hardcoded(){let s=semantic_symbols("fn f(a:bool,b:u8)->bool{a} fn main(){}");assert_eq!(s[0].signature,"fn f(a: bool, b: u8) -> bool");}}
+
+#[cfg(test)]
+mod cep07d_flow_tests{
+    use super::*;
+    #[test]fn distinct_lexical_bindings_can_reuse_ram(){
+        let src="fn main(){ {let x=1u8;write_reg(PORTD,x);} {let x=2u8;write_reg(PORTD,x);} loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        assert_eq!(r.bindings.len(),2);
+        let a=&r.bindings[0];let b=&r.bindings[1];
+        assert_ne!(a.id,b.id);assert_eq!(a.name,b.name);
+        assert_eq!(a.bank_zero_address,b.bank_zero_address);
+        assert!(a.lexical_end.unwrap()<=b.storage_begin);
+        assert_eq!(a.layout,BindingLayout::U8);
+    }
+    #[test]fn nested_shadowing_and_typed_parameter_identity(){
+        let src="fn f(x:bool)->bool{{let x=2u8;write_reg(PORTD,x);}x} fn main(){let v=f(true);if v{gpio_high();}loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let x:Vec<_>=r.bindings.iter().filter(|b|b.function=="f"&&b.name=="x").collect();
+        assert_eq!(x.len(),2);assert_ne!(x[0].id,x[1].id);
+        assert!(x[0].parameter);assert_eq!(x[0].layout,BindingLayout::Bool);
+        assert_eq!(x[1].layout,BindingLayout::U8);
+        assert_ne!(x[0].bank_zero_address,x[1].bank_zero_address);
+        assert!(x[0].lexical_end.unwrap()>=x[1].lexical_end.unwrap());
+    }
+    #[test]fn graph_partition_and_successor_targets(){
+        let src="fn f(x:u8)->u8{x.wrapping_add(1)} fn main(){let mut x=0u8;while x<3{x=f(x);if x==2{continue;}if x==3{break;}}loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let b=build(src,TARGET,CLOCK_HZ).unwrap();
+        assert_eq!(r.symbolic_instruction_count,b.words);
+        assert_eq!(r.blocks.first().unwrap().start,0);
+        assert_eq!(r.blocks.last().unwrap().end_exclusive,r.symbolic_instruction_count);
+        for pair in r.blocks.windows(2){assert_eq!(pair[0].end_exclusive,pair[1].start);}
+        for edge in r.blocks.iter().flat_map(|b|b.successors.iter()){
+            assert!(r.blocks.iter().any(|b|b.start==edge.target));
+        }
+        assert!(r.blocks.iter().flat_map(|b|&b.successors).any(|e|e.kind==EdgeKind::Call));
+        assert!(r.blocks.iter().any(|b|b.successors.iter().any(|e|e.target<=b.start)));
+        assert!(r.function_entries.iter().any(|(name,_)|name=="f"));
+    }
+    #[test]fn inspection_rejects_invalid_programs_and_targets(){
+        assert!(analyze_control_flow("fn main(){let a=1;}",TARGET,CLOCK_HZ).is_err());
+        assert!(analyze_control_flow("fn main(){}", "pic18f4550",CLOCK_HZ).is_err());
+        assert!(analyze_control_flow("fn main(){}",TARGET,8_000_000).is_err());
+    }
+    #[test]fn flow_inspection_all_classic_profiles(){
+        for d in DEVICES{
+            let r=analyze_control_flow("fn main(){let b=true;if b{gpio_high();}loop{}}",d.id,CLOCK_HZ).unwrap();
+            assert_eq!(r.bindings[0].layout,BindingLayout::Bool);
+            assert_eq!(r.reset_entry,0);
+        }
+    }
+}
