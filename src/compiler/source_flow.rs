@@ -85,6 +85,7 @@ impl<'a> Builder<'a>{
             Expr::Unsafe(b)=>self.value(super::globals::unsafe_tail(b)?),
             Expr::Cast(c)=>self.value(&c.expr),
             Expr::Reference(r)=>self.value(&r.expr),
+            Expr::Range(r)=>{if let Some(s)=&r.start{self.value(s)?;}if let Some(e)=&r.end{self.value(e)?;}Ok(())},
             Expr::Match(m)=>self.match_flow(m,false),
             Expr::Unary(u)=>self.value(&u.expr),
             Expr::Binary(b) if matches!(b.op,BinOp::And(_)|BinOp::Or(_))=>{
