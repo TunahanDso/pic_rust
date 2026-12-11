@@ -13,6 +13,7 @@ mod memory;
 mod inference;
 pub(crate) mod flow;
 pub(crate) mod place;
+mod dataflow;
 use place::{Projection,PlaceType,AccessKind};
 use aggregate::Layout;
 use memory::MemoryLayout;
