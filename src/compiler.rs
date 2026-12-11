@@ -9,6 +9,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 }
 
 mod aggregate;
+mod methods;
 mod enumeration;
 mod reference;
 mod wide;
@@ -30,7 +31,7 @@ enum BoolExpr<'a> {
     And(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Or(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Equal(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>, bool),
-    ByteComparison(&'a Expr), Call(&'a syn::ExprCall),
+    ByteComparison(&'a Expr), Call(&'a syn::ExprCall), Method(&'a syn::ExprMethodCall),
 }
 #[derive(Clone)]
 struct Var { addr:u8, mutable:bool, layout:Layout, binding_id:usize }
@@ -283,7 +284,12 @@ impl Compiler{
         if self.memory.leaf{return err("ISR leaf cannot call user functions");}
         let name=ident(&c.func)?;
         let f=self.functions.get(&name).cloned().ok_or_else(||format!("unknown function {name}"))?;
-        if f.returns!=wants_value || c.args.len()!=f.params.len(){return err("function argument or return type mismatch");}
+        let args:Vec<_>=c.args.iter().cloned().collect();
+        self.call_function(name,f,&args,wants_value,destination)
+    }
+    fn call_function(&mut self,name:String,f:Function,args:&[Expr],wants_value:Option<Scalar>,destination:Option<u8>)->R<()>{
+        if self.memory.leaf{return err("ISR leaf cannot call user functions")}
+        if f.returns!=wants_value || args.len()!=f.params.len(){return err("function argument or return type mismatch");}
         let wide_return=match wants_value{Some(Scalar::Wide(w))=>Some(w),_=>None};
         if wide_return.is_some()!=destination.is_some(){return err("invalid wide return destination");}
         let arg_bytes:u8=f.params.iter().map(|(_,t)|t.width()).sum();
@@ -300,11 +306,11 @@ impl Compiler{
         self.depth=0;
         let loan_base=self.call_loans.len();
         if arg_bytes<=1 {
-            if let Some(a)=c.args.first(){match &f.params[0].1{Parameter::Value(t)=>self.scalar_value(a,*t)?,Parameter::Reference(t,m)=>self.reference_argument(a,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(a,n,*m)?,}}
+            if let Some(a)=args.first(){match &f.params[0].1{Parameter::Value(t)=>self.scalar_value(a,*t)?,Parameter::Reference(t,m)=>self.reference_argument(a,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(a,n,*m)?,}}
         }else{
             // Caller-owned temporaries survive nested calls while later arguments evaluate.
             let base=self.next;
-            for (arg,(_,ty)) in c.args.iter().zip(&f.params) {
+            for (arg,(_,ty)) in args.iter().zip(&f.params) {
                 match ty{
                     Parameter::Value(Scalar::Wide(w))=>{let slot=self.wide_alloc(*w)?;self.wide_value(arg,slot,*w)?;}
                     other=>{match other{Parameter::Value(t)=>self.scalar_value(arg,*t)?,Parameter::Reference(t,m)=>self.reference_argument(arg,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(arg,n,*m)?,}let slot=self.alloc()?;self.emit(I::Movwf(slot));}
@@ -421,6 +427,7 @@ impl Compiler{
                     _=>return err("use wrapping_add/wrapping_sub for arithmetic; comparisons only in conditions")};
                 let f=self.operands(&b.left,&b.right)?;self.emit(I::Byte(op,f,Dest::W));Ok(())
             }
+            Expr::MethodCall(m) if self.method_record(m).is_some()=>self.method_call(m,Some(Scalar::Byte),None),
             Expr::MethodCall(m)=>{
                 if m.args.len()!=1 || m.turbofish.is_some() || !m.attrs.is_empty(){return err("expected one argument to u8 wrapping method");}
                 let op=match m.method.to_string().as_str(){"wrapping_add"=>O::Addwf,"wrapping_sub"=>O::Subwf,_=>return err("unsupported method")};
@@ -440,6 +447,7 @@ impl Compiler{
             Expr::Field(f)=>self.field(f).map_or(false,|(_,_,_,ty)|ty==Scalar::Bool),
             Expr::Paren(p)=>self.bool_shape(&p.expr),
             Expr::Call(c)=>ident(&c.func).ok().and_then(|n|self.functions.get(&n)).map_or(false,|f|f.returns==Some(Scalar::Bool)),
+            Expr::MethodCall(m) if self.method_record(m).is_some()=>self.method_signature(m).map_or(false,|(_,f)|f.returns==Some(Scalar::Bool)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>self.deref_loan(&u.expr).map_or(false,|(_,l)|l.ty==Scalar::Bool),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.bool_shape(&u.expr),
             Expr::Binary(b)=>matches!(b.op,BinOp::Eq(_)|BinOp::Ne(_)|BinOp::Lt(_)|BinOp::Le(_)|BinOp::Gt(_)|BinOp::Ge(_)|BinOp::And(_)|BinOp::Or(_)),
@@ -452,6 +460,7 @@ impl Compiler{
             Expr::Path(_)=>{let v=self.var(&ident(e)?)?;if matches!(v.layout,Layout::Bool){Ok(BoolExpr::Load(v,e.span()))}else{err("expected bool binding")}},
             Expr::Field(f)=>{let (v,offset,i,ty)=self.field(f)?;if ty!=Scalar::Bool{return err("expected bool field")}Ok(BoolExpr::Field(v,offset,i,e.span()))},
             Expr::Paren(p)=>self.bool_ir(&p.expr),
+            Expr::MethodCall(m) if self.method_record(m).is_some()=>{let (_,f)=self.method_signature(m)?;if f.returns==Some(Scalar::Bool)&&f.params.len()==m.args.len()+1{Ok(BoolExpr::Method(m))}else{err("method argument count or bool return type mismatch")}},
             Expr::Call(c)=>{
                 let name=ident(&c.func)?;
                 let f=self.functions.get(&name).ok_or_else(||format!("unknown boolean function {name}"))?;
@@ -488,6 +497,7 @@ impl Compiler{
             BoolExpr::Load(v,span)=>{self.observe(v.binding_id,Projection::Whole,PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
             BoolExpr::Field(v,offset,i,span)=>{self.observe(v.binding_id,Projection::Field(*i),PlaceType::Bool,AccessKind::CopyRead,*span);self.record_read_byte(v,*offset);Ok(())},
             BoolExpr::Call(c)=>self.user_call(c,Some(Scalar::Bool)),
+            BoolExpr::Method(m)=>self.method_call(m,Some(Scalar::Bool),None),
             BoolExpr::Not(inner)=>{self.emit_bool(inner)?;self.emit(I::Literal(L::Xorlw,1));Ok(())}
             BoolExpr::And(left,right)|BoolExpr::Or(left,right)=>{
                 self.emit_bool(left)?;
@@ -653,6 +663,7 @@ impl Compiler{
                     _=>self.user_call(c,None),
                 }
             }
+            Expr::MethodCall(m) if self.method_record(m).is_some()=>self.method_call(m,None,None),
             Expr::Match(m)=>self.enum_match(m,enumeration::MatchResult::Unit),
             Expr::If(i)=>{
                 if !i.attrs.is_empty(){return err("if attributes unsupported");}
@@ -742,7 +753,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
         }
     }
     for item in &ast.items{
-        if matches!(item,Item::Enum(_)){continue}
+        if matches!(item,Item::Enum(_)|Item::Impl(_)){continue}
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
             let syn::Fields::Named(fields)=&st.fields else{return err("expected named byte fields")};
@@ -783,6 +794,14 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             handler=Some(fun);continue;
         }
         if c.functions.insert(name,signature(f)?).is_some(){return err("duplicate function");}
+    }
+    for item in &ast.items{
+        if let Item::Impl(i)=item{
+            let Type::Path(t)=&*i.self_ty else{return err("impl requires named record")};
+            let n=t.path.get_ident().ok_or("impl requires named record")?.to_string();
+            if !c.records.contains_key(&n){return err("impl requires declared record")}
+            for (key,f) in methods::lower_impl(i)?{if c.functions.insert(key,f).is_some(){return err("duplicate inherent method")}}
+        }
     }
     if let Some(handler)=handler{
         if c.functions.contains_key(&handler.ast.sig.ident.to_string()){return err("duplicate ISR name");}
