@@ -1,5 +1,5 @@
 //! CEP-08A1: little-endian local u16/u32 arithmetic on the 8-bit ALU.
-//! No wide function ABI, aggregate fields, or general integer inference yet.
+//! Wide calls use a statically bounded scratch ABI; no wide aggregate fields yet.
 use super::*;
 
 pub(super) fn width_of_type(t:&Type)->Option<u8>{
@@ -17,6 +17,7 @@ impl Compiler{
             Expr::Path(_)=>match self.var(&ident(e).ok()?).ok()?.layout{Layout::Wide(w)=>Some(w),_=>None},
             Expr::Lit(l)=>match &l.lit{Lit::Int(n)=>match n.suffix(){"u16"=>Some(2),"u32"=>Some(4),_=>None},_=>None},
             Expr::Paren(p)=>self.wide_hint(&p.expr),
+            Expr::Call(c)=>{let f=self.functions.get(&ident(&c.func).ok()?)?;match f.returns{Some(Scalar::Wide(w))=>Some(w),_=>None}},
             Expr::Cast(c)=>width_of_type(&c.ty),
             Expr::Unary(u)=>self.wide_hint(&u.expr),
             Expr::MethodCall(m)=>self.wide_hint(&m.receiver),
@@ -52,6 +53,7 @@ impl Compiler{
                 self.wide_copy(v.addr,to,w);Ok(())
             }
             Expr::Paren(p)=>self.wide_value(&p.expr,to,w),
+            Expr::Call(c)=>self.user_call_into(c,Some(Scalar::Wide(w)),Some(to)),
             Expr::Cast(c)=>{
                 if width_of_type(&c.ty)!=Some(w){return err("wide cast target mismatch")}
                 if let Some(src)=self.wide_hint(&c.expr){
