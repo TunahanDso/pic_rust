@@ -8,6 +8,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test
       - run: cargo test original_controller_with_explicit_external_timer0_fixture -- --nocapture
+      - run: cargo test --test controller_evidence -- --nocapture
+        env:
+          RUSTPIC_EVIDENCE_DIR: firmware
       - run: |
           mkdir -p firmware
           for example in blink arithmetic keypad_scan lcd calculator calculator_jhd jhd_probe jhd_soft_probe; do
@@ -31,6 +34,9 @@ jobs:
           name: experimental-hex
           path: |
             firmware/*.hex
+            firmware/gemini-controller.lst
+            firmware/gemini-controller-source.rs
+            firmware/gemini-controller-layout.txt
             firmware/profile-evidence.json
             firmware/expression-evidence.json
             firmware/interrupt-evidence.json
