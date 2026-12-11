@@ -7,12 +7,12 @@ use super::place::{PlaceAccess,PlaceType};
 use super::Scalar;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum BindingLayout { U8, Bool, U16, U32, Usize, ByteArray(u8), WideArray(u8,u8), ByteRecord(String,Vec<String>), ScalarRecord(String,Vec<(String,PlaceType)>) }
+pub enum BindingLayout { U8, Bool, U16, U32, Usize, ByteArray(u8), WideArray(u8,u8), UsizeArray(u8), ByteRecord(String,Vec<String>), ScalarRecord(String,Vec<(String,PlaceType)>) }
 impl From<&Layout> for BindingLayout{
     fn from(layout:&Layout)->Self{
         match layout{
             Layout::Byte=>Self::U8,Layout::Bool=>Self::Bool,Layout::Wide(2)=>Self::U16,Layout::Wide(super::wide::USIZE)=>Self::Usize,Layout::Wide(_)=>Self::U32,
-            Layout::Array(n)=>Self::ByteArray(*n),Layout::WideArray(n,w)=>Self::WideArray(*n,*w),Layout::Record(name,fields)=>if fields.iter().all(|(_,t)|*t==Scalar::Byte){Self::ByteRecord(name.clone(),fields.iter().map(|(n,_)|n.clone()).collect())}else{Self::ScalarRecord(name.clone(),fields.iter().map(|(n,t)|(n.clone(),match t{Scalar::Byte=>PlaceType::U8,Scalar::Bool=>PlaceType::Bool,Scalar::Wide(w)=>super::wide::wide_place(*w)})).collect())},
+            Layout::Array(n)=>Self::ByteArray(*n),Layout::WideArray(n,super::wide::USIZE)=>Self::UsizeArray(*n),Layout::WideArray(n,w)=>Self::WideArray(*n,*w),Layout::Record(name,fields)=>if fields.iter().all(|(_,t)|*t==Scalar::Byte){Self::ByteRecord(name.clone(),fields.iter().map(|(n,_)|n.clone()).collect())}else{Self::ScalarRecord(name.clone(),fields.iter().map(|(n,t)|(n.clone(),match t{Scalar::Byte=>PlaceType::U8,Scalar::Bool=>PlaceType::Bool,Scalar::Wide(w)=>super::wide::wide_place(*w)})).collect())},
         }
     }
 }
