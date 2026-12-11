@@ -105,3 +105,34 @@ At 10-tick intervals starting from reset, expected outputs are
 0, 0, 15, 35, 70, 120, 180, 225, 255, 255, 225, 180, 120, 70, 35, 15, 0, 0.
 At last_tick=65530 in RampUp(2), tick 3 leaves output 35; tick 4 changes
 it to 70. Host oracle test definitions are not target measurements.
+
+
+## CEP-08C2 — explicit return and checked byte arithmetic (candidate)
+
+Private user functions and inherent methods now support explicit return
+statements. Scalar returns use the existing W or wide scratch ABI; unit
+returns accept no value. Source CFG treats a return as a terminating edge,
+including scope storage-death operations. Scalar function bodies must still
+end with a typed tail expression or an explicit return; arbitrary proof
+that all branches return is not implemented. Explicit returns in main and
+ISR leaves remain unsupported. Return expressions embedded inside arbitrary
+value expressions are outside the supported subset.
+
+Plain u8 + and - now use the native ALU with carry-based overflow and
+underflow checks. Overflow enters a nonreturning fault loop; this is the
+toolchain's checked arithmetic policy, not a general Rust panic runtime.
+Wrapping methods retain their existing behavior. Inference requires an
+established u8 type or explicit context; unanchored integer expressions
+remain rejected. Wide plain arithmetic rules are unchanged.
+
+Eight new regression definitions exercise arithmetic boundaries, scalar
+and unit return ABI, loops, source ownership termination, invalid inputs
+and device profiles. The controller regression extracts the complete
+original impl block verbatim from the frozen TRS-CH-002 source. It
+replaces only the surrounding runtime and uses a const LUT and synthetic
+ticks including early-return and rollover paths. This is not acceptance
+of the complete original program. No frozen source was changed.
+CEP-08C1 and CEP-08C2 require their own exact-commit CI confirmation.
+Next: global storage, restricted volatile MMIO, unsafe syntax and Timer0
+interrupt runtime, with explicit separation of original-source acceptance
+and hardware initialization/atomicity fixes.
