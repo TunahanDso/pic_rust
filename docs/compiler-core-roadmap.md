@@ -547,3 +547,35 @@ raw pointers and Timer0 interrupt runtime remain separate work.
 CEP-OWN-02A, CEP-OWN-02B and CEP-08B1 exact prior commits passed all
 four CI workflows. This candidate requires its own CI. Neither frozen
 Gemini acceptance program has been compiled or executed in full.
+
+
+## CEP-OWN-03A — record reference parameter ABI (candidate)
+
+Private functions accept &Record and &mut Record parameters for supported
+nominal records, alongside scalar arguments. Call sites require an explicit
+borrow of a named local record owner with exact nominal type and mutability.
+The compiler passes one bank-zero address byte, not a record copy. The
+callee resolves field type and byte offset from the nominal declaration;
+scalar and Copy enum field reads and writes use FSR/INDF for the referenced
+storage. Wide and enum writes stage the RHS before indirect stores.
+Shared record references cannot write fields. Call loans cover the whole
+owner and conflict with overlapping field loans, reads and writes as
+appropriate. Existing scalar reference calls and static references retain
+their previous lowering. Unknown record parameter types are rejected even
+if the function is never called. The inspection API distinguishes abstract
+record reference parameters from ordinary owned record layouts.
+
+Seven regression test definitions cover multiple owners, scalar/enum field
+updates, shared alias reads, nominal type and mutation errors, overlapping
+call loans, source move checks, all classic profiles and a controller step
+function called through &mut Controller with synthetic ticks and wraparound.
+The latter is an adapted algorithm test, not the original controller.
+No local whole-record references, forwarding/reborrowing record references,
+reference returns, whole-referent moves, aggregate value ABI, nested records
+or arrays inside records, inherent impl methods or early return yet.
+The reference is limited to bank-zero addresses; raw SFR effects and ISR
+concurrency are outside this alias model. CEP-08B2 passed all four CI
+workflows at 1eb53e6a18333c302175a1d9a910cb62783ab30b. The current candidate
+requires separate CI and neither frozen Gemini benchmark is accepted.
+Next: validate this ABI, add inherent methods and receiver resolution with
+source CFG integration, then early returns and hardware runtime.
