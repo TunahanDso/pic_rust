@@ -14,6 +14,15 @@ use aggregate::Layout;
 use memory::MemoryLayout;
 
 type R<T> = Result<T,String>;
+// CEP-07A: typed boolean HIR. Byte operands retain the established native
+// expression lowering; boolean values are canonical bytes (0 or 1).
+enum BoolExpr<'a> {
+    Literal(bool), Load(u8), Not(Box<BoolExpr<'a>>),
+    And(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
+    Or(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
+    Equal(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>, bool),
+    ByteComparison(&'a Expr),
+}
 #[derive(Clone)]
 struct Var { addr:u8, mutable:bool, layout:Layout }
 #[derive(Clone)]
@@ -328,9 +337,82 @@ impl Compiler{
             _=>err("unsupported u8 expression"),
         }
     }
-    // Emit a branch taken only when condition is false.
+    // Recognize the syntactic forms whose result type is bool, not u8.
+    fn bool_shape(&self,e:&Expr)->bool{
+        match e {
+            Expr::Lit(l)=>matches!(l.lit,Lit::Bool(_)),
+            Expr::Path(_)=>ident(e).ok().and_then(|n|self.var(&n).ok()).map_or(false,|v|matches!(v.layout,Layout::Bool)),
+            Expr::Paren(p)=>self.bool_shape(&p.expr),
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.bool_shape(&u.expr),
+            Expr::Binary(b)=>matches!(b.op,BinOp::Eq(_)|BinOp::Ne(_)|BinOp::Lt(_)|BinOp::Le(_)|BinOp::Gt(_)|BinOp::Ge(_)|BinOp::And(_)|BinOp::Or(_)),
+            _=>false,
+        }
+    }
+    fn bool_ir<'a>(&self,e:&'a Expr)->R<BoolExpr<'a>>{
+        let result=match e {
+            Expr::Lit(l)=>match &l.lit { Lit::Bool(b)=>Ok(BoolExpr::Literal(b.value)),_=>err("expected bool, found non-boolean literal") },
+            Expr::Path(_)=>{let v=self.var(&ident(e)?)?;if matches!(v.layout,Layout::Bool){Ok(BoolExpr::Load(v.addr))}else{err("expected bool binding")}},
+            Expr::Paren(p)=>self.bool_ir(&p.expr),
+            Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>Ok(BoolExpr::Not(Box::new(self.bool_ir(&u.expr)?))),
+            Expr::Binary(b)=>{
+                match b.op{
+                    BinOp::And(_)=>Ok(BoolExpr::And(Box::new(self.bool_ir(&b.left)?),Box::new(self.bool_ir(&b.right)?))),
+                    BinOp::Or(_)=>Ok(BoolExpr::Or(Box::new(self.bool_ir(&b.left)?),Box::new(self.bool_ir(&b.right)?))),
+                    BinOp::Eq(_)|BinOp::Ne(_) if self.bool_shape(&b.left)||self.bool_shape(&b.right)=>{
+                        Ok(BoolExpr::Equal(Box::new(self.bool_ir(&b.left)?),Box::new(self.bool_ir(&b.right)?),matches!(b.op,BinOp::Eq(_))))
+                    }
+                    BinOp::Eq(_)|BinOp::Ne(_)|BinOp::Lt(_)|BinOp::Le(_)|BinOp::Gt(_)|BinOp::Ge(_)=>{
+                        if self.bool_shape(&b.left)||self.bool_shape(&b.right){err("ordered comparison currently requires u8 operands")}else{Ok(BoolExpr::ByteComparison(e))}
+                    }
+                    _=>err("unsupported bool operator"),
+                }
+            }
+            _=>err("expected bool expression"),
+        };
+        result.map_err(|message|located(message,e.span()))
+    }
+    fn materialize_condition(&mut self,no:usize)->R<()>{
+        self.byte(1)?;let end=self.jump();self.patch(no,self.pos())?;
+        self.byte(0)?;self.patch(end,self.pos())
+    }
+    fn emit_bool(&mut self,e:&BoolExpr<'_>)->R<()>{
+        match e{
+            BoolExpr::Literal(v)=>self.byte(if *v{1}else{0}),
+            BoolExpr::Load(addr)=>{self.emit(I::Byte(O::Movf,*addr,Dest::W));Ok(())}
+            BoolExpr::Not(inner)=>{self.emit_bool(inner)?;self.emit(I::Literal(L::Xorlw,1));Ok(())}
+            BoolExpr::And(left,right)|BoolExpr::Or(left,right)=>{
+                self.emit_bool(left)?;
+                self.emit(I::Literal(L::Xorlw,0));
+                let skip=if matches!(e,BoolExpr::And(_, _)){B::Btfsc}else{B::Btfss};
+                self.emit(I::Bit(skip,d::STATUS,2));let end=self.jump();
+                self.emit_bool(right)?;self.patch(end,self.pos())
+            }
+            BoolExpr::Equal(left,right,equal)=>{
+                self.emit_bool(left)?;let saved_next=self.next;let slot=self.alloc()?;self.emit(I::Movwf(slot));
+                self.emit_bool(right)?;self.emit(I::Byte(O::Xorwf,slot,Dest::W));self.next=saved_next;
+                self.emit(I::Bit(if *equal{B::Btfss}else{B::Btfsc},d::STATUS,2));let no=self.jump();
+                self.materialize_condition(no)
+            }
+            BoolExpr::ByteComparison(expr)=>{let no=self.byte_condition(expr)?;self.materialize_condition(no)}
+        }
+    }
+    fn bool_value(&mut self,e:&Expr)->R<()>{
+        let ir=self.bool_ir(e)?;self.emit_bool(&ir).map_err(|message|located(message,e.span()))
+    }
+    // Preserve existing direct comparison lowering and HEX for old programs.
     fn condition(&mut self,e:&Expr)->R<usize>{
-        if let Expr::Paren(p)=e{return self.condition(&p.expr);}
+        let ir=self.bool_ir(e)?;
+        match &ir{
+            BoolExpr::Literal(_)|BoolExpr::ByteComparison(_)=>self.byte_condition(e),
+            _=>{
+                self.emit_bool(&ir)?;
+                self.emit(I::Literal(L::Xorlw,0));self.emit(I::Bit(B::Btfsc,d::STATUS,2));Ok(self.jump())
+            }
+        }
+    }
+    // Emit a branch taken only when a literal or byte comparison is false.
+    fn byte_condition(&mut self,e:&Expr)->R<usize>{
+        if let Expr::Paren(p)=e{return self.byte_condition(&p.expr);}
         if let Expr::Lit(l)=e {
             if let Lit::Bool(b)=&l.lit{
                 if b.value {
@@ -371,7 +453,7 @@ impl Compiler{
         match s{
             Stmt::Local(l)=>{
                 if !l.attrs.is_empty(){return err("local attributes unsupported");}
-                let (p,ty)=match &l.pat{Pat::Type(t)=>(&*t.pat,&*t.ty),_=>return err("declare variables with explicit u8 type")};
+                let (p,ty)=match &l.pat{Pat::Type(t)=>(&*t.pat,&*t.ty),_=>return err("declare variables with an explicit supported type")};
                 let layout=self.local_layout(ty)?;
                 if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
                 let Pat::Ident(p)=p else{return err("expected simple local binding");};
@@ -380,7 +462,7 @@ impl Compiler{
                 if self.scopes.last().unwrap().contains_key(&n){return err("same-scope shadowing unsupported");}
                 let init=l.init.as_ref().ok_or("initializer required")?;
                 if init.diverge.is_some(){return err("let-else unsupported");}
-                let addr=if matches!(layout,Layout::Byte){self.expr(&init.expr)?;let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(ty,&layout,&init.expr)?};
+                let addr=if matches!(layout,Layout::Byte|Layout::Bool){if matches!(layout,Layout::Bool){self.bool_value(&init.expr)?;}else{self.expr(&init.expr)?;}let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(ty,&layout,&init.expr)?};
                 self.scopes.last_mut().unwrap().insert(n,Var{addr,mutable:p.mutability.is_some(),layout});
                 Ok(())
             }
@@ -397,9 +479,9 @@ impl Compiler{
                     self.array_access(v,&i.index,Some(temp))?;self.next=temp;return Ok(())
                 }
                 if let Expr::Field(e)=&*a.left{let (v,i)=self.field(e)?;if !v.mutable{return err("record is immutable")}self.expr(&a.right)?;self.emit(I::Movwf(v.addr+i));return Ok(())}
-                let v=self.var(&ident(&a.left)?)?;if !matches!(v.layout,Layout::Byte){return err("assign an element or field")};
+                let v=self.var(&ident(&a.left)?)?;if !matches!(v.layout,Layout::Byte|Layout::Bool){return err("assign an element or field")};
                 if !v.mutable{return err("assignment to immutable variable");}
-                self.expr(&a.right)?;self.emit(I::Movwf(v.addr));Ok(())
+                if matches!(v.layout,Layout::Bool){self.bool_value(&a.right)?;}else{self.expr(&a.right)?;}self.emit(I::Movwf(v.addr));Ok(())
             }
             Expr::Call(c)=>{
                 if !c.attrs.is_empty(){return err("call attributes unsupported");}
@@ -702,4 +784,41 @@ mod interrupt_memory_tests{
     assert_eq!((b.image[0],b.image[4]),(0x2805,0x2804));
     assert!(crate::build("#[interrupt] fn isr(){}fn main(){}",crate::TARGET,crate::CLOCK_HZ).is_err());
  }
+}
+
+#[cfg(test)]
+mod cep07a_bool_tests {
+    use crate::{build,simulator::Machine,TARGET,CLOCK_HZ};
+    fn run(source:&str)->u8{
+        let b=build(source,TARGET,CLOCK_HZ).unwrap();
+        let mut m=Machine::from_build(&b).unwrap();m.run(3000).unwrap();m.latch(8)
+    }
+    #[test] fn typed_boolean_assignment_and_while(){
+        assert_eq!(run("fn main(){let mut go:bool=true;let mut n:u8=0;while go{n=n.wrapping_add(1);go=n<3;}if !go{write_reg(PORTD,n);}loop{}}"),3);
+    }
+    #[test] fn short_circuit_preserves_side_effects(){
+        let s="fn probe()->u8{write_reg(PORTD,99);1} fn main(){write_reg(PORTD,7);let a:bool=false&&(probe()==1);let b:bool=true||(probe()==1);if !a&&b{loop{}}write_reg(PORTD,55);loop{}}";
+        assert_eq!(run(s),7);
+        let s="fn probe()->u8{write_reg(PORTD,99);1} fn main(){let a:bool=true&&(probe()==1);if a{loop{}}write_reg(PORTD,55);loop{}}";
+        assert_eq!(run(s),99);
+    }
+    #[test] fn bool_equality_and_nested_expressions(){
+        assert_eq!(run("fn main(){let a:bool=2<3;let b:bool=false;let c:bool=(a!=b)==true;if c&&(!b||a){write_reg(PORTD,42);}loop{}}"),42);
+    }
+    #[test] fn rejects_mixed_types_even_in_skipped_operand(){
+        for source in [
+            "fn main(){let a:bool=1;}",
+            "fn main(){let a:u8=true;}",
+            "fn main(){let a:bool=true;write_reg(PORTD,a);}",
+            "fn main(){let a:bool=true;a=false;}",
+            "fn main(){let mut a:bool=true;a=1;}",
+            "fn main(){let a:u8=1;if a{}}",
+            "fn main(){let a:bool=false&&1;}",
+            "fn main(){let a:bool=false&&(true==1);}",
+            "fn main(){let a:bool=true;let b:bool=a<2;}",
+        ]{assert!(build(source,TARGET,CLOCK_HZ).is_err(),"{source}");}
+    }
+    #[test] fn all_classic_profiles_compile_typed_bool(){
+        for d in crate::DEVICES{assert!(build("fn main(){let b:bool=true;if b{gpio_high();}loop{}}",d.id,CLOCK_HZ).is_ok(),"{}",d.id);}
+    }
 }
