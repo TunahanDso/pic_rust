@@ -10,6 +10,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 
 mod aggregate;
 mod iterator;
+mod slice;
 mod globals;
 mod volatile;
 mod timer0;
@@ -36,7 +37,7 @@ enum BoolExpr<'a> {
     And(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Or(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>),
     Equal(Box<BoolExpr<'a>>, Box<BoolExpr<'a>>, bool),
-    Unsafe(&'a syn::ExprUnsafe), ByteComparison(&'a Expr), Call(&'a syn::ExprCall), Method(&'a syn::ExprMethodCall),
+    SliceEmpty(&'a syn::ExprMethodCall), Unsafe(&'a syn::ExprUnsafe), ByteComparison(&'a Expr), Call(&'a syn::ExprCall), Method(&'a syn::ExprMethodCall),
 }
 #[derive(Clone)]
 struct Var { addr:u8, mutable:bool, layout:Layout, binding_id:usize }
@@ -53,13 +54,14 @@ impl Scalar {
     }
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
-enum Parameter{Value(Scalar),Reference(Scalar,bool),RecordReference(String,bool)}
+enum Parameter{Value(Scalar),Reference(Scalar,bool),RecordReference(String,bool),SliceU16}
 impl Parameter{
-    fn width(&self)->u8{match self{Self::Value(t)=>t.width(),Self::Reference(_,_)|Self::RecordReference(_,_)=>1}}
-    fn layout(&self)->Layout{match self{Self::Value(t)=>t.layout(),Self::Reference(t,m)=>Layout::ReferenceParam(*t,*m),Self::RecordReference(n,m)=>Layout::RecordReference(n.clone(),*m)}}
+    fn width(&self)->u8{match self{Self::Value(t)=>t.width(),Self::Reference(_,_)|Self::RecordReference(_,_)=>1,Self::SliceU16=>2}}
+    fn layout(&self)->Layout{match self{Self::Value(t)=>t.layout(),Self::Reference(t,m)=>Layout::ReferenceParam(*t,*m),Self::RecordReference(n,m)=>Layout::RecordReference(n.clone(),*m),Self::SliceU16=>Layout::SliceU16}}
     fn from_type(t:&Type)->Option<Self>{
         if let Type::Reference(r)=t{
             if r.lifetime.is_some(){return None}
+            if let Type::Slice(s)=&*r.elem{return if r.mutability.is_none()&&Scalar::from_type(&s.elem)==Some(Scalar::Wide(2)){Some(Self::SliceU16)}else{None}}
             if let Some(ty)=Scalar::from_type(&r.elem){return Some(Self::Reference(ty,r.mutability.is_some()))}
             if let Type::Path(p)=&*r.elem{if p.qself.is_none(){return p.path.get_ident().map(|n|Self::RecordReference(n.to_string(),r.mutability.is_some()))}}
             return None
@@ -323,14 +325,15 @@ impl Compiler{
         self.depth=0;
         let loan_base=self.call_loans.len();
         if arg_bytes<=1 {
-            if let Some(a)=args.first(){match &f.params[0].1{Parameter::Value(t)=>self.scalar_value(a,*t)?,Parameter::Reference(t,m)=>self.reference_argument(a,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(a,n,*m)?,}}
+            if let Some(a)=args.first(){match &f.params[0].1{Parameter::Value(t)=>self.scalar_value(a,*t)?,Parameter::Reference(t,m)=>self.reference_argument(a,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(a,n,*m)?,Parameter::SliceU16=>return err("slice requires multi-byte ABI"),}}
         }else{
             // Caller-owned temporaries survive nested calls while later arguments evaluate.
             let base=self.next;
             for (arg,(_,ty)) in args.iter().zip(&f.params) {
                 match ty{
+                    Parameter::SliceU16=>{let slot=self.wide_alloc(2)?;self.slice_argument(arg,slot)?;}
                     Parameter::Value(Scalar::Wide(w))=>{let slot=self.wide_alloc(*w)?;self.wide_value(arg,slot,*w)?;}
-                    other=>{match other{Parameter::Value(t)=>self.scalar_value(arg,*t)?,Parameter::Reference(t,m)=>self.reference_argument(arg,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(arg,n,*m)?,}let slot=self.alloc()?;self.emit(I::Movwf(slot));}
+                    other=>{match other{Parameter::Value(t)=>self.scalar_value(arg,*t)?,Parameter::Reference(t,m)=>self.reference_argument(arg,*t,*m)?,Parameter::RecordReference(n,m)=>self.record_argument(arg,n,*m)?,Parameter::SliceU16=>unreachable!(),}let slot=self.alloc()?;self.emit(I::Movwf(slot));}
                 }
             }
             for index in 0..arg_bytes {
@@ -379,7 +382,7 @@ impl Compiler{
         self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
             layout:flow::BindingLayout::from(&layout),mutable,parameter,line:p.line,column:p.column+1,
             bank_zero_address:addr,storage_begin:self.code.len(),lexical_end:None});
-        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,Layout::Wide(w)=>wide::wide_place(*w),Layout::Reference(_)|Layout::ReferenceParam(_,_)|Layout::RecordReference(_,_)=>PlaceType::Reference,_=>PlaceType::Aggregate};
+        let ty=match &layout{Layout::Byte=>PlaceType::U8,Layout::Bool=>PlaceType::Bool,Layout::Wide(w)=>wide::wide_place(*w),Layout::Reference(_)|Layout::ReferenceParam(_,_)|Layout::RecordReference(_,_)|Layout::SliceU16=>PlaceType::Reference,_=>PlaceType::Aggregate};
         self.observe(id,Projection::Whole,ty,AccessKind::Initialize,span);
         self.scopes.last_mut().unwrap().insert(name,Var{addr,mutable,layout,binding_id:id});
     }
@@ -481,6 +484,7 @@ impl Compiler{
             Expr::Paren(p)=>self.bool_shape(&p.expr),
             Expr::Unsafe(b)=>globals::unsafe_tail(b).map_or(false,|e|self.bool_shape(e)),
             Expr::Call(c)=>ident(&c.func).ok().and_then(|n|self.functions.get(&n)).map_or(false,|f|f.returns==Some(Scalar::Bool)),
+            Expr::MethodCall(m) if m.method=="is_empty"&&self.is_slice(&m.receiver)=>true,
             Expr::MethodCall(m) if self.method_record(m).is_some()=>self.method_signature(m).map_or(false,|(_,f)|f.returns==Some(Scalar::Bool)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>self.deref_loan(&u.expr).map_or(false,|(_,l)|l.ty==Scalar::Bool),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.bool_shape(&u.expr),
@@ -495,6 +499,7 @@ impl Compiler{
             Expr::Field(f)=>{let (v,offset,i,ty)=self.field(f)?;if ty!=Scalar::Bool{return err("expected bool field")}Ok(BoolExpr::Field(v,offset,i,e.span()))},
             Expr::Paren(p)=>self.bool_ir(&p.expr),
             Expr::Unsafe(b)=>{globals::unsafe_tail(b)?;Ok(BoolExpr::Unsafe(b))},
+            Expr::MethodCall(m) if m.method=="is_empty"&&self.is_slice(&m.receiver)=>Ok(BoolExpr::SliceEmpty(m)),
             Expr::MethodCall(m) if self.method_record(m).is_some()=>{let (_,f)=self.method_signature(m)?;if f.returns==Some(Scalar::Bool)&&f.params.len()==m.args.len()+1{Ok(BoolExpr::Method(m))}else{err("method argument count or bool return type mismatch")}},
             Expr::Call(c)=>{
                 let name=ident(&c.func)?;
@@ -532,6 +537,7 @@ impl Compiler{
             BoolExpr::Load(v,span)=>{self.observe(v.binding_id,Projection::Whole,PlaceType::Bool,AccessKind::CopyRead,*span);self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}
             BoolExpr::Field(v,offset,i,span)=>{self.observe(v.binding_id,Projection::Field(*i),PlaceType::Bool,AccessKind::CopyRead,*span);self.record_read_byte(v,*offset);Ok(())},
             BoolExpr::Unsafe(b)=>{let e=globals::unsafe_tail(b)?;self.with_unsafe(|c|c.bool_value(e))},
+            BoolExpr::SliceEmpty(m)=>self.slice_empty(m),
             BoolExpr::Call(c)=>self.user_call(c,Some(Scalar::Bool)),
             BoolExpr::Method(m)=>self.method_call(m,Some(Scalar::Bool),None),
             BoolExpr::Not(inner)=>{self.emit_bool(inner)?;self.emit(I::Literal(L::Xorlw,1));Ok(())}
@@ -627,7 +633,7 @@ impl Compiler{
                         _=>if let Some(w)=self.wide_hint(&init.expr){Layout::Wide(w)}else{self.infer_local(&init.expr)?.layout()},
                     }},
                 };
-                if matches!(layout,Layout::Reference(_)|Layout::ReferenceParam(_, _)|Layout::RecordReference(_, _)){return err("reference copying, moving or reassignment unsupported")}
+                if matches!(layout,Layout::Reference(_)|Layout::ReferenceParam(_, _)|Layout::RecordReference(_, _)|Layout::SliceU16){return err("reference copying, moving or reassignment unsupported")}
                 if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
                 let Pat::Ident(p)=p else{return err("expected simple local binding");};
                 if p.by_ref.is_some() || p.subpat.is_some() || !p.attrs.is_empty(){return err("unsupported binding");}
