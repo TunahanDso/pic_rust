@@ -42,6 +42,7 @@ impl Compiler {
                 else{err("unknown scalar binding or constant")}
             }
             Expr::Paren(p)=>self.scalar_evidence(&p.expr),
+            Expr::Cast(c) if is_u8(&c.ty)&&self.wide_hint(&c.expr).is_some()=>Ok(Some(Scalar::Byte)),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.scalar_evidence(&u.expr),
             Expr::Field(f)=>{self.field(f)?;Ok(Some(Scalar::Byte))}
             Expr::Index(i)=>{
@@ -68,6 +69,7 @@ impl Compiler {
                 Ok(Some(Scalar::Byte))
             }
             Expr::Binary(b)=>{
+                if matches!(b.op,BinOp::Eq(_)|BinOp::Ne(_)|BinOp::Lt(_)|BinOp::Le(_)|BinOp::Gt(_)|BinOp::Ge(_))&&(self.wide_hint(&b.left).is_some()||self.wide_hint(&b.right).is_some()){return Ok(Some(Scalar::Bool))}
                 let a=self.scalar_evidence(&b.left)?;
                 let c=self.scalar_evidence(&b.right)?;
                 match b.op{
