@@ -198,8 +198,7 @@ impl<'a> Builder<'a>{
         self.block(body)?;self.loops.pop();self.edge(head);self.current=exit;Ok(())
     }
 }
-fn function_flow(f:&ItemFn,catalog:&[BindingInfo],conservative:bool)->R<SourceFunctionFlow>{
-    let name=f.sig.ident.to_string();
+fn function_flow(name:String,f:&ItemFn,catalog:&[BindingInfo],conservative:bool)->R<SourceFunctionFlow>{
     let mut b=Builder::new(catalog,conservative);
     let mut initial=BTreeSet::new();
     for p in catalog.iter().filter(|p|p.parameter){
@@ -229,7 +228,12 @@ fn report_with_policy(source:&str,bindings:Vec<BindingInfo>,conservative:bool)->
         if let Item::Fn(f)=item{
             let name=f.sig.ident.to_string();
             let catalog:Vec<_>=bindings.iter().filter(|b|b.function==name).cloned().collect();
-            functions.push(function_flow(f,&catalog,conservative)?);
+            functions.push(function_flow(name,f,&catalog,conservative)?);
+        }else if let Item::Impl(i)=item{
+            for (name,f) in super::methods::lower_impl(i)?{
+                let catalog:Vec<_>=bindings.iter().filter(|b|b.function==name).cloned().collect();
+                functions.push(function_flow(name,&f.ast,&catalog,conservative)?);
+            }
         }
     }
     Ok(SourceFlowReport{bindings,functions})
