@@ -278,3 +278,40 @@ commit passed all four CI workflows, and corrected CEP-08A3 compiler
 and AVR workflows passed. CEP-08A4 and CEP-08A5 require exact-commit
 verification. Next: restricted checked references and source loan
 analysis; nested aggregates and slices remain explicit acceptance gates.
+
+
+## CEP-OWN-02A — lexical static scalar references (candidate)
+
+A simple immutable local binding can initialize a shared or mutable loan
+using &place or &mut place, optionally with an exact scalar reference
+type annotation. Supported places are existing initialized local scalars,
+flat scalar record fields, and constant indices of local scalar arrays.
+Borrowed scalar types are u8, bool, u16, u32 and target usize. A mutable
+loan requires a mutable owner. Reference values are statically resolved:
+the binding catalog records the target place, pointee type and mutability,
+and the reference address identifies the referent rather than allocating
+a separate pointer byte. Dereference reads and mutable dereference writes
+emit native access at the resolved address. The normal compiler rejects
+direct overlapping reads during mutable loans, direct overlapping writes
+or moves during either loan, and overlapping new loans when one is mutable.
+Disjoint flat fields/constant array indices may be mutably borrowed together;
+dynamic projected accesses conservatively overlap constant indices.
+
+Loans remain live until lexical scope exit, including unused loans. This is
+a conservative subset, not Rust NLL or a complete borrow checker. No copied,
+moved, reassigned or escaping reference values, reborrows, dynamic reference
+indices, explicit lifetimes, reference parameters/results, aggregate
+referents, raw pointers or references in ISR leaves. Raw SFR operations and
+external effects are not covered by this source-level alias contract.
+Source CFG inspection handles borrowing and dereference; the existing
+mandatory record move analysis rejects borrowing fields of moved records.
+Access observations distinguish borrow and dereference operations.
+
+Nine regression test definitions cover shared and exclusive loans,
+mixed-width pointees, scope release, separate fields/indices, conflict
+diagnostics, moved owners, zero-pointer-RAM/identical-HEX comparisons and
+all nine device profiles. Exact commit CI is required. No silicon claim.
+CEP-08A4 compiler and AVR CI passed; target usize and this candidate
+require independent verification. Neither frozen Gemini source is accepted
+yet. Next: validate exact CI, design reference ABI and explicit call loans,
+then expand aggregate referents and enum/match.
