@@ -280,3 +280,20 @@ and challenge docs. CEP-07D1 exact commit passed all four CI workflows;
 later commits require exact CI confirmation. Next: inspect CI failures,
 add typed multi-byte scalar/layout ABI and separately design restricted
 reference loans and safe reinitialization. Do not release before acceptance.
+
+
+## CEP-08A1 — native local wide integer engine (candidate)
+
+Added wide local layouts and native little-endian u16/u32 lowering with
+wrapping addition/subtraction, carry/borrow propagation, six unsigned
+relations, bitwise operators, zero extension/truncation and safe temporary
+allocation. Integrated into local inference, assignment, bool comparison,
+binding inspection and source CFG cast observations. Seven test definitions
+include host differential boundary vectors, native simulator execution and
+the TRS-CH-002 tick wrap subproblem. General wide function signatures,
+wide aggregate layouts, multiply/divide/shifts and global bank allocator
+remain separate gates. Do not claim full Rust numeric coverage.
+CEP-07D2/D3, CEP-07D4 and CEP-OWN-01 exact candidate commits passed all four
+CI workflows. New wide candidate requires its own exact commit CI.
+Next: inspect wide tests, extend typed wide function ABI and aggregate
+layouts, then implement checked references and enum/match support.
