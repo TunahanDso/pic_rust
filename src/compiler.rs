@@ -743,7 +743,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     // Move-aware subset must pass the structured source dataflow gate.
     // This is independent of the native instruction graph.
     if c.has_record_moves{
-        let source_report=source_flow::report(source,c.bindings.clone())?;
+        let source_report=source_flow::ownership_report(source,c.bindings.clone())?;
         for function in &source_report.functions{
             if let Some(error)=function.facts.invalid_reads.first(){
                 let binding=&source_report.bindings[error.binding];
