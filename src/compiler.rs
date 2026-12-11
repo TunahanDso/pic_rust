@@ -11,6 +11,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 mod aggregate;
 mod memory;
 mod inference;
+pub(crate) mod flow;
 use aggregate::Layout;
 use memory::MemoryLayout;
 
@@ -25,7 +26,7 @@ enum BoolExpr<'a> {
     ByteComparison(&'a Expr), Call(&'a syn::ExprCall),
 }
 #[derive(Clone)]
-struct Var { addr:u8, mutable:bool, layout:Layout }
+struct Var { addr:u8, mutable:bool, layout:Layout, binding_id:usize }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scalar { Byte, Bool }
 impl Scalar {
@@ -43,6 +44,7 @@ struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<String>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     functions:BTreeMap<String,Function>, calls:Vec<(usize,String)>, addresses:BTreeMap<String,usize>, edges:BTreeMap<String,Vec<String>>, current:String,
+    bindings:Vec<flow::BindingInfo>,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
 fn ident(e:&Expr)->R<String>{
@@ -284,8 +286,19 @@ impl Compiler{
         self.next=spill_base;self.depth=live;Ok(())
     }
     fn enter(&mut self){self.scopes.push(BTreeMap::new());}
+    fn bind(&mut self,name:String,addr:u8,mutable:bool,layout:Layout,parameter:bool,span:proc_macro2::Span){
+        let id=self.bindings.len();
+        let p=span.start();
+        self.bindings.push(flow::BindingInfo{id,function:self.current.clone(),name:name.clone(),
+            layout:flow::BindingLayout::from(&layout),mutable,parameter,line:p.line,column:p.column+1,
+            bank_zero_address:addr,storage_begin:self.code.len(),lexical_end:None});
+        self.scopes.last_mut().unwrap().insert(name,Var{addr,mutable,layout,binding_id:id});
+    }
     fn leave(&mut self){
-        let count=self.scopes.pop().unwrap().values().map(|v|v.layout.width()).sum::<u8>();
+        let scope=self.scopes.pop().unwrap();
+        let end=self.pos();
+        for v in scope.values(){self.bindings[v.binding_id].lexical_end=Some(end);}
+        let count=scope.values().map(|v|v.layout.width()).sum::<u8>();
         self.next-=count;
     }
     fn bank(&mut self,a:u16)->R<()>{self.code.extend(d::bank_select(a)?);Ok(())}
@@ -488,7 +501,7 @@ impl Compiler{
                 let n=p.ident.to_string();
                 if self.scopes.last().unwrap().contains_key(&n){return err("same-scope shadowing unsupported");}
                 let addr=if matches!(layout,Layout::Byte|Layout::Bool){if matches!(layout,Layout::Bool){self.bool_value(&init.expr)?;}else{self.expr(&init.expr)?;}let addr=self.alloc()?;self.emit(I::Movwf(addr));addr}else{self.init_aggregate(ty.ok_or("aggregate requires explicit type")?,&layout,&init.expr)?};
-                self.scopes.last_mut().unwrap().insert(n,Var{addr,mutable:p.mutability.is_some(),layout});
+                self.bind(n,addr,p.mutability.is_some(),layout,false,p.ident.span());
                 Ok(())
             }
             Stmt::Expr(e,_)=>self.statement_expr(e),
@@ -582,18 +595,30 @@ fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<Stri
 }
 pub fn compile(source:&str)->R<Vec<u16>>{compile_for(source,d::Device::default())}
 pub fn compile_for(source:&str,device:d::Device)->R<Vec<u16>>{compile_image(source,device).map(|(words,_)|words)}
-pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
+fn selected_layout(source:&str)->R<MemoryLayout>{
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
     let irq=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt"))));
-    compile_with_layout(source,device,if irq{MemoryLayout::interrupt_main()}else{MemoryLayout::default()})
+    Ok(if irq{MemoryLayout::interrupt_main()}else{MemoryLayout::default()})
+}
+pub fn compile_image(source:&str,device:d::Device)->R<(Vec<u16>,u8)>{
+    compile_with_layout(source,device,selected_layout(source)?)
+}
+pub(crate) fn compile_flow(source:&str,device:d::Device)->R<flow::FlowReport>{
+    let (_,_,report)=compile_with_report(source,device,selected_layout(source)?,true)?;
+    report.ok_or_else(||"internal flow report unavailable".into())
 }
 fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec<u16>,u8)>{
+    let (words,slots,_)=compile_with_report(source,device,memory,false)?;
+    Ok((words,slots))
+}
+fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool)->R<(Vec<u16>,u8,Option<flow::FlowReport>)>{
     if memory.leaf{return err("leaf layout is for isolated handler lowering only");}
     if memory!=MemoryLayout::default()&&device.id!="pic16f887"{return err("experimental interrupt memory layout requires PIC16F887");}
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
     if !ast.attrs.is_empty(){return err("crate attributes unsupported");}
     let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
     let mut handler:Option<Function>=None;
+    let mut interrupt_name=None;
     for item in &ast.items{
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
@@ -642,7 +667,7 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
         let leaf_memory=MemoryLayout::interrupt_leaf();
         let mut leaf=Compiler{device,code:vec![I::Goto(0),I::Nop,I::Nop,I::Nop],
             next:leaf_memory.vars_start,high:leaf_memory.vars_start,memory:leaf_memory,
-            constants:c.constants.clone(),current:"interrupt".into(),..Default::default()};
+            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),..Default::default()};
         leaf.code.extend(crate::interrupt_abi::enter());
         leaf.emit(I::Bit(B::Bcf,0x0c,1));
         leaf.block(&handler.ast.block)?;
@@ -651,10 +676,12 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
         if reset>=2048{return err("interrupt handler exceeds page zero");}
         leaf.code[0]=I::Goto(reset as u16);
         leaf.code.extend(d::startup_for(device).into_iter().skip(5));
-        c.code=leaf.code;c.timer2_isr=true;
+        interrupt_name=Some(leaf.current.clone());
+        c.code=leaf.code;c.bindings=leaf.bindings;c.timer2_isr=true;
     }
     let main=c.functions.remove("main").ok_or("missing fn main()")?;
     if !main.params.is_empty() || main.returns.is_some(){return err("main must have no arguments or return");}
+    let main_entry=c.pos();
     c.block(&main.ast.block)?;
     let halt=c.pos();c.back(halt)?;
     let funcs:Vec<_>=c.functions.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
@@ -663,7 +690,7 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
         let multi=f.params.len()>1;
         for (index,(p,ty)) in f.params.into_iter().enumerate(){
             if multi{c.emit(I::Byte(O::Movf,c.memory.scratch(index as u8)?,Dest::W));}
-            let addr=c.alloc()?;c.scopes.last_mut().unwrap().insert(p,Var{addr,mutable:false,layout:ty.layout()});c.emit(I::Movwf(addr));
+            let addr=c.alloc()?;c.emit(I::Movwf(addr));c.bind(p,addr,false,ty.layout(),true,f.ast.sig.inputs[index].span());
         }
         let stmts=&f.ast.block.stmts;
         if let Some(ty)=f.returns {
@@ -692,9 +719,15 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
             I::Nop,I::Nop,I::Nop,I::Nop,I::Return]);
     }
     if c.timer2_isr&&c.code.len()>2048{return err("interrupt firmware currently limited to 2048 program words");}
+    let report=if inspect{
+        let mut entries:Vec<_>=c.addresses.iter().map(|(name,pc)|(name.clone(),*pc)).collect();
+        entries.push(("main".into(),main_entry));
+        if let Some(name)=interrupt_name{entries.push((name,4));}
+        Some(flow::report(&c.code,c.bindings,entries,if c.timer2_isr{Some(4)}else{None}))
+    }else{None};
     let code=relocate_pages(c.code,device.flash_words)?;
     let words=code.into_iter().map(|i|i.encode().map_err(str::to_owned)).collect::<R<Vec<_>>>()?;
-    Ok((words,c.high-c.memory.vars_start))
+    Ok((words,c.high-c.memory.vars_start,report))
 }
 // Keep the original compact page-zero layout when possible. For large images,
 // every branch has its PCLATH bits set before it executes. A skip+branch pair
