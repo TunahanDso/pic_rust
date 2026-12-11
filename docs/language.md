@@ -248,3 +248,33 @@ Linux job failed during toolchain setup. The corrected aggregate code and
 new arithmetic package require fresh successful CI. Both frozen Gemini
 fixtures remain unchanged. Next gates: verify exact commit tests, implement
 target usize/index rules and checked references, then enum/match and ISR.
+
+
+## CEP-08A5 — target usize and checked indexing (candidate)
+
+Classic PIC16 target usize is defined as a distinct unsigned 16-bit type
+(two little-endian bytes), not an alias of u16. It participates in local
+storage, fields, arrays, function arguments/results, explicit integer
+casts, wrapping arithmetic, comparisons, bitwise operations, division
+and remainder. Plain usize addition/subtraction use checked overflow
+with the existing nonreturning fault policy. Local arrays and constant
+byte tables support len() returning usize. Array/table indices accept
+unsuffixed or usize integer literals and runtime usize expressions.
+The full runtime index is checked before narrowing to the existing
+byte-dispatch backend; nonzero high byte enters the fault loop, and
+the ordinary element-count check still applies. Legacy u8 indexing
+remains an explicit compatibility extension, not standard Rust.
+Other wide integer indices require an explicit usize cast. No pointer
+ABI, isize, slices, nested aggregates, general method resolution or
+global layout compatibility claim yet.
+
+Seven test definitions cover ring index arithmetic, array length,
+LUT indexing, high-byte alias prevention, type identity and ABI,
+checked overflow, record/array fields and all nine classic profiles.
+The target usize width is an engineering choice for this toolchain,
+not a Rust-standard PIC target specification. The two Gemini sources
+remain frozen and unsupported as complete programs. CEP-08A2 exact
+commit passed all four CI workflows, and corrected CEP-08A3 compiler
+and AVR workflows passed. CEP-08A4 and CEP-08A5 require exact-commit
+verification. Next: restricted checked references and source loan
+analysis; nested aggregates and slices remain explicit acceptance gates.
