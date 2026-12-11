@@ -3,6 +3,7 @@
 //! This is an inspection layer, not a source MIR or a borrow checker.
 use super::{I,B,O,L,Dest,Layout};
 use std::collections::BTreeSet;
+use super::place::PlaceAccess;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum BindingLayout { U8, Bool, ByteArray(u8), ByteRecord(Vec<String>) }
@@ -45,6 +46,7 @@ pub struct BasicBlock{
 pub struct FlowReport{
     pub symbolic_instruction_count:usize,
     pub bindings:Vec<BindingInfo>,
+    pub accesses:Vec<PlaceAccess>,
     pub blocks:Vec<BasicBlock>,
     pub function_entries:Vec<(String,usize)>,
     pub interrupt_entry:Option<usize>,
@@ -73,7 +75,7 @@ fn edges(i:I,pc:usize,n:usize)->Vec<Edge>{
     }
     out
 }
-pub(super) fn report(code:&[I],bindings:Vec<BindingInfo>,mut function_entries:Vec<(String,usize)>,interrupt_entry:Option<usize>)->FlowReport{
+pub(super) fn report(code:&[I],bindings:Vec<BindingInfo>,mut function_entries:Vec<(String,usize)>,interrupt_entry:Option<usize>,accesses:Vec<PlaceAccess>)->FlowReport{
     let n=code.len();
     let mut leaders=BTreeSet::new();
     if n>0{leaders.insert(0);}
@@ -93,7 +95,7 @@ pub(super) fn report(code:&[I],bindings:Vec<BindingInfo>,mut function_entries:Ve
         BasicBlock{start,end_exclusive:end,successors:edges(last,end-1,n),dynamic_exit:dynamic_pc(last)}
     }).collect();
     function_entries.sort_by_key(|(_,pc)|*pc);
-    FlowReport{symbolic_instruction_count:n,bindings,blocks,function_entries,interrupt_entry,reset_entry:0}
+    FlowReport{symbolic_instruction_count:n,bindings,accesses,blocks,function_entries,interrupt_entry,reset_entry:0}
 }
 
 #[cfg(test)]
@@ -101,14 +103,14 @@ mod tests{
     use super::*;
     #[test]fn skip_edges_and_call_continuation(){
         let code=[I::Bit(B::Btfsc,3,2),I::Goto(4),I::Call(5),I::Goto(4),I::Goto(4),I::Return];
-        let r=report(&code,vec![],vec![("helper".into(),5)],None);
+        let r=report(&code,vec![],vec![("helper".into(),5)],None,vec![]);
         let b=|pc|r.blocks.iter().find(|b|b.start==pc).unwrap();
         assert_eq!(b(0).successors,vec![Edge{kind:EdgeKind::SkipNotTaken,target:1},Edge{kind:EdgeKind::SkipTaken,target:2}]);
         assert_eq!(b(2).successors,vec![Edge{kind:EdgeKind::Call,target:5},Edge{kind:EdgeKind::CallContinuation,target:3}]);
         assert!(b(5).successors.is_empty());
     }
     #[test]fn dynamic_pc_does_not_claim_fallthrough(){
-        let r=report(&[I::Movwf(2),I::Nop,I::Return],vec![],vec![],None);
+        let r=report(&[I::Movwf(2),I::Nop,I::Return],vec![],vec![],None,vec![]);
         assert!(r.blocks[0].dynamic_exit);
         assert!(r.blocks[0].successors.is_empty());
         assert_eq!(r.blocks[1].start,1);
