@@ -514,3 +514,36 @@ interrupt test. Both original challenges remain unchanged. Earlier
 reference candidates remain subject to queued CI; do not claim verification
 until the exact workflows succeed. Next: validate CI, extend enum-valued
 record fields and aggregate reference parameters before method lowering.
+
+
+## CEP-08B2 — enum-valued record fields (candidate)
+
+Record fields may now be a supported scalar or a previously collected
+nominal Copy enum. Enum declarations are collected before record layouts,
+independent of source order. Mixed records use packed declaration-order
+offsets with each enum's one/two byte representation; the 64-byte
+aggregate limit and actual bank-zero budget continue to apply.
+A Controller { mode: Mode, last_tick: u16 } with three variants
+Idle/RampUp(u8)/Hold(u8) occupies four data bytes, excluding temporaries.
+
+Enum-valued fields support constructor initialization, typed or inferred
+field Copy into a local, nominal assignment, and direct match scrutinees.
+Assignment stages its RHS before writing the field; match snapshots the
+scrutinee once. Scalar projection APIs reject enum fields rather than
+misreading their tags as u8. Enum field accesses observe the same source
+field ordinal used by borrow checking. Whole records remain non-Copy:
+existing mandatory source-flow move checking now includes EnumRecord.
+Inspection exposes recursive field metadata while preserving the previous
+ByteRecord/ScalarRecord representations for existing programs.
+
+Eight regression test definitions cover forward declarations, typed
+layout metadata, copy and assignment, snapshot behavior, move rejection,
+disjoint scalar loans, nominal/immutable errors, all classic profiles,
+and a combined controller tick-wrap and full ramp/hold transition test.
+The combined test uses a local Controller and synthetic ticks, not ISR
+or the frozen original. Aggregate reference parameters, impl methods,
+early returns, general u8 checked +/- operators, nested aggregates,
+raw pointers and Timer0 interrupt runtime remain separate work.
+CEP-OWN-02A, CEP-OWN-02B and CEP-08B1 exact prior commits passed all
+four CI workflows. This candidate requires its own CI. Neither frozen
+Gemini acceptance program has been compiled or executed in full.
