@@ -92,7 +92,9 @@ impl Compiler{
         self.check_loan(&p,mutable)?;
         self.observe_raw(p.binding,p.projection.clone(),PlaceType::Aggregate,if mutable{AccessKind::BorrowMut}else{AccessKind::BorrowShared},e.span());
         self.call_loans.push(CallLoan{place:p,mutable});
-        self.byte(v.addr as u16)
+        // Unit records have no addressable fields; the private receiver
+        // uses a non-dereferenced sentinel, with owner identity in loans.
+        self.byte(if v.layout.width()==0{0}else{v.addr as u16})
     }
     pub(super) fn deref_loan(&self,e:&Expr)->R<(Var,Loan)>{
         if let Expr::Paren(p)=e{return self.deref_loan(&p.expr)}
