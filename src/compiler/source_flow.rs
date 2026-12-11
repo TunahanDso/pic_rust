@@ -157,6 +157,12 @@ impl<'a> Builder<'a>{
     }
     fn statement(&mut self,e:&Expr)->R<()>{
         match e{
+            Expr::Return(r)=>{
+                if let Some(v)=&r.expr{self.value(v)?;}
+                self.scope_end(0);
+                // Function exit has no successor. Later syntax stays in an unreachable block.
+                self.current=self.fresh();Ok(())
+            }
             Expr::Assign(a)=>{
                 self.value(&a.right)?;
                 match &*a.left{
@@ -208,7 +214,7 @@ fn function_flow(name:String,f:&ItemFn,catalog:&[BindingInfo],conservative:bool)
     let returns=!matches!(&f.sig.output,syn::ReturnType::Default);
     for (i,s) in f.block.stmts.iter().enumerate(){
         if returns&&i+1==f.block.stmts.len(){
-            if let Stmt::Expr(e,None)=s{b.value(e)?;}else{return Err("source flow: missing tail value".into())}
+            match s{Stmt::Expr(Expr::Return(_),_)=>b.stmt(s)?,Stmt::Expr(e,None)=>b.value(e)?,_=>return Err("source flow: missing tail value".into())}
         }else{b.stmt(s)?;}
     }
     b.scope_end(0);
