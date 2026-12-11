@@ -20,10 +20,19 @@ jobs:
           mkdir -p benchmark-output /tmp/xc8
           curl --fail --location --retry 2 --connect-timeout 30 --max-time 600 'https://ww1.microchip.com/downloads/aemDocuments/documents/DEV/ProductDocuments/SoftwareTools/xc8-v4.00-full-install-linux-x64.tar.xz' -o /tmp/xc8.tar.xz
           sha256sum /tmp/xc8.tar.xz | tee benchmark-output/xc8-download-sha256.txt
+          echo "a24104a8f1fa3dcd2e18d8e42c08485a6c26d5789960ed8bcc7e6bdc2c6b46c6  /tmp/xc8.tar.xz" | sha256sum -c -
           tar -xJf /tmp/xc8.tar.xz -C /tmp/xc8
           XC8="$(find /tmp/xc8 -name xc8-cc -print -quit)"
           test -n "$XC8"
           dirname "$XC8" >> "$GITHUB_PATH"
+      - name: Fetch PIC16Fxxx device support pack 1.9.176
+        run: |
+          mkdir -p /tmp/pic16dfp
+          curl --fail --location --retry 2 "https://packs.download.microchip.com/Microchip.PIC16Fxxx_DFP.1.9.176.atpack" -o /tmp/pic16dfp.atpack
+          sha256sum /tmp/pic16dfp.atpack | tee benchmark-output/dfp-sha256.txt
+          unzip -q /tmp/pic16dfp.atpack -d /tmp/pic16dfp
+          test -d /tmp/pic16dfp/xc8
+          echo "DFP=/tmp/pic16dfp/xc8" >> "$GITHUB_ENV"
       - name: Compile unchanged C at every optimization level
         run: |
           xc8-cc --version | tee benchmark-output/xc8-version.txt
@@ -35,8 +44,8 @@ jobs:
               set -o pipefail
               cd "benchmark-output/$opt"
               cp ../controller.c .
-              xc8-cc -mcpu=16F887 "-$opt" -Wl,-Map=controller.map -Wa,-a -o controller.elf controller.c 2>&1 | tee build.log || exit 1
-              xc8-cc -mcpu=16F887 "-$opt" -S -o controller.s controller.c 2>&1 | tee assembly.log || exit 1
+              xc8-cc -mcpu=16F887 -mdfp="$DFP" "-$opt" -Wl,-Map=controller.map -Wa,-a -o controller.elf controller.c 2>&1 | tee build.log || exit 1
+              xc8-cc -mcpu=16F887 -mdfp="$DFP" "-$opt" -S -o controller.s controller.c 2>&1 | tee assembly.log || exit 1
               test -s controller.hex
             ) || failed=1
           done
