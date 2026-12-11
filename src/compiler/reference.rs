@@ -8,6 +8,8 @@ pub(super) struct Loan{
     pub ty:Scalar,
     pub mutable:bool,
 }
+#[derive(Clone,Debug)]
+pub(super) struct CallLoan{pub place:place::Place,pub mutable:bool}
 pub(super) fn place_type(ty:Scalar)->PlaceType{
     match ty{Scalar::Byte=>PlaceType::U8,Scalar::Bool=>PlaceType::Bool,Scalar::Wide(w)=>wide::wide_place(w)}
 }
@@ -36,6 +38,7 @@ impl Compiler{
             }
             Expr::Field(f)=>{
                 let (v,offset,i,ty)=self.field(f)?;
+                if matches!(v.layout,Layout::RecordReference(_, _)){return err("reborrow of record reference field unsupported")}
                 Ok((v,offset,Projection::Field(i),ty))
             }
             Expr::Index(i)=>{
@@ -74,8 +77,21 @@ impl Compiler{
         let p=place::Place{binding:v.binding_id,projection};
         self.check_loan(&p,mutable)?;
         self.observe_raw(p.binding,p.projection.clone(),place_type(ty),if mutable{AccessKind::BorrowMut}else{AccessKind::BorrowShared},e.span());
-        self.call_loans.push(Loan{place:p,ty,mutable});
+        self.call_loans.push(CallLoan{place:p,mutable});
         self.byte(u16::from(v.addr)+u16::from(offset))
+    }
+    pub(super) fn record_argument(&mut self,e:&Expr,expected:&str,mutable:bool)->R<()>{
+        let Expr::Reference(r)=e else{return err("record argument requires explicit borrow")};
+        if !r.attrs.is_empty()||r.mutability.is_some()!=mutable{return err("record argument mutability mismatch")}
+        let v=self.var(&ident(&r.expr)?)?;
+        let Layout::Record(name,_)=&v.layout else{return err("record argument requires a local record owner")};
+        if name!=expected{return err("nominal record reference type mismatch")}
+        if mutable&&!v.mutable{return err("cannot mutably borrow an immutable binding")}
+        let p=place::Place{binding:v.binding_id,projection:Projection::Whole};
+        self.check_loan(&p,mutable)?;
+        self.observe_raw(p.binding,p.projection.clone(),PlaceType::Aggregate,if mutable{AccessKind::BorrowMut}else{AccessKind::BorrowShared},e.span());
+        self.call_loans.push(CallLoan{place:p,mutable});
+        self.byte(v.addr as u16)
     }
     pub(super) fn deref_loan(&self,e:&Expr)->R<(Var,Loan)>{
         if let Expr::Paren(p)=e{return self.deref_loan(&p.expr)}
@@ -85,7 +101,7 @@ impl Compiler{
     }
     // Dynamic references are compiler-produced bank-zero GPR addresses.
     // Reload FSR for each byte; no FSR value is live across expression/calls.
-    fn select_indirect(&mut self,slot:u8,offset:u8){
+    pub(super) fn select_indirect(&mut self,slot:u8,offset:u8){
         self.emit(I::Bit(B::Bcf,d::STATUS,7));
         self.emit(I::Byte(O::Movf,slot,Dest::W));
         if offset!=0{self.emit(I::Literal(L::Addlw,offset));}
