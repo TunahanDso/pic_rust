@@ -44,11 +44,12 @@ impl Compiler{
     }
     pub(super) fn wide_hint(&self,e:&Expr)->Option<u8>{
         match e{
-            Expr::Path(_)=>match self.var(&ident(e).ok()?).ok()?.layout{Layout::Wide(w)=>Some(w),_=>None},
+            Expr::Path(_)=>match self.type_var(&ident(e).ok()?).ok()?.layout{Layout::Wide(w)=>Some(w),_=>None},
             Expr::Lit(l)=>match &l.lit{Lit::Int(n)=>match n.suffix(){"u16"=>Some(2),"u32"=>Some(4),"usize"=>Some(USIZE),_=>None},_=>None},
             Expr::Field(f)=>match self.field(f).ok()?.3{Scalar::Wide(w)=>Some(w),_=>None},
             Expr::Index(i)=>match self.var(&ident(&i.expr).ok()?).ok()?.layout{Layout::WideArray(_,w)=>Some(w),_=>None},
             Expr::Paren(p)=>self.wide_hint(&p.expr),
+            Expr::Unsafe(b)=>self.wide_hint(globals::unsafe_tail(b).ok()?),
             Expr::Call(c)=>{let f=self.functions.get(&ident(&c.func).ok()?)?;match f.returns{Some(Scalar::Wide(w))=>Some(w),_=>None}},
             Expr::Cast(c)=>width_of_type(&c.ty),
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>match self.deref_loan(&u.expr).ok()?.1.ty{Scalar::Wide(w)=>Some(w),_=>None},
@@ -92,6 +93,7 @@ impl Compiler{
             Expr::Field(f)=>{let (v,offset,i,ty)=self.field(f)?;if ty!=Scalar::Wide(w){return err("wide field type mismatch")}self.observe(v.binding_id,Projection::Field(i),wide_place(w),AccessKind::CopyRead,e.span());self.record_load(&v,offset,to,bytes(w));Ok(())},
             Expr::Index(i)=>{let v=self.var(&ident(&i.expr)?)?;if !matches!(v.layout,Layout::WideArray(_,width) if width==w){return err("wide array element type mismatch")}self.wide_array_access(v,&i.index,to,false)},
             Expr::Paren(p)=>self.wide_value(&p.expr,to,w),
+            Expr::Unsafe(b)=>{let e=globals::unsafe_tail(b)?;self.with_unsafe(|c|c.wide_value(e,to,w))},
             Expr::Call(c)=>self.user_call_into(c,Some(Scalar::Wide(w)),Some(to)),
             Expr::Cast(c)=>{
                 if width_of_type(&c.ty)!=Some(w){return err("wide cast target mismatch")}
