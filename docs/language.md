@@ -812,3 +812,35 @@ Windows CRLF test correction passed all four workflows at 62cb8c9.
 Shared Slice ABI RustPIC CI passed at b5061ea. Recursive reduction
 and trait candidate require exact-commit CI results. Both frozen source
 files remain unchanged.
+
+
+## CEP-08E5B — singleton borrowed dyn devirtualization (candidate)
+
+Private &dyn Trait / &mut dyn Trait parameters are supported only for
+a declared local trait with exactly one validated nominal implementor
+in the complete module. The descriptor is one bank-zero pointer byte.
+Explicit borrows of the concrete owner and nonescaping reborrows of
+matching dyn parameters are checked for nominal identity, mutability
+and overlap. Method lookup is confined to the declared trait contract;
+a concrete-only method or direct field access through dyn is rejected.
+The compiler emits a direct CALL to the validated implementation,
+with the same receiver pointer ABI. No vtable or dynamic runtime
+selection is created. Zero or multiple implementors, trait-object
+storage/returns, additional bounds and general dynamic dispatch are
+unsupported. Four private function parameters are now admitted when
+one is a dyn reference, subject to the unchanged scratch-byte budget.
+
+Six candidate regressions cover direct native CALL encoding, the
+verbatim frozen Filter trait and impl with its original dyn method-call
+statement, shared/mutable forwarding, four-argument calls, ambiguity,
+mutability and alias checks, and classic targets. The complete original
+process function is not yet supported: zero-sized unit structs,
+core::fmt::Write and formatting still remain.
+
+Verified baseline: CEP-08E3 shared slices passed all four workflows
+at b5061ea. CEP-08E4 recursive reduction passed all four workflows
+at cfe5571, including the direct-call original checksum regression
+with all 256 runtime u8 depths and maximum simulated hardware return
+stack depth one. This is a structural reduction, not arbitrary
+recursive call support. CEP-08E5A and CEP-08E5B need their own
+exact-commit CI confirmation. Both frozen fixtures remain unchanged.
