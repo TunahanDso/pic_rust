@@ -23,7 +23,8 @@ impl Compiler{
             Expr::Cast(c)=>width_of_type(&c.ty),
             Expr::Unary(u)=>self.wide_hint(&u.expr),
             Expr::MethodCall(m)=>self.wide_hint(&m.receiver),
-            Expr::Binary(b) if matches!(b.op,BinOp::BitAnd(_)|BinOp::BitOr(_)|BinOp::BitXor(_))=>self.wide_hint(&b.left).or_else(||self.wide_hint(&b.right)),
+            Expr::Binary(b) if matches!(b.op,BinOp::BitAnd(_)|BinOp::BitOr(_)|BinOp::BitXor(_)|BinOp::Div(_)|BinOp::Rem(_))=>self.wide_hint(&b.left).or_else(||self.wide_hint(&b.right)),
+            Expr::Binary(b) if matches!(b.op,BinOp::Shl(_)|BinOp::Shr(_))=>self.wide_hint(&b.left),
             _=>None,
         }
     }
@@ -79,14 +80,28 @@ impl Compiler{
             }
             Expr::MethodCall(m)=>{
                 if m.args.len()!=1||m.turbofish.is_some()||!m.attrs.is_empty(){return err("expected one wide wrapping argument")}
-                let add=match m.method.to_string().as_str(){"wrapping_add"=>true,"wrapping_sub"=>false,_=>return err("unsupported wide integer method")};
+                let method=m.method.to_string();
+                if !matches!(method.as_str(),"wrapping_add"|"wrapping_sub"|"wrapping_mul"){return err("unsupported wide integer method")}
                 if self.wide_hint(&m.receiver)!=Some(w){return err("wide wrapping receiver requires known type")}
                 let saved=self.next;let a=self.wide_alloc(w)?;let b=self.wide_alloc(w)?;
                 self.wide_value(&m.receiver,a,w)?;self.wide_value(&m.args[0],b,w)?;
-                self.wide_arithmetic(a,b,to,w,add)?;
+                if method=="wrapping_mul"{self.wide_multiply(a,b,to,w)?;}else{self.wide_arithmetic(a,b,to,w,method=="wrapping_add")?;}
                 self.next=saved;Ok(())
             }
             Expr::Binary(b)=>{
+                if matches!(b.op,BinOp::Shl(_)|BinOp::Shr(_)){
+                    let n=number(&b.right)?;
+                    if n>=u16::from(w)*8{return err("wide shift count out of range")}
+                    self.wide_value(&b.left,to,w)?;
+                    for _ in 0..n{self.wide_shift(to,w,matches!(b.op,BinOp::Shl(_)),true);}
+                    return Ok(())
+                }
+                if matches!(b.op,BinOp::Div(_)|BinOp::Rem(_)){
+                    let saved=self.next;let a=self.wide_alloc(w)?;let rhs=self.wide_alloc(w)?;
+                    self.wide_value(&b.left,a,w)?;self.wide_value(&b.right,rhs,w)?;
+                    self.wide_divide(a,rhs,to,w,matches!(b.op,BinOp::Rem(_)))?;
+                    self.next=saved;return Ok(())
+                }
                 let op=match b.op{BinOp::BitAnd(_)=>O::Andwf,BinOp::BitOr(_)=>O::Iorwf,BinOp::BitXor(_)=>O::Xorwf,_=>return err("use wide wrapping_add/wrapping_sub or bitwise operations")};
                 let saved=self.next;let a=self.wide_alloc(w)?;let rhs=self.wide_alloc(w)?;
                 self.wide_value(&b.left,a,w)?;self.wide_value(&b.right,rhs,w)?;
@@ -95,6 +110,56 @@ impl Compiler{
             }
             _=>err("unsupported wide expression"),
         }
+    }
+    // Rotate a little-endian vector through carry; clearing C makes the
+    // operation a logical shift. Division feeds numerator carry into rem.
+    fn wide_shift(&mut self,base:u8,w:u8,left:bool,clear:bool){
+        if clear{self.emit(I::Bit(B::Bcf,d::STATUS,0));}
+        if left{
+            for i in 0..w{self.emit(I::Byte(O::Rlf,base+i,Dest::F));}
+        }else{
+            for i in (0..w).rev(){self.emit(I::Byte(O::Rrf,base+i,Dest::F));}
+        }
+    }
+    // Exactly width*8 iterations, independent of operand magnitude.
+    fn wide_multiply(&mut self,a:u8,b:u8,to:u8,w:u8)->R<()>{
+        let saved=self.next;let count=self.alloc()?;
+        for i in 0..w{self.emit(I::Clrf(to+i));}
+        self.byte(u16::from(w)*8)?;self.emit(I::Movwf(count));
+        let head=self.pos();
+        self.emit(I::Bit(B::Btfss,b,0));let skip=self.jump();
+        self.wide_arithmetic(to,a,to,w,true)?;
+        self.patch(skip,self.pos())?;
+        self.wide_shift(a,w,true,true);self.wide_shift(b,w,false,true);
+        self.emit(I::Byte(O::Decfsz,count,Dest::F));self.back(head)?;
+        self.next=saved;Ok(())
+    }
+    // Restoring binary division. The dividend becomes the quotient.
+    // Keep the remainder's extra top bit separately before subtracting.
+    // Zero divisor enters the established non-returning fault loop.
+    fn wide_divide(&mut self,a:u8,b:u8,to:u8,w:u8,remainder:bool)->R<()>{
+        let saved=self.next;let rem=self.wide_alloc(w)?;let diff=self.wide_alloc(w)?;
+        let count=self.alloc()?;let overflow=self.alloc()?;
+        self.emit(I::Clrw);
+        for i in 0..w{self.emit(I::Byte(O::Iorwf,b+i,Dest::W));}
+        self.emit(I::Bit(B::Btfss,d::STATUS,2));let nonzero=self.jump();
+        self.back(self.pos())?;self.patch(nonzero,self.pos())?;
+        for i in 0..w{self.emit(I::Clrf(rem+i));}
+        self.byte(u16::from(w)*8)?;self.emit(I::Movwf(count));
+        let head=self.pos();
+        self.wide_shift(a,w,true,true);self.wide_shift(rem,w,true,false);
+        self.emit(I::Clrf(overflow));
+        self.emit(I::Bit(B::Btfsc,d::STATUS,0));self.emit(I::Bit(B::Bsf,overflow,0));
+        self.wide_arithmetic(rem,b,diff,w,false)?;
+        // Accept subtraction if the extended remainder was >= divisor.
+        self.emit(I::Bit(B::Btfsc,overflow,0));let force=self.jump();
+        self.emit(I::Bit(B::Btfss,d::STATUS,0));let skip=self.jump();
+        self.patch(force,self.pos())?;
+        self.wide_copy(diff,rem,w);self.emit(I::Bit(B::Bsf,a,0));
+        self.patch(skip,self.pos())?;
+        self.emit(I::Byte(O::Decfsz,count,Dest::F));self.back(head)?;
+        self.wide_copy(if remainder{rem}else{a},to,w);
+        self.next=saved;Ok(())
     }
     // C is carry for addition, NOT borrow for subtraction. Save previous C
     // before the next ALU operation. MOVF/INCF/DECF change Z but not C.
