@@ -36,7 +36,7 @@ struct Var { addr:u8, mutable:bool, layout:Layout, binding_id:usize }
 enum Scalar { Byte, Bool, Wide(u8) }
 impl Scalar {
     fn layout(self)->Layout { match self { Self::Byte=>Layout::Byte, Self::Bool=>Layout::Bool, Self::Wide(w)=>Layout::Wide(w) } }
-    fn width(self)->u8{match self{Self::Wide(w)=>w,_=>1}}
+    fn width(self)->u8{match self{Self::Wide(w)=>wide::bytes(w),_=>1}}
     fn from_type(t:&Type)->Option<Self>{
         if is_u8(t){Some(Self::Byte)}
         else if let Some(w)=wide::width_of_type(t){Some(Self::Wide(w))}
@@ -298,7 +298,7 @@ impl Compiler{
         // conditional lowering intervene between the save and reload.
         if let (Some(w),Some(to))=(wide_return,destination){
             // Capture all return bytes before restoring caller scratch.
-            for i in 0..w{
+            for i in 0..wide::bytes(w){
                 self.emit(I::Byte(O::Movf,self.memory.scratch(i)?,Dest::W));self.emit(I::Movwf(to+i));
             }
             for i in 0..live{
@@ -355,10 +355,10 @@ impl Compiler{
         let name=ident(&index.expr)?;
         if let Ok(v)=self.var(&name){return self.array_access(v,&index.index,None)}
         let table=self.tables.get(&name).cloned().ok_or("expected a constant byte table")?;
-        if let Ok(i)=number(&index.index){
+        if let Ok(i)=wide::index_literal(&index.index){
             return self.byte(*table.get(i as usize).ok_or("constant table index out of bounds")? as u16);
         }
-        self.expr(&index.index)?;
+        self.index_byte(&index.index)?;
         let slot=self.alloc()?;
         self.emit(I::Movwf(slot));
         let mut exits=Vec::new();
@@ -759,7 +759,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             let Stmt::Expr(e,None)=last else{return err("scalar function must end in a tail expression");};
             if let Scalar::Wide(w)=ty{
                 let saved=c.next;let result=c.wide_alloc(w)?;c.wide_value(e,result,w)?;
-                for i in 0..w{c.emit(I::Byte(O::Movf,result+i,Dest::W));c.emit(I::Movwf(c.memory.scratch(i)?));}
+                for i in 0..wide::bytes(w){c.emit(I::Byte(O::Movf,result+i,Dest::W));c.emit(I::Movwf(c.memory.scratch(i)?));}
                 c.next=saved;
             }else{c.scalar_value(e,ty)?;}
         }else{for s in stmts{c.stmt(s)?;}}
