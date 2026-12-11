@@ -16,6 +16,8 @@ impl Compiler{
         match e{
             Expr::Path(_)=>match self.var(&ident(e).ok()?).ok()?.layout{Layout::Wide(w)=>Some(w),_=>None},
             Expr::Lit(l)=>match &l.lit{Lit::Int(n)=>match n.suffix(){"u16"=>Some(2),"u32"=>Some(4),_=>None},_=>None},
+            Expr::Field(f)=>match self.field(f).ok()?.3{Scalar::Wide(w)=>Some(w),_=>None},
+            Expr::Index(i)=>match self.var(&ident(&i.expr).ok()?).ok()?.layout{Layout::WideArray(_,w)=>Some(w),_=>None},
             Expr::Paren(p)=>self.wide_hint(&p.expr),
             Expr::Call(c)=>{let f=self.functions.get(&ident(&c.func).ok()?)?;match f.returns{Some(Scalar::Wide(w))=>Some(w),_=>None}},
             Expr::Cast(c)=>width_of_type(&c.ty),
@@ -28,7 +30,7 @@ impl Compiler{
     pub(super) fn wide_alloc(&mut self,w:u8)->R<u8>{
         let base=self.next;for _ in 0..w{self.alloc()?;}Ok(base)
     }
-    fn wide_copy(&mut self,from:u8,to:u8,w:u8){
+    pub(super) fn wide_copy(&mut self,from:u8,to:u8,w:u8){
         for i in 0..w{self.emit(I::Byte(O::Movf,from+i,Dest::W));self.emit(I::Movwf(to+i));}
     }
     fn wide_literal(&mut self,n:u32,to:u8,w:u8)->R<()>{
@@ -52,6 +54,8 @@ impl Compiler{
                 self.observe(v.binding_id,Projection::Whole,wide_place(w),AccessKind::CopyRead,e.span());
                 self.wide_copy(v.addr,to,w);Ok(())
             }
+            Expr::Field(f)=>{let (v,offset,i,ty)=self.field(f)?;if ty!=Scalar::Wide(w){return err("wide field type mismatch")}self.observe(v.binding_id,Projection::Field(i),wide_place(w),AccessKind::CopyRead,e.span());self.wide_copy(v.addr+offset,to,w);Ok(())},
+            Expr::Index(i)=>{let v=self.var(&ident(&i.expr)?)?;if !matches!(v.layout,Layout::WideArray(_,width) if width==w){return err("wide array element type mismatch")}self.wide_array_access(v,&i.index,to,false)},
             Expr::Paren(p)=>self.wide_value(&p.expr,to,w),
             Expr::Call(c)=>self.user_call_into(c,Some(Scalar::Wide(w)),Some(to)),
             Expr::Cast(c)=>{
