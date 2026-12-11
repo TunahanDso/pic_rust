@@ -59,6 +59,7 @@ impl Compiler {
                 let f=self.functions.get(&name).ok_or_else(||format!("unknown scalar function {name}"))?;
                 f.returns.map(Some).ok_or_else(||"unit-valued call cannot initialize a scalar".into())
             }
+            Expr::MethodCall(m) if self.method_record(m).is_some()=>self.method_signature(m)?.1.returns.map(Some).ok_or_else(||"unit-valued method cannot initialize scalar".into()),
             Expr::MethodCall(m)=>{
                 if !matches!(m.method.to_string().as_str(),"wrapping_add"|"wrapping_sub")||m.args.len()!=1{
                     return err("unsupported method in scalar inference")
