@@ -53,7 +53,7 @@ fn wide_types_and_rejections(){
         "fn main(){let a=1u16;a=2;}",
         "fn main(){let a=1u16;let b=a==true;}",
         "fn main(){let a=1u16;let b=a+1;}",
-        "fn f(a:u16){} fn main(){}",
+        "fn f(a:u16){} fn main(){f(true);}",
     ]{assert!(build(s,TARGET,CLOCK_HZ).is_err(),"{s}");}
 }
 #[test]
@@ -62,4 +62,56 @@ fn all_classic_targets_compile_wide(){
         let s="fn main(){let a=65535u16;let b=a.wrapping_add(1);if b==0{gpio_high();}loop{}}";
         assert!(build(s,d.id,CLOCK_HZ).is_ok(),"{}",d.id);
     }
+}
+
+
+#[test]
+fn wide_parameter_and_return_boundaries(){
+    let src="fn add(a:u16,b:u16)->u16{a.wrapping_add(b)} fn main(){let v=add(65535,2);if v==1{write_reg(PORTD,42);}loop{}}";
+    assert_eq!(run(src),42);
+    let src="fn sub(a:u32,b:u32)->u32{a.wrapping_sub(b)} fn main(){let v=sub(0,1);if v==4294967295u32{write_reg(PORTD,42);}loop{}}";
+    assert_eq!(run(src),42);
+}
+#[test]
+fn mixed_arguments_and_wide_nested_calls(){
+    let src="fn identity(a:u32)->u32{a} fn choose(flag:bool,a:u16,b:u32)->u32{let mut r=b;if flag{r=a as u32;}r} fn main(){let n=choose(true,257,identity(0x12345678u32));if n==257{write_reg(PORTD,42);}loop{}}";
+    assert_eq!(run(src),42);
+}
+#[test]
+fn wide_return_preserves_live_narrow_expression_scratch(){
+    let src="fn wide(a:u16)->u16{a.wrapping_add(1)} fn main(){let v=40u8.wrapping_add(wide(257) as u8);write_reg(PORTD,v);loop{}}";
+    assert_eq!(run(src),42);
+}
+#[test]
+fn wide_call_return_used_in_comparison_and_bool_return(){
+    let src="fn inc(a:u16)->u16{a.wrapping_add(1)} fn elapsed(a:u16,b:u16)->bool{a.wrapping_sub(b)>=10} fn main(){let ready=elapsed(inc(3),65530);if ready{write_reg(PORTD,70);}loop{}}";
+    assert_eq!(run(src),70);
+}
+#[test]
+fn three_wide_arguments_and_zero_argument_return(){
+    let src="fn seed()->u32{0x12345678u32} fn select(a:u32,b:u32,c:u32)->u32{let mut n=a;if b==2{n=c;}n} fn main(){let v=select(1,2,seed());if v==0x12345678u32{write_reg(PORTD,42);}loop{}}";
+    assert_eq!(run(src),42);
+}
+#[test]
+fn wide_abi_rejects_mismatches_and_recursion(){
+    for src in [
+        "fn f(a:u16)->u16{a} fn main(){let n=f(1u32);}",
+        "fn f()->u32{1u16} fn main(){}",
+        "fn f()->u32{1} fn main(){let n:u16=f();}",
+        "fn f(a:u16)->u16{f(a)} fn main(){}",
+        "fn main()->u16{1}",
+        "fn f(a:u16)->u16{a} fn main(){f(1);}",
+    ]{assert!(build(src,TARGET,CLOCK_HZ).is_err(),"{src}");}
+}
+#[test]
+fn wide_function_abi_all_classic_targets(){
+    for d in DEVICES{
+        let s="fn f(a:u16)->u16{a.wrapping_add(1)} fn main(){let b=f(65535);if b==0{gpio_high();}loop{}}";
+        assert!(build(s,d.id,CLOCK_HZ).is_ok(),"{}",d.id);
+    }
+}
+#[test]
+fn wide_function_signatures_in_outline(){
+    let symbols=rustpic::semantic_symbols("fn f(a:u16,b:u32)->u32{b} fn main(){}");
+    assert_eq!(symbols[0].signature,"fn f(a: u16, b: u32) -> u32");
 }
