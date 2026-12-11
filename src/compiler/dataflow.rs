@@ -3,13 +3,13 @@
 use std::collections::{BTreeSet,VecDeque};
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub(crate) enum Op{Read(usize),Initialize(usize),Move(usize),StorageDead(usize)}
+pub enum Op{Read(usize),Initialize(usize),Move(usize),StorageDead(usize)}
 #[derive(Clone,Debug)]
-pub(crate) struct Block{pub ops:Vec<Op>,pub successors:Vec<usize>}
+pub struct Block{pub ops:Vec<Op>,pub successors:Vec<usize>}
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub(crate) struct ReadError{pub block:usize,pub operation:usize,pub binding:usize}
+pub struct ReadError{pub block:usize,pub operation:usize,pub binding:usize}
 #[derive(Clone,Debug)]
-pub(crate) struct Facts{
+pub struct Facts{
     pub initialized_in:Vec<Option<BTreeSet<usize>>>,
     pub initialized_out:Vec<Option<BTreeSet<usize>>>,
     pub live_in:Vec<BTreeSet<usize>>,
