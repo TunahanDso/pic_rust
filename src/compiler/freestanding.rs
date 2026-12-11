@@ -2,7 +2,7 @@
 use super::*;
 pub(super) fn crate_mode(ast:&syn::File)->R<bool>{
     if ast.attrs.is_empty(){return Ok(false)}
-    if ast.attrs.len()==2&&["no_std","no_main"].iter().all(|n|ast.attrs.iter().any(|a|a.path().is_ident(n)&&matches!(a.meta,syn::Meta::Path(_))&&matches!(a.style,syn::AttrStyle::Inner(_)))){
+    if ast.attrs.len()==2&&["no_std","no_main"].iter().all(|n|ast.attrs.iter().any(|a|a.path().is_ident(*n)&&matches!(a.meta,syn::Meta::Path(_))&&matches!(a.style,syn::AttrStyle::Inner(_)))){
         return Ok(true)
     }
     err("expected exactly #![no_std] and #![no_main]")
