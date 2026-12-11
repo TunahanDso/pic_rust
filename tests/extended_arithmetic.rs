@@ -69,3 +69,29 @@ fn all_classic_profiles_compile_extended_arithmetic(){
         assert!(build(s,d.id,CLOCK_HZ).is_ok(),"{}",d.id);
     }
 }
+
+
+#[test]
+fn unit_increment_matches_host_at_every_byte_boundary(){
+    for a in [0u32,1,254,255,256,65534,65535,65536,0xffffff,0x1234ffff,u32::MAX]{
+        let s=format!("fn main(){{let a={a}u32;let r=a.wrapping_add(1);if r=={}u32&&a=={a}u32{{write_reg(PORTD,42);}}loop{{}}}}",a.wrapping_add(1));
+        assert_eq!(run(&s),42,"u32 {a}");
+    }
+    for a in [0u16,254,255,256,65534,65535]{
+        let s=format!("fn main(){{let mut a={a}u16;a=a.wrapping_add(1u16);if a=={}u16{{write_reg(PORTD,42);}}loop{{}}}}",a.wrapping_add(1));
+        assert_eq!(run(&s),42,"u16 {a}");
+    }
+    for a in [0u16,255,65535]{
+        let s=format!("fn main(){{let a={a}usize;let r=a.wrapping_add(1usize);if r=={}usize{{write_reg(PORTD,42);}}loop{{}}}}",a.wrapping_add(1));
+        assert_eq!(run(&s),42,"usize {a}");
+    }
+}
+#[test]
+fn unit_increment_reduces_frame_pressure_without_relaxing_types(){
+    let fast=build("fn main(){let a=65535u16;let b=a.wrapping_add(1);loop{}}",TARGET,CLOCK_HZ).unwrap();
+    let general=build("fn main(){let a=65535u16;let b=a.wrapping_add(2);loop{}}",TARGET,CLOCK_HZ).unwrap();
+    assert_eq!(fast.bank_zero_slots,4);
+    assert!(fast.bank_zero_slots<general.bank_zero_slots);
+    assert!(fast.words<general.words);
+    assert!(build("fn main(){let a=1u16;let b=a.wrapping_add(1u32);}",TARGET,CLOCK_HZ).is_err());
+}
