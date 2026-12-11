@@ -48,6 +48,7 @@ impl Compiler {
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>self.scalar_evidence(&u.expr),
             Expr::Field(f)=>Ok(Some(self.field(f)?.3)),
             Expr::Index(i)=>{
+                if self.is_slice(&i.expr){return Ok(Some(Scalar::Wide(2)))}
                 if let Expr::Field(f)=&*i.expr{return Ok(Some(self.record_array(f)?.4))}
                 let name=ident(&i.expr)?;
                 if let Ok(v)=self.var(&name){
@@ -63,6 +64,7 @@ impl Compiler {
                 let f=self.functions.get(&name).ok_or_else(||format!("unknown scalar function {name}"))?;
                 f.returns.map(Some).ok_or_else(||"unit-valued call cannot initialize a scalar".into())
             }
+            Expr::MethodCall(m) if m.method=="is_empty"&&self.is_slice(&m.receiver)=>Ok(Some(Scalar::Bool)),
             Expr::MethodCall(m) if self.method_record(m).is_some()=>self.method_signature(m)?.1.returns.map(Some).ok_or_else(||"unit-valued method cannot initialize scalar".into()),
             Expr::MethodCall(m)=>{
                 if !matches!(m.method.to_string().as_str(),"wrapping_add"|"wrapping_sub")||m.args.len()!=1{
