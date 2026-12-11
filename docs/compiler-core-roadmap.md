@@ -709,3 +709,42 @@ CEP-08D2A require their own CI confirmation. Next: interrupt-shared
 storage with explicit initialization, Timer0 vector handling, context
 preservation and atomic snapshot policy; no claim of complete challenge
 execution or physical silicon verification yet.
+
+
+## CEP-08D2B — opt-in Timer0 runtime and atomic shared counter (candidate)
+
+PIC16F887 now has a separate candidate #[interrupt(timer0)] leaf mode.
+It is mutually exclusive with Timer2. The vector at 0x0004 saves W,
+STATUS and PCLATH using the existing interrupt ABI, tests and clears T0IF,
+executes the leaf body, and restores context with RETFIE. The existing
+foreground/leaf disjoint RAM and hardware return-stack budgets remain.
+The reset path initializes scalar statics before foreground execution;
+the ISR observes the same static storage addresses. Timer0 shared mutable
+statics are restricted to u16, with writes and direct reads confined to
+unsafe blocks in the handler. Foreground must use the explicit compiler
+intrinsic atomic_read_u16(NAME). It saves the previous GIE state in a
+private temporary, masks interrupts, reads both bytes, and restores GIE
+only if it was originally enabled. It is not a general Rust atomic API.
+Immutable statics remain readable. Volatile calls in interrupt firmware
+are still rejected, not silently made atomic.
+
+enable_timer0_interrupt() selects the internal instruction clock, assigns
+the prescaler to WDT (Timer0 counts without prescaling), clears TMR0/T0IF,
+enables T0IE/GIE and disables other interrupt sources via INTCON. The
+handler uses the same restricted leaf budget and cannot call functions
+or use source loops; the compiler reserves Timer0 control register writes
+in foreground. No external clock, configurable prescaler, interrupt
+nesting, multi-source dispatch or complete hardware concurrency model.
+Timer0 simulation now arbitrates T0IE/T0IF/GIE at instruction boundaries,
+without modelling entry latency; pending flags can coalesce if service
+is delayed. This is not a guaranteed lossless elapsed-time clock.
+
+Six regression definitions cover actual simulated overflow, 16-bit wrap,
+startup initialization, GIE preservation, low-byte rollover, source metadata,
+exclusive handlers and rejection of non-atomic foreground accesses.
+These are candidate tests pending exact-commit CI. CEP-08D1 passed all four
+workflows; CEP-08D2A compiler/AVR/Linux passed. Both frozen Gemini fixtures
+remain unchanged. Next: verify these tests, support explicit freestanding
+entry attributes and interrupt-safe restricted volatile MMIO, then evaluate
+original-source versus corrected hardware runtime separately. No full
+challenge or silicon execution claimed.
