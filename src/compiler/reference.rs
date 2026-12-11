@@ -33,6 +33,7 @@ impl Compiler{
             Expr::Paren(p)=>self.loan_place(&p.expr),
             Expr::Path(_)=>{
                 let v=self.var(&ident(e)?)?;
+                if self.is_global(&v){return err("references to static storage unsupported")}
                 let ty=match v.layout{Layout::Byte=>Scalar::Byte,Layout::Bool=>Scalar::Bool,Layout::Wide(w)=>Scalar::Wide(w),_=>return err("borrow requires a scalar place")};
                 Ok((v,0,Projection::Whole,ty))
             }
