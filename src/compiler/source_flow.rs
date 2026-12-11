@@ -71,6 +71,7 @@ impl<'a> Builder<'a>{
         }
     }
     fn read_path(&mut self,e:&Expr)->R<()>{
+        if let Expr::Path(p)=e{if super::enumeration::variant_path(&p.path).is_some(){return Ok(())}}
         let name=ident(e)?;
         if let Some(id)=self.find(&name){self.op(Op::Read(id));}
         // Nonlocals have already been validated by native lowering (constants).
@@ -83,6 +84,7 @@ impl<'a> Builder<'a>{
             Expr::Paren(p)=>self.value(&p.expr),
             Expr::Cast(c)=>self.value(&c.expr),
             Expr::Reference(r)=>self.value(&r.expr),
+            Expr::Match(m)=>self.match_flow(m,false),
             Expr::Unary(u)=>self.value(&u.expr),
             Expr::Binary(b) if matches!(b.op,BinOp::And(_)|BinOp::Or(_))=>{
                 let yes=self.fresh();let no=self.fresh();let join=self.fresh();
@@ -97,6 +99,7 @@ impl<'a> Builder<'a>{
             Expr::Struct(s)=>{for f in &s.fields{self.value(&f.expr)?;}Ok(())},
             Expr::MethodCall(m)=>{self.value(&m.receiver)?;for a in &m.args{self.value(a)?;}Ok(())},
             Expr::Call(c)=>{
+                if let Expr::Path(p)=&*c.func{if super::enumeration::variant_path(&p.path).is_some(){for a in &c.args{self.value(a)?;}return Ok(())}}
                 let name=ident(&c.func)?;
                 match name.as_str(){
                     "read_reg"=>Ok(()),
@@ -128,6 +131,30 @@ impl<'a> Builder<'a>{
             _=>{self.value(e)?;self.edge(yes);self.edge(no);Ok(())}
         }
     }
+    fn match_flow(&mut self,m:&syn::ExprMatch,unit:bool)->R<()>{
+        self.value(&m.expr)?;
+        let join=self.fresh();
+        for a in &m.arms{
+            let hit=self.fresh();let miss=self.fresh();
+            self.edge(hit);self.edge(miss);self.current=hit;
+            self.scopes.push(BTreeMap::new());
+            // The native pass validates patterns; one binding is possible per arm.
+            fn payload(p:&Pat)->Option<&syn::Ident>{match p{Pat::TupleStruct(t)=>match t.elems.first(){Some(Pat::Ident(i))=>Some(&i.ident),_=>None},Pat::Or(o)=>o.cases.first().and_then(payload),_=>None}}
+            if let Some(name)=payload(&a.pat){
+                let pos=name.span().start();let n=name.to_string();
+                let id=self.catalog.iter().find(|b|b.name==n&&b.line==pos.line&&b.column==pos.column+1).ok_or("source flow: missing pattern binding")?.id;
+                self.op(Op::Initialize(id));self.scopes.last_mut().unwrap().insert(n,id);
+            }
+            if let Some((_,g))=&a.guard{
+                let yes=self.fresh();let no=self.fresh();self.condition(g,yes,no)?;
+                self.current=no;self.scope_end(self.scopes.len()-1);self.edge(miss);self.current=yes;
+            }
+            if unit{self.statement(&a.body)?;}else{self.value(&a.body)?;}
+            self.scope_end(self.scopes.len()-1);self.scopes.pop();self.edge(join);self.current=miss;
+        }
+        // Exhaustiveness was checked by native lowering; no unmatched join.
+        self.current=join;Ok(())
+    }
     fn statement(&mut self,e:&Expr)->R<()>{
         match e{
             Expr::Assign(a)=>{
@@ -142,6 +169,7 @@ impl<'a> Builder<'a>{
                     }
                 }
             }
+            Expr::Match(m)=>self.match_flow(m,true),
             Expr::Block(b)=>self.block(&b.block),
             Expr::If(i)=>{
                 let yes=self.fresh();let no=self.fresh();let join=self.fresh();
