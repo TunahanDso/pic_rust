@@ -677,3 +677,35 @@ The candidate is not accepted until exact-commit CI passes. Both frozen
 Gemini programs remain untouched. Next: establish explicit shared-memory
 and interrupt initialization rules, then add restricted volatile MMIO
 and Timer0 runtime with separate tests for torn reads and atomic access.
+
+
+## CEP-08D2A — restricted volatile MMIO and static addresses (candidate)
+
+Explicit private core::ptr imports of read_volatile/write_volatile are
+recognized. Numeric pointer constants and direct numeric casts are restricted
+to known PIC16F887 byte SFR addresses (including STATUS and INTCON);
+the pointer type and mutability must match. A volatile access emits actual
+bank selection and native file register operations; writes to STATUS are
+rejected because they would violate the bank invariants. These are explicit
+unsafe hardware accesses, not automatic peripheral configuration.
+
+Direct address casts of matching scalar statics are recognized only as
+non-escaping operands of volatile calls. They support integer pointees
+and native little-endian reads/writes, including u16 and u32. Static
+reference address syntax is resolved at compile time; no general Rust
+raw pointer values, pointer arithmetic, arbitrary RAM addresses, aliases
+of pointer constants, pointer return or local storage are supported.
+All accesses require an explicit unsafe block and matching imports;
+immutable pointers cannot be used for writes.
+
+This candidate is limited to non-interrupt firmware. Volatile does not
+imply atomicity, and interrupt-shared storage is not enabled by this patch.
+Seven regression definitions cover banked SFR operations, wide static
+round trips, direct casts, import validation and invalid pointer forms.
+The original two Gemini fixtures remain unchanged. CEP-08C1 passed
+all four CI checks; CEP-08C2 RustPIC/Linux/Windows passed, including
+the verbatim original controller method regression. CEP-08D1 and
+CEP-08D2A require their own CI confirmation. Next: interrupt-shared
+storage with explicit initialization, Timer0 vector handling, context
+preservation and atomic snapshot policy; no claim of complete challenge
+execution or physical silicon verification yet.
