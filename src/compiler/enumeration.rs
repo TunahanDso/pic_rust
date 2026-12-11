@@ -88,7 +88,7 @@ impl Compiler{
                 let (v,offset,index,ty)=self.record_field(f)?;
                 if ty!=FieldType::Enum(def.clone()){return err("nominal enum field type mismatch")}
                 self.observe(v.binding_id,Projection::Field(index),PlaceType::Aggregate,AccessKind::CopyRead,e.span());
-                for i in 0..def.width(){self.emit(I::Byte(O::Movf,v.addr+offset+i,Dest::W));self.emit(I::Movwf(to+i));}Ok(())
+                self.record_load(&v,offset,to,def.width());Ok(())
             }
             Expr::Path(p) if p.qself.is_none()&&p.attrs.is_empty()=>{
                 if let Some(name)=p.path.get_ident(){
