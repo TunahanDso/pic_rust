@@ -59,7 +59,7 @@ impl<'a> Builder<'a>{
                 let pos=p.ident.span().start();let name=p.ident.to_string();
                 let id=self.catalog.iter().find(|b|!b.parameter&&b.name==name&&b.line==pos.line&&b.column==pos.column+1)
                     .ok_or("source flow: binding identity mismatch")?.id;
-                let record_move=self.catalog.iter().any(|b|b.id==id&&matches!(&b.layout,super::flow::BindingLayout::ByteRecord(_, _)|super::flow::BindingLayout::ScalarRecord(_, _)|super::flow::BindingLayout::EnumRecord(_, _)));
+                let record_move=self.catalog.iter().any(|b|b.id==id&&matches!(&b.layout,super::flow::BindingLayout::ByteRecord(_, _)|super::flow::BindingLayout::ScalarRecord(_, _)|super::flow::BindingLayout::EnumRecord(_, _)|super::flow::BindingLayout::AggregateRecord(_, _)));
                 if record_move&&matches!(&*init.expr,Expr::Path(_)){
                     let from=self.find(&ident(&init.expr)?).ok_or("source flow: missing record move source")?;
                     self.op(Op::Move(from));
@@ -94,7 +94,7 @@ impl<'a> Builder<'a>{
             }
             Expr::Binary(b)=>{self.value(&b.left)?;self.value(&b.right)},
             Expr::Field(f)=>self.read_path(&f.base),
-            Expr::Index(i)=>{self.value(&i.index)?;self.read_path(&i.expr)},
+            Expr::Index(i)=>{self.value(&i.index)?;self.value(&i.expr)},
             Expr::Array(a)=>{for e in &a.elems{self.value(e)?;}Ok(())},
             Expr::Repeat(a)=>self.value(&a.expr),
             Expr::Struct(s)=>{for f in &s.fields{self.value(&f.expr)?;}Ok(())},
@@ -170,7 +170,7 @@ impl<'a> Builder<'a>{
                 self.value(&a.right)?;
                 match &*a.left{
                     Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>self.value(&u.expr),
-                    Expr::Index(i)=>{self.value(&i.index)?;self.read_path(&i.expr)},
+                    Expr::Index(i)=>{self.value(&i.index)?;self.value(&i.expr)},
                     Expr::Field(f)=>self.read_path(&f.base),
                     _=>{
                         let id=self.find(&ident(&a.left)?).ok_or("source flow: missing assignment target")?;
