@@ -56,8 +56,14 @@ impl Compiler{
         if let Some(value)=store{c.emit(I::Byte(O::Movf,value,Dest::W));c.emit(I::Movwf(addr));}
         else{c.emit(I::Byte(O::Movf,addr,Dest::W));}
     };
-    if let Ok(i)=number(index){if i>=u16::from(len){return err("array index out of bounds")}access(self,i as u8);return Ok(())}
+    let kind=if store.is_some(){AccessKind::Write}else{AccessKind::CopyRead};
+    if let Ok(i)=number(index){
+        if i>=u16::from(len){return err("array index out of bounds")}
+        self.observe(var.binding_id,Projection::ConstantIndex(i as u8),PlaceType::U8,kind,index.span());
+        access(self,i as u8);return Ok(())
+    }
     self.expr(index)?;
+    self.observe(var.binding_id,Projection::DynamicIndex,PlaceType::U8,kind,index.span());
     let slot=self.alloc()?;self.emit(I::Movwf(slot));
     let mut exits=Vec::new();
     for i in 0..len{
