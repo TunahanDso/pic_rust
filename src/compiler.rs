@@ -9,6 +9,7 @@ fn located(message:String,span:proc_macro2::Span)->String{
 }
 
 mod aggregate;
+mod enumeration;
 mod reference;
 mod wide;
 mod memory;
@@ -70,6 +71,7 @@ struct Compiler {
     has_record_moves:bool,
     loan_error:Option<String>,
     call_loans:Vec<reference::Loan>,
+    enums:BTreeMap<String,enumeration::EnumDef>,
 }
 fn err<T>(s:&str)->R<T>{Err(s.into())}
 fn ident(e:&Expr)->R<String>{
@@ -405,6 +407,7 @@ impl Compiler{
         match e {
             Expr::Field(e)=>{let (v,offset,i,ty)=self.field(e)?;if ty!=Scalar::Byte{return err("expected u8 record field")}self.observe(v.binding_id,Projection::Field(i),PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr+offset,Dest::W));Ok(())}
             Expr::Index(index)=>self.lookup_table(index),
+            Expr::Match(m)=>self.enum_match(m,enumeration::MatchResult::Byte),
             Expr::Cast(c)=>self.wide_cast_byte(c),
             Expr::Lit(_)=>self.byte(number(e)?),
             Expr::Path(_)=>{let name=ident(e)?;if let Ok(v)=self.var(&name){if !matches!(v.layout,Layout::Byte){return err("select a byte element or field");}self.observe(v.binding_id,Projection::Whole,PlaceType::U8,AccessKind::CopyRead,e.span());self.emit(I::Byte(O::Movf,v.addr,Dest::W));Ok(())}else if let Some(&n)=self.constants.get(&name){self.byte(n as u16)}else{Err(format!("unknown variable {name}"))}}
@@ -570,11 +573,11 @@ impl Compiler{
                 }
                 let layout=match ty{
                     Some(ty)=>self.local_layout(ty)?,
-                    None=>match &*init.expr{
+                    None=>if let Some(def)=self.enum_hint(&init.expr){Layout::Enum(def)}else{match &*init.expr{
                         Expr::Struct(s)=>{let name=s.path.get_ident().ok_or("expected named record initializer")?.to_string();let fields=self.records.get(&name).ok_or("unknown record type")?;Layout::Record(name,fields.clone())}
                         Expr::Path(_)=>{let name=ident(&init.expr)?;match self.var(&name){Ok(v)=>v.layout,Err(_)=>self.infer_local(&init.expr)?.layout()}}
                         _=>if let Some(w)=self.wide_hint(&init.expr){Layout::Wide(w)}else{self.infer_local(&init.expr)?.layout()},
-                    },
+                    }},
                 };
                 if matches!(layout,Layout::Reference(_)|Layout::ReferenceParam(_, _)){return err("reference copying, moving or reassignment unsupported")}
                 if self.memory.leaf&&!matches!(layout,Layout::Byte){return err("ISR leaf supports byte locals only");}
@@ -605,6 +608,13 @@ impl Compiler{
                     self.observe(v.binding_id,Projection::Field(i),kind,AccessKind::Write,e.span());return Ok(())}
                 let v=self.var(&ident(&a.left)?)?;
                 if !v.mutable{return err("assignment to immutable variable");}
+                if let Layout::Enum(def)=&v.layout{
+                    let saved=self.next;let tmp=self.next;for _ in 0..def.width(){self.alloc()?;}
+                    self.enum_value(&a.right,def,tmp)?;
+                    self.observe(v.binding_id,Projection::Whole,PlaceType::Aggregate,AccessKind::Write,a.left.span());
+                    for i in 0..def.width(){self.emit(I::Byte(O::Movf,tmp+i,Dest::W));self.emit(I::Movwf(v.addr+i));}
+                    self.next=saved;return Ok(())
+                }
                 if let Layout::Wide(w)=v.layout{return self.wide_assign(&v,&a.right,w)}
                 if !matches!(v.layout,Layout::Byte|Layout::Bool){return err("assign an element or field")};
                 let ty=if matches!(v.layout,Layout::Bool){self.bool_value(&a.right)?;PlaceType::Bool}else{self.expr(&a.right)?;PlaceType::U8};self.observe(v.binding_id,Projection::Whole,ty,AccessKind::Write,a.left.span());self.emit(I::Movwf(v.addr));Ok(())
@@ -631,6 +641,7 @@ impl Compiler{
                     _=>self.user_call(c,None),
                 }
             }
+            Expr::Match(m)=>self.enum_match(m,enumeration::MatchResult::Unit),
             Expr::If(i)=>{
                 if !i.attrs.is_empty(){return err("if attributes unsupported");}
                 let no=self.condition(&i.cond)?;self.block(&i.then_branch)?;
@@ -712,6 +723,11 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
     let mut handler:Option<Function>=None;
     let mut interrupt_name=None;
     for item in &ast.items{
+        if let Item::Enum(e)=item{
+            let def=enumeration::declaration(e)?;
+            if c.records.contains_key(&def.name)||c.enums.insert(def.name.clone(),def).is_some(){return err("duplicate nominal type")}
+            continue
+        }
         if let Item::Struct(st)=item{
             if !st.attrs.is_empty()||!matches!(st.vis,syn::Visibility::Inherited)||!st.generics.params.is_empty()||st.generics.where_clause.is_some(){return err("expected a private non-generic record")}
             let syn::Fields::Named(fields)=&st.fields else{return err("expected named byte fields")};
@@ -719,7 +735,7 @@ fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:
             let mut names=Vec::new();
             for field in &fields.named{let n=field.ident.as_ref().unwrap().to_string();let ty=Scalar::from_type(&field.ty).ok_or("expected scalar record field")?;if !field.attrs.is_empty()||!matches!(field.vis,syn::Visibility::Inherited)||names.iter().any(|(name,_)|name==&n){return err("expected distinct private scalar fields")}names.push((n,ty));}
             if names.iter().map(|(_,t)|usize::from(t.width())).sum::<usize>()>64{return err("record exceeds 64 byte layout budget")}
-            if c.records.insert(st.ident.to_string(),names).is_some(){return err("duplicate record type")}continue;
+            if c.enums.contains_key(&st.ident.to_string())||c.records.insert(st.ident.to_string(),names).is_some(){return err("duplicate record type")}continue;
         }
         if let Item::Const(k)=item{
             if !k.attrs.is_empty()||!matches!(k.vis,syn::Visibility::Inherited)||!k.generics.params.is_empty(){return err("only private literal u8 constants supported");}
