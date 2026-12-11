@@ -122,3 +122,27 @@ checks intrinsic arguments, function signatures, mutability and resources.
 Five regression test definitions cover simulator behavior, inferred call and
 aggregate-member results, explicit/inferred HEX equivalence, negative type
 cases and the nine classic device profiles. Exact-commit CI is required.
+
+
+## CEP-OWN-01 — local whole-record ownership (candidate)
+
+Private named records of u8 fields support inferred literal initialization
+and direct whole-binding moves into a new local. Nominal record names
+must match; records are non-Copy. Byte arrays with equal length support
+whole-binding Copy. Scalars retain Copy behavior. An aggregate transfer
+emits native byte loads/stores to the destination frame; there is no heap,
+reference or runtime ownership flag. A mandatory source CFG definite-
+initialization check runs for programs containing record moves and
+rejects reachable use-after-move, double moves and reads/writes of fields
+of a moved record. The ownership graph considers both literal condition
+branches conservatively. Diagnostic location is the binding declaration
+plus source block/operation, not yet the precise use site.
+
+Supported: direct local initializers, lexical nested scopes, existing
+conditionals and loops. Unsupported: aggregate reassignment/reinitialization,
+partial moves, destructuring, Copy derive for records, references, escaping
+values, general Drop, borrow checking, and full Rust dead-code or lifetime
+semantics. This restricted check is not a proof of whole-language memory
+safety, especially for raw register access or interrupt effects. Five new
+ownership test definitions include native simulator expectations and
+negative compiler cases; exact-commit CI and silicon remain pending.
