@@ -872,3 +872,39 @@ workflows. No frozen source is changed. Next: validate the exact
 core::fmt::Write sink contract, lower supported literal formatting
 and byte iteration, and separately verify TXREG writes versus actual
 configured UART transmission. No physical hardware claim.
+
+
+## CEP-08E6B — specialized literal formatting and Write sink (candidate)
+
+The exact core::fmt::Write import and a structurally verified unit
+record implementation of write_str are admitted. The implementation
+must iterate the supplied string's bytes in order, write each byte
+to TXREG (0x19) with the qualified volatile intrinsic and return
+Ok(()). Alpha-renamed string/byte/record identifiers are accepted;
+arbitrary Write bodies, direct write_str calls, string values and
+general Result/Iterator support are not implemented. The proof permits
+eliminating the sink call and emitting the same volatile byte writes.
+The source implementation is not replaced by an unvalidated stub.
+
+let _ = writeln!(sink, literal, ...) accepts UTF-8 literal fragments,
+escaped braces, decimal {} for established u16 and {:#010X} for
+established u32 (lowercase 0x prefix plus eight uppercase digits).
+Up to four scalar arguments are evaluated once, in order, before
+output. The receiver must be a mutable owner or mutable record
+reference with the validated sink contract. Decimal lowering uses
+bounded repeated subtraction of powers of ten; hex lowering extracts
+nibbles; newline is LF. No dynamic formatting, heap allocation or
+general core::fmt implementation. The sink result is discarded only
+in this explicitly supported wildcard statement form.
+
+Five candidate regressions cover host-format differential boundaries,
+UTF-8/escaped braces, verbatim original Write/writeln fragments,
+argument evaluation and negative cases. They observe actual MOVWF
+TXREG instructions with the UART disabled, not transmitted frames.
+The source does not configure or pace UART writes, so no complete
+serial transmission is promised. Unit-record/MMIO candidate
+e747853 passed RustPIC CI and AVR, remaining checks ongoing at
+the time of this entry. The complete frozen TRS-CH-001 source
+still requires end-to-end acceptance and frame-budget validation.
+Neither fixture is changed. Physical silicon verification remains
+outstanding.
