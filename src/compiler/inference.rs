@@ -12,6 +12,10 @@ fn unify(a:Option<Scalar>,b:Option<Scalar>)->R<Option<Scalar>>{
 }
 
 impl Compiler {
+    pub(super) fn array_repeat_type(&self,e:&Expr)->R<Scalar>{
+        if let Some(w)=self.wide_hint(e){return Ok(Scalar::Wide(w))}
+        self.infer_local(e)
+    }
     pub(super) fn infer_local(&self,e:&Expr)->R<Scalar>{
         self.scalar_evidence(e)?.ok_or_else(||located(
             "cannot infer supported scalar type: annotate the binding or use a u8 suffix".into(),e.span()))
@@ -57,7 +61,7 @@ impl Compiler {
                 Ok(Some(Scalar::Byte))
             }
             Expr::Call(c)=>{
-                let name=ident(&c.func)?;
+                let name=volatile::call_name(&c.func)?;
                 if name=="atomic_read_u16"{return Ok(Some(Scalar::Wide(2)))}
                 if name=="read_volatile"{return self.volatile_type(c).map(Some)}
                 if name=="read_reg"||crate::hal::known(&name)&&crate::hal::value(&name){return Ok(Some(Scalar::Byte))}
