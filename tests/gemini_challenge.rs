@@ -57,9 +57,38 @@ impl Controller{
     }
 }
 #[test]
-fn controller_frozen_source_currently_unsupported(){
+fn controller_frozen_source_compiles_and_reset_is_idle(){
     assert!(syn::parse_file(CONTROLLER).is_ok());
-    assert!(rustpic::build(CONTROLLER,rustpic::TARGET,rustpic::CLOCK_HZ).is_err());
+    let b=rustpic::build(CONTROLLER,rustpic::TARGET,rustpic::CLOCK_HZ).unwrap();
+    assert_eq!(b.image[4],0x00fd);
+    assert!(b.image.contains(&0x0009));
+    let mut m=rustpic::simulator::Machine::from_build(&b).unwrap();
+    m.run(3000).unwrap();
+    // The exact source never configures Timer0 or sets GIE/T0IE.
+    assert_eq!(m.latch(0x86),0);
+    assert_eq!(m.latch(6),0);
+    assert_eq!(m.memory(11)&0xa0,0);
+    assert!(!m.interrupt_active());
+}
+#[test]
+fn freestanding_entry_rejects_invalid_signatures(){
+    for body in [
+        "#[no_mangle] pub extern \"C\" fn main()->!{loop{break;}}",
+        "#[no_mangle] pub extern \"C\" fn main(){}",
+        "fn main(){loop{}}",
+        "#[no_mangle] pub extern \"C\" fn main()->!{loop{}} #[no_mangle] pub extern \"C\" fn isr(){}",
+        "#[no_mangle] pub extern \"C\" fn main()->!{loop{}} #[no_mangle] pub unsafe extern \"C\" fn isr(x:u8){}",
+    ]{
+        let s=format!("#![no_std] #![no_main] {body}");
+        assert!(rustpic::build(&s,rustpic::TARGET,rustpic::CLOCK_HZ).is_err(),"{s}");
+    }
+}
+#[test]
+fn freestanding_rejects_unsafe_interrupt_control_writes(){
+    let s=CONTROLLER.replace("intcon & !0x04","0xff");
+    assert!(rustpic::build(&s,rustpic::TARGET,rustpic::CLOCK_HZ).is_err());
+    let s=CONTROLLER.replace("let intcon =","let mut intcon =");
+    assert!(rustpic::build(&s,rustpic::TARGET,rustpic::CLOCK_HZ).is_err());
 }
 #[test]
 fn controller_oracle_ramp_hold_wrap(){
