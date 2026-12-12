@@ -178,3 +178,28 @@ No physical hardware test. Neither frozen Rust fixture nor the two
 historical C benchmark sources changed. Future interval work:
 mutable-place dataflow and invalidation, wider integers, and
 bounds elimination using independently proven ranges.
+
+
+## CEP-09F/G — immediate arithmetic and proven shared table entry
+
+CEP-09F full RustPIC CI 49024228804 passed with CH002 328 words,
+CH001 1277 words; independent expression/firmware models implement
+ADDLW and SUBLW. CEP-09G uses stable immutable guard intervals
+or byte AND masks to prove the full source index is within the
+constant table. Normal typed index evaluation is unchanged.
+An all-proven table has a four-word dispatch header instead of
+eight; mixed callers share one RETLW vector and unproven callers
+enter through the checked header. Wide/truncated indices and
+insufficient masks are conservatively checked. No fixture-specific
+rules, no removal of checks from unproven access sites.
+Full CI 49025463900 at 82ea200 passed: CH002 324 words, 23
+foreground slots, 44519 original-fixture cycles, 14/14 transitions;
+CH001 1277 words, 69 slots, 99248 cycles, 25/25 lines.
+Three new LUT regression tests pass, including 512 exhaustive
+byte inputs in masked and mixed access cases. Additional guard
+and nonzero high-byte tests added at edfa5f0; confirmation pending
+at this entry. Matched XC8 workflow now triggers on compiler and
+target backend edits (53b0135), common benchmark 49025621693
+pending. Historical XC8 Os 304 words; gap 20 words.
+Grok source archives remain evidence only, not optimization
+targets or acceptance criteria. No physical hardware validation.
