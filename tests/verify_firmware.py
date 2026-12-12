@@ -139,6 +139,19 @@ class CPU:
             self.w=x&255; return
         if x & 0x3f00 == 0x3a00:
             self.w ^= x&255; self.flag(4,self.w==0); return
+        if x & 0x3e00 in (0x3c00,0x3e00):
+            k=x&255; old=self.w
+            if x&0x3e00==0x3c00: # SUBLW: literal minus W
+                result=k-old
+                self.flag(1,k>=old)
+                self.flag(2,(k&15)>=(old&15))
+            else: # ADDLW: W plus literal
+                result=old+k
+                self.flag(1,result>255)
+                self.flag(2,(old&15)+(k&15)>15)
+            self.w=result&255
+            self.flag(4,self.w==0)
+            return
         if x & 0x3c00 in (0x1000,0x1400,0x1800,0x1c00):
             op=x&0x3c00; mask=1<<(x>>7&7); v=self.read(f)
             if op==0x1000: self.write(f,v&~mask)
