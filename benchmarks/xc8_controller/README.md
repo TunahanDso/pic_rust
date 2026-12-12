@@ -48,3 +48,43 @@ The table above therefore remains valid with matched configuration.
 All six v2 HEX record checksums passed and all five C build copies
 are byte-identical to the v2 input. No physical silicon test performed.
 The optimization baseline remains 486 RustPIC / 304 XC8 Os words.
+
+
+## CEP-09A/B — initial native optimizer
+
+Keep the historical matched-configuration 486-word RustPIC / 304-word
+XC8 Os benchmark unchanged. The first optimization is staged for
+freestanding compact images, so the other established firmware timing
+profiles are not silently altered. A known-bit forward analysis tracks
+RP0, RP1 and IRP, merging only equal facts at CFG joins. Calls and
+indirect writes invalidate bank facts; function entries and reset/IRQ
+roots begin unknown. The pass preserves fixed vectors, ISR context
+prologue and skip successors, excludes direct computed-PC code and
+images beyond the compact page, then remaps all symbolic branches,
+function entries and source inspection boundaries. No source-specific
+pattern or hard-coded challenge output.
+
+CEP-09B emits immediate bitwise instructions for valid literal byte
+operands and bypasses the redundant high-byte test when an index is
+a proven zero extension of a typed u8 to usize. Actual array/table
+bounds checks are retained; arbitrary wide indices retain their
+existing validation. New regressions check control-flow joins,
+conditional skips, call/indirect invalidation, computed PC exclusion,
+valid masked indexing and out-of-bounds trapping.
+
+Measured by full RustPIC CI:
+| Exact frozen source | Historical words | Bank pass 289d888 | Bank + narrow/literal 2c91d9b |
+|---|---:|---:|---:|
+| TRS-CH-001 | 1464 | 1324 | 1324 |
+| TRS-CH-002 | 486 | 462 | 442 |
+
+RustPIC CI runs 49013421808 and 49013551555 both passed, including
+25/25 first-challenge TXREG lines and 14/14 controller PORTB transitions.
+Historical simulator fixture cycle counts: CH001 102901 -> 99898;
+CH002 44679 -> 44654 -> 44563. These are the original fixture timings,
+not the separate XC8 shared benchmark timing. Bank-zero variable slots
+remain 69 and 23 respectively. No physical hardware test. The new
+common benchmark will separately compare the optimized native image
+with the frozen revised C source. Remaining gap to XC8 Os: 138 words.
+Next: shared RETLW LUT with placement/return-stack proof, sequential
+FSR accesses, guard-based range analysis and redundant copy removal.
