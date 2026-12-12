@@ -61,6 +61,25 @@ jobs:
               printf 'padding_split %s exit=%s hex=%s\n' "$opt" "$rc" "$(test -s padding_split.hex && echo yes || echo no)" | tee status.txt
             )
           done
+      - name: Compile unchanged revision 2 at all optimization levels
+        run: |
+          mkdir -p grok-output/revision2
+          cp benchmarks/grok_challenge/revision2.c grok-output/revision2/
+          cd grok-output/revision2
+          sha256sum revision2.c | tee source-sha256.txt
+          for opt in O0 O1 O2 O3 Os; do
+            mkdir -p "$opt"
+            (
+              cd "$opt"
+              cp ../revision2.c .
+              set +e
+              xc8-cc -mcpu=16F887 -mdfp="$DFP" "-$opt" -Wl,-Map=revision2.map -Wa,-a -o revision2.elf revision2.c > build.log 2>&1
+              rc=$?
+              cat build.log
+              printf 'revision2 %s exit=%s hex=%s\n' "$opt" "$rc" "$(test -s revision2.hex && echo yes || echo no)" | tee status.txt
+            )
+          done
+          cat */status.txt | tee status.txt
       - name: Run independent host algorithm witnesses
         if: always()
         run: python3 benchmarks/grok_challenge/witness.py | tee grok-output/host-witness.txt
