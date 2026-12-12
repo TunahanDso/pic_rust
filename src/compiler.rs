@@ -468,6 +468,27 @@ impl Compiler{
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Deref(_))=>{self.deref_read(&u.expr,Scalar::Byte,e.span(),None)},
             Expr::Unary(u) if matches!(u.op,syn::UnOp::Not(_))=>{self.expr(&u.expr)?;self.emit(I::Literal(L::Xorlw,255));Ok(())}
             Expr::Binary(b)=>{
+                if matches!(b.op,BinOp::Shl(_)|BinOp::Shr(_)){
+                    if self.wide_hint(&b.left).is_some(){return err("byte shift requires u8 operand")}
+                    let n=number(&b.right)?;
+                    if n>=8{return err("byte shift count out of range")}
+                    self.expr(&b.left)?;
+                    if n==0{return Ok(())}
+                    let slot=self.memory.scratch(self.depth)?;
+                    let left=matches!(b.op,BinOp::Shl(_));
+                    self.emit(I::Movwf(slot));
+                    if n==4{
+                        self.emit(I::Byte(O::Swapf,slot,Dest::W));
+                        self.emit(I::Literal(L::Andlw,if left{0xf0}else{0x0f}));
+                    }else{
+                        for _ in 0..n{
+                            self.emit(I::Bit(B::Bcf,d::STATUS,0));
+                            self.emit(I::Byte(if left{O::Rlf}else{O::Rrf},slot,Dest::F));
+                        }
+                        self.emit(I::Byte(O::Movf,slot,Dest::W));
+                    }
+                    return Ok(())
+                }
                 if matches!(b.op,BinOp::Add(_)|BinOp::Sub(_)){
                     if self.memory.leaf{return err("checked arithmetic unsupported in ISR leaf")}
                     let add=matches!(b.op,BinOp::Add(_));
