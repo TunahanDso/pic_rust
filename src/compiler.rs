@@ -147,7 +147,7 @@ impl Compiler{
     fn var(&self,n:&str)->R<Var>{
         let v=self.type_var(n)?;
         if self.is_global(&v)&&v.mutable{
-            if self.timer0_isr&&!self.memory.leaf{return err("interrupt-shared mutable static requires explicit atomic access in foreground")}
+            if self.timer2_isr||self.timer0_isr&&!self.memory.leaf{return err("interrupt-shared mutable static requires explicit atomic access")}
             if !self.in_unsafe{return err("mutable static access requires unsafe block")}
         }
         Ok(v)
@@ -579,6 +579,8 @@ impl Compiler{
             Expr::Call(c) if volatile::call_name(&c.func).ok().as_deref()==Some("read_volatile")=>self.volatile_read(c,Scalar::Byte,None),
             Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(self.register(&c.args[0])?),
             Expr::Call(c) if ident(&c.func)?=="atomic_read_u8"=>self.atomic_byte(c,false),
+            Expr::Call(c) if ident(&c.func)?=="atomic_exchange_u8"=>self.atomic_exchange_byte(c),
+            Expr::Call(c) if ident(&c.func)?=="shared_read_or_zero"=>self.shared_index(c,false),
             Expr::Call(c) if crate::hal::known(&ident(&c.func)?)=>self.hal_call(c,&ident(&c.func)?,true),
             Expr::Call(c)=>self.user_call(c,Some(Scalar::Byte)),
             _=>err("unsupported u8 expression"),
@@ -854,6 +856,7 @@ impl Compiler{
                     "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
                     "enable_timer0_interrupt" if c.args.len()<=1=>self.enable_timer0(if c.args.is_empty(){1}else{number(&c.args[0])?}),
                     "atomic_write_u8"=>self.atomic_byte(c,true),
+                    "shared_write_if_valid"=>self.shared_index(c,true),
                     "enable_uart_rx_interrupt" if c.args.is_empty()=>{
                         if !self.uart_rx_isr||self.memory.leaf{return err("enable_uart_rx_interrupt requires paired Timer2/UART RX handlers in foreground");}
                         self.bank(0x8c)?;self.emit(I::Bit(B::Bsf,0x0c,5));
@@ -993,7 +996,8 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
     let timer0=timer0||free&&ast.items.iter().any(|i|matches!(i,Item::Fn(f) if f.sig.ident=="isr"));
     let uart_rx=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="uart_rx"))));
     if uart_rx&&(free||timer0){return err("UART RX interrupt currently requires paired Timer2 handler, not Timer0 or freestanding")}
-    c.timer0_isr=timer0;c.uart_rx_isr=uart_rx;c.freestanding=free;
+    let timer2=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="timer2"))));
+    c.timer0_isr=timer0;c.timer2_isr=timer2;c.uart_rx_isr=uart_rx;c.freestanding=free;
     let mut interrupt_name=None;
     // Collect enum definitions first, independently of declaration order.
     for item in &ast.items{
@@ -1035,7 +1039,7 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
         }
         let Item::Fn(f)=item else{return err("only functions and literal u8 constants supported at module scope");};
         let name=f.sig.ident.to_string();
-        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt","enable_timer0_interrupt","enable_uart_rx_interrupt","atomic_read_u16","atomic_read_u8","atomic_write_u8"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
+        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt","enable_timer0_interrupt","enable_uart_rx_interrupt","atomic_read_u16","atomic_read_u8","atomic_write_u8","atomic_exchange_u8","shared_read_or_zero","shared_write_if_valid"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
         if free&&name=="main"{if c.functions.insert(name,freestanding::entry(f,false)?).is_some(){return err("duplicate main")}continue}
         if free&&name=="isr"{
             if device.id!="pic16f887"||handler.is_some(){return err("freestanding ISR requires a single F887 Timer0 handler")}
@@ -1108,7 +1112,7 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
         let leaf_memory=MemoryLayout::interrupt_leaf();
         let mut leaf=Compiler{device,code:vec![I::Goto(0),I::Nop,I::Nop,I::Nop],
             next:leaf_memory.vars_start,high:leaf_memory.vars_start,memory:leaf_memory,
-            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),timer0_isr:timer0,uart_rx_isr:uart_rx,freestanding:free,globals:c.globals.clone(),bindings:c.bindings.clone(),pointers:c.pointers.clone(),volatile_imports:c.volatile_imports.clone(),in_unsafe:free,functions:irq_helpers,..Default::default()};
+            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),timer0_isr:timer0,timer2_isr:timer2,uart_rx_isr:uart_rx,freestanding:free,globals:c.globals.clone(),bindings:c.bindings.clone(),pointers:c.pointers.clone(),volatile_imports:c.volatile_imports.clone(),in_unsafe:free,functions:irq_helpers,..Default::default()};
         leaf.code.extend(crate::interrupt_abi::enter());
         if let Some(rx)=rx_handler{
             // Both sources share one context frame. Test enables AND flags;
