@@ -16,6 +16,7 @@ pub struct Machine {
  pub device:Device,pub program:Vec<u16>,pub pc:u16,pub w:u8,pub cycles:u64,pub stack:Vec<u16>,
  pub breakpoints:BTreeSet<u16>,pub halted:Option<String>,pub trace:Vec<(u64,u16,u16)>,
  interrupt_active:bool,
+ eeprom:[u8;256], ee_key:Option<(u8,u64)>, ee_pending:Option<(u8,u8,u64)>,
  analog_inputs:[Option<u16>;4], adc_pending:Option<AdcConversion>,
  uart_tx:uart_tx::Tx,uart_rx:uart_rx::Rx,
  timer0_phase:u16, timer0_inhibit:u8, timer1_phase:u8, prescale_phase:u8, timer_post:u8, duty_latch:u16, duty1_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
@@ -26,13 +27,14 @@ impl Machine {
  pub fn new(target:&str,program:Vec<u16>)->Result<Self,String>{
   let device=*device_info(target).ok_or("Unsupported simulator target")?;
   if program.is_empty()||program.len()>device.flash_words||program.iter().any(|w|*w>0x3fff){return Err("Invalid program image".into());}
-  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,analog_inputs:[None;4],adc_pending:None,uart_tx:Default::default(),uart_rx:Default::default(),timer0_phase:0,timer0_inhibit:0,timer1_phase:0,prescale_phase:0,timer_post:0,duty_latch:0,duty1_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
+  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,eeprom:[255;256],ee_key:None,ee_pending:None,analog_inputs:[None;4],adc_pending:None,uart_tx:Default::default(),uart_rx:Default::default(),timer0_phase:0,timer0_inhibit:0,timer1_phase:0,prescale_phase:0,timer_post:0,duty_latch:0,duty1_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
  }
- pub fn reset(&mut self){self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.analog_inputs=[None;4];self.adc_pending=None;self.uart_tx=Default::default();self.uart_rx=Default::default();self.ram=[0;512];self.timer0_phase=0;self.timer0_inhibit=0;if self.device.id=="pic16f887"{self.ram[0x81]=255;self.ram[0x188]=255;self.ram[0x189]=63;self.ram[0x98]=2;}self.timer1_phase=0;self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.duty1_latch=0;self.ram[0x92]=255;self.ram[0x19d]=1;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
+ pub fn reset(&mut self){let interrupted=self.ee_pending.take().is_some();self.ee_key=None;self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.analog_inputs=[None;4];self.adc_pending=None;self.uart_tx=Default::default();self.uart_rx=Default::default();self.ram=[0;512];if interrupted{self.ram[0x18c]=8;}self.timer0_phase=0;self.timer0_inhibit=0;if self.device.id=="pic16f887"{self.ram[0x81]=255;self.ram[0x188]=255;self.ram[0x189]=63;self.ram[0x98]=2;}self.timer1_phase=0;self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.duty1_latch=0;self.ram[0x92]=255;self.ram[0x19d]=1;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
  fn canonical(&self,a:usize)->usize{let f=a&127;if self.device.id=="pic16f887"&&a&511==0x101{return 1;}if self.device.id=="pic16f887"&&a&511==0x181{return 0x81;}if [2,3,4,10,11].contains(&f)||f>=0x70{f}else{a&511}}
  pub fn memory(&self,address:u16)->u8{
   let a=self.canonical(address as usize);
   if a==2{return self.pc as u8;}
+  if self.device.id=="pic16f887"&&a==0x18d{return 0;}
   if a==0x1a&&self.device.id=="pic16f887"{return self.uart_rx.front().map(|p|p.byte).unwrap_or(0);}
   if (5..=8).contains(&a){let i=a-5;let tris=self.ram[a+128];let mut value=(self.ram[a]&!tris)|(self.inputs[i]&tris);if a==7{if let Some((_,_,high))=self.ccp2_pwm(){value=(value&!2)|((high as u8)<<1);}if let Some((_,_,high))=self.ccp1_pwm(){value=(value&!4)|((high as u8)<<2);}}return value;}
   self.ram[a]
@@ -170,7 +172,7 @@ impl Machine {
     if self.ram[11]&0x80==0{return Ok(false);}
     if self.stack.len()>=crate::device::STACK_DEPTH{return Err("Interrupt return stack overflow".into());}
     if self.program.len()<=4||self.pc as usize>=self.program.len(){return Err("Invalid interrupt vector or return PC".into());}
-    self.stack.push(self.pc);self.ram[11]&=!0x80;self.pc=4;self.interrupt_active=true;
+    self.ee_key=None;self.stack.push(self.pc);self.ram[11]&=!0x80;self.pc=4;self.interrupt_active=true;
     // No cycles are assigned to entry: this is a boundary event, not a latency model.
     Ok(true)
  }
@@ -193,8 +195,48 @@ impl Machine {
   let Some(address)=self.effective_file(f)else{return};
   let a=self.canonical(address as usize);
   if a==0x1a&&self.device.id=="pic16f887"{return} // RCREG is read-only.
+  if self.device.id=="pic16f887"&&matches!(a,0x18c|0x18d){self.eeprom_control(a,v);return}
   if a==2{self.pc=((self.ram[10]as u16&31)<<8)|v as u16;self.cycles+=1;}
   else {let old=self.ram[a];self.ram[a]=v;self.adc_control_write(a,old,v);self.uart_write(a,old,v);if self.device.id=="pic16f887"{if a==1{self.timer0_inhibit=3;if self.ram[0x81]&8==0{self.timer0_phase=0;}}if a==0x81{self.timer0_phase=0;}}if a==0x11||a==0x12{self.prescale_phase=0;self.timer_post=0;}if a==0x0e||a==0x0f{self.timer1_phase=0;}}
+ }
+ /// Virtual data EEPROM, erased on new machine and retained on reset.
+ /// Fixture inspection only; not a hardware endurance or retention model.
+ pub fn eeprom_byte(&self,address:u8)->Result<u8,String>{
+    if self.device.id!="pic16f887"{return Err("EEPROM model supports PIC16F887 only".into())}
+    Ok(self.eeprom[address as usize])
+ }
+ fn eeprom_control(&mut self,a:usize,v:u8){
+    if a==0x18d{
+        self.ee_key=match (v,self.ee_key){
+            (0x55,_)=>Some((0x55,self.cycles)),
+            (0xaa,Some((0x55,t))) if self.cycles==t+2=>Some((0xaa,self.cycles)),
+            _=>None,
+        };
+        return
+    }
+    let old=self.ram[0x18c];
+    // EEPGD selects program memory, which this model deliberately excludes.
+    let busy=self.ee_pending.is_some();
+    self.ram[0x18c]=(v&0x8c)|if busy{2}else{0};
+    if !busy&&v&0x81==1{self.ram[0x10c]=self.eeprom[self.ram[0x10d]as usize];}
+    if !busy&&old&2==0&&v&0x86==6{
+        // Require adjacent MOVLW 55/MOVWF EECON2/MOVLW AA/
+        // MOVWF EECON2/BSF EECON1,WR, with interrupts masked.
+        let exact=self.trace.len()>=5&&self.trace[self.trace.len()-5..].iter().map(|x|x.2).eq([0x3055,0x008d,0x30aa,0x008d,0x148c]);
+        if exact&&self.ram[11]&0x80==0&&self.ee_key==Some((0xaa,self.cycles-1)){
+            self.ee_pending=Some((self.ram[0x10d],self.ram[0x10c],self.cycles+4000));
+            self.ram[0x18c]|=2;
+        }
+        self.ee_key=None;
+    }
+ }
+ fn tick_eeprom(&mut self){
+    if let Some((address,value,deadline))=self.ee_pending{
+        if self.cycles>=deadline{
+            self.eeprom[address as usize]=value;
+            self.ee_pending=None;self.ram[0x18c]&=!2;self.ram[0x0d]|=0x10;
+        }
+    }
  }
  fn timer_divisor(&self)->u8{match self.ram[0x12]&3{0=>1,1=>4,_=>16}}
  /// RC1 PWM timing in instruction cycles (one microsecond at the supported 4 MHz).
@@ -303,6 +345,7 @@ impl Machine {
    },
    _=>return Err(format!("Unsupported instruction {word:04X} at {address:04X}")),
   }
+  self.tick_eeprom();
   self.tick_timer0(self.cycles-start_cycles);
   self.tick_timer1(self.cycles-start_cycles);
   self.tick_timer2(self.cycles-start_cycles);
