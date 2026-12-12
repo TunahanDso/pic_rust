@@ -132,7 +132,7 @@ fn is_u8(t:&Type)->bool{matches!(t,Type::Path(p) if p.qself.is_none() && p.path.
 impl Compiler{
     fn register(&self,e:&Expr)->R<u16>{
         let n=ident(e)?;
-        if self.memory.leaf&&n!="PORTD"{return Err(located("ISR leaf permits PORTD only".into(),e.span()));}
+        if self.memory.leaf&&n!="PORTD"&&!(self.timer0_isr&&n=="PORTC"){return Err(located("ISR leaf permits PORTD, or PORTC for Timer0".into(),e.span()));}
         self.device.register(&n).ok_or_else(||located(format!("Register {n} unavailable on {}",self.device.id),e.span()))
     }
     fn emit(&mut self,i:I){self.code.push(i)}
@@ -146,7 +146,7 @@ impl Compiler{
     fn var(&self,n:&str)->R<Var>{
         let v=self.type_var(n)?;
         if self.is_global(&v)&&v.mutable{
-            if self.timer0_isr&&!self.memory.leaf{return err("interrupt-shared mutable static requires atomic_read_u16 in foreground")}
+            if self.timer0_isr&&!self.memory.leaf{return err("interrupt-shared mutable static requires explicit atomic access in foreground")}
             if !self.in_unsafe{return err("mutable static access requires unsafe block")}
         }
         Ok(v)
@@ -156,7 +156,7 @@ impl Compiler{
     }
     fn hal_call(&mut self,c:&syn::ExprCall,name:&str,wants_value:bool)->R<()>{
         if self.device.id!="pic16f887"{return err("HAL currently supports PIC16F887 only");}
-        if self.memory.leaf||self.timer2_isr||self.timer0_isr{return err("HAL currently requires non-interrupt firmware");}
+        if self.memory.leaf||self.timer2_isr||(self.timer0_isr&&!matches!(name,"hal_eeprom_read"|"hal_eeprom_write")){return err("HAL currently requires non-interrupt firmware (EEPROM also permits Timer0 foreground)");}
         if !c.attrs.is_empty()||crate::hal::value(name)!=wants_value{return err("HAL call argument or return mismatch");}
         if matches!(name,"hal_eeprom_read"|"hal_eeprom_write"){
             let write=name=="hal_eeprom_write";
@@ -572,6 +572,7 @@ impl Compiler{
             }
             Expr::Call(c) if volatile::call_name(&c.func).ok().as_deref()==Some("read_volatile")=>self.volatile_read(c,Scalar::Byte,None),
             Expr::Call(c) if ident(&c.func)?=="read_reg" && c.args.len()==1 && c.attrs.is_empty()=>self.read_reg(self.register(&c.args[0])?),
+            Expr::Call(c) if ident(&c.func)?=="atomic_read_u8"=>self.atomic_byte(c,false),
             Expr::Call(c) if crate::hal::known(&ident(&c.func)?)=>self.hal_call(c,&ident(&c.func)?,true),
             Expr::Call(c)=>self.user_call(c,Some(Scalar::Byte)),
             _=>err("unsupported u8 expression"),
@@ -845,7 +846,8 @@ impl Compiler{
                         self.byte(if ident(&c.func)?=="gpio_high"{1}else{0})?;self.write_reg(self.device.gpio_port())
                     }
                     "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
-                    "enable_timer0_interrupt" if c.args.is_empty()=>self.enable_timer0(),
+                    "enable_timer0_interrupt" if c.args.len()<=1=>self.enable_timer0(if c.args.is_empty(){1}else{number(&c.args[0])?}),
+                    "atomic_write_u8"=>self.atomic_byte(c,true),
                     "enable_timer2_interrupt" if c.args.is_empty()=>{
                         if !self.timer2_isr||self.memory.leaf{return err("enable_timer2_interrupt requires #[interrupt(timer2)] in foreground");}
                         self.bank(0)?;self.emit(I::Bit(B::Bcf,0x0c,1));
@@ -1011,7 +1013,7 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
         }
         let Item::Fn(f)=item else{return err("only functions and literal u8 constants supported at module scope");};
         let name=f.sig.ident.to_string();
-        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt","enable_timer0_interrupt","atomic_read_u16"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
+        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt","enable_timer0_interrupt","atomic_read_u16","atomic_read_u8","atomic_write_u8"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
         if free&&name=="main"{if c.functions.insert(name,freestanding::entry(f,false)?).is_some(){return err("duplicate main")}continue}
         if free&&name=="isr"{
             if device.id!="pic16f887"||handler.is_some(){return err("freestanding ISR requires a single F887 Timer0 handler")}
