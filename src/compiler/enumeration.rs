@@ -147,11 +147,12 @@ impl Compiler{
                 self.bind(name.to_string(),addr,false,Layout::Byte,false,name.span());
             }
             let guard=if let Some((_,g))=&a.guard{Some(self.condition(g)?)}else{None};
-            match result{
-                MatchResult::Unit=>self.statement_expr(&a.body)?,
-                MatchResult::Byte=>self.expr(&a.body)?,
-                MatchResult::Enum(d,to)=>self.enum_value(&a.body,d,to)?,
-            }
+            let lower=|c:&mut Self|match &result{
+                MatchResult::Unit=>c.statement_expr(&a.body),
+                MatchResult::Byte=>c.expr(&a.body),
+                MatchResult::Enum(d,to)=>c.enum_value(&a.body,d,*to),
+            };
+            if let Some((_,g))=&a.guard{self.with_guard(g,true,lower)?;}else{lower(self)?;}
             self.leave();exits.push(self.jump());
             self.patch(miss,self.pos())?;if let Some(g)=guard{self.patch(g,self.pos())?;}
         }
