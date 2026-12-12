@@ -1,9 +1,10 @@
 //! Opt-in Timer0 runtime and explicit atomic foreground snapshots.
-//! F887 only; internal clock, no Timer0 prescale, single leaf handler.
+//! F887 only; internal clock, configurable Timer0 prescale, single leaf handler.
 use super::*;
 impl Compiler{
-    pub(super) fn enable_timer0(&mut self)->R<()>{
+    pub(super) fn enable_timer0(&mut self,prescale:u16)->R<()>{
         if !self.timer0_isr||self.memory.leaf{return err("enable_timer0_interrupt requires foreground Timer0 handler")}
+        if ![1,2,4,8,16,32,64,128,256].contains(&prescale){return err("Timer0 prescale must be 1/2/4/8/16/32/64/128/256")}
         self.bank(0)?;
         self.emit(I::Bit(B::Bcf,d::INTCON,7));
         self.emit(I::Bit(B::Bcf,d::INTCON,6)); // no peripheral interrupts
@@ -11,12 +12,31 @@ impl Compiler{
         self.emit(I::Bit(B::Bcf,d::INTCON,4)); // no external INT interrupt
         self.bank(0x81)?;
         self.emit(I::Bit(B::Bcf,1,5)); // T0CS = internal instruction clock
-        self.emit(I::Bit(B::Bsf,1,3)); // PSA = prescaler assigned to WDT
+        if prescale==1{self.emit(I::Bit(B::Bsf,1,3));} // PSA = WDT
+        else{
+            self.emit(I::Bit(B::Bcf,1,3));
+            let ps=prescale.trailing_zeros()-1;
+            for bit in 0..3{self.emit(I::Bit(if ps&(1<<bit)!=0{B::Bsf}else{B::Bcf},1,bit as u8));}
+        }
         self.bank(0)?;
         self.emit(I::Clrf(1));
         self.emit(I::Bit(B::Bcf,d::INTCON,2));
         self.emit(I::Bit(B::Bsf,d::INTCON,5));
         self.emit(I::Bit(B::Bsf,d::INTCON,7));
+        Ok(())
+    }
+    // A byte load/store is one instruction on classic PIC16. ISR
+    // context restoration preserves W and STATUS if interrupted before
+    // or after the access. This does not promise atomic read-modify-write.
+    pub(super) fn atomic_byte(&mut self,c:&syn::ExprCall,write:bool)->R<()>{
+        if !self.timer0_isr||self.memory.leaf||!c.attrs.is_empty()||c.args.len()!=if write{2}else{1}{return err("atomic byte access requires Timer0 foreground and mutable u8 static")}
+        let v=self.type_var(&ident(&c.args[0])?)?;
+        if !self.is_global(&v)||!v.mutable||v.layout!=Layout::Byte{return err("atomic byte access requires mutable u8 static")}
+        if write{
+            self.scalar_value(&c.args[1],Scalar::Byte)?;
+            self.emit(I::Movwf(v.addr));
+        }else{self.emit(I::Byte(O::Movf,v.addr,Dest::W));}
+        self.observe_raw(v.binding_id,Projection::Whole,PlaceType::U8,if write{AccessKind::Write}else{AccessKind::CopyRead},c.span());
         Ok(())
     }
     pub(super) fn atomic_read_u16(&mut self,c:&syn::ExprCall,to:u8,w:u8)->R<()>{
