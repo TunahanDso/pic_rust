@@ -29,6 +29,15 @@ impl Compiler{
     // Existing u8 index extension remains accepted for legacy programs.
     // A usize index must pass a high-byte guard BEFORE narrowing to W.
     pub(super) fn index_byte(&mut self,e:&Expr)->R<()>{
+        // Zero extension of an established byte cannot produce a high byte.
+        // Retain the actual table/array bounds check and evaluate once.
+        if self.freestanding{
+            if let Expr::Cast(c)=e{
+                if c.attrs.is_empty()&&width_of_type(&c.ty)==Some(USIZE)&&self.wide_hint(&c.expr).is_none()&&self.infer_local(&c.expr)==Ok(Scalar::Byte){
+                    return self.expr(&c.expr)
+                }
+            }
+        }
         match self.wide_hint(e){
             Some(USIZE)=>{
                 let saved=self.next;let tmp=self.wide_alloc(USIZE)?;
