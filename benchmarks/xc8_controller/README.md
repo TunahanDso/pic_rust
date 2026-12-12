@@ -88,3 +88,26 @@ common benchmark will separately compare the optimized native image
 with the frozen revised C source. Remaining gap to XC8 Os: 138 words.
 Next: shared RETLW LUT with placement/return-stack proof, sequential
 FSR accesses, guard-based range analysis and redundant copy removal.
+
+
+## CEP-09C — shared checked RETLW tables
+
+RustPIC CI passed at e06bff9 (run 49017858061) and f68e9a0
+(run 49017910027). Exact frozen CH002 is now 360 words (previous
+442, original 486); CH001 remains 1324 words. Both original
+behavior tests pass. All 256 possible byte indices were exercised:
+eight valid indices return the expected table entries, all others
+trap without producing a GPIO output. Equal literal table contents
+share one routine, with eight RETLW entries; caller expression
+scratch remains intact. Tables of 4–64 bytes in freestanding
+firmware use a checked W-index dispatch, explicit low PCLATH
+selection and a placement proof that the entire RETLW vector fits
+in one 256-word block. Compact page-zero placement is required;
+otherwise the compiler retries with the existing linear lowering.
+The existing reserved leaf-call stack level is used, not an
+additional unbounded recursive stack. The ISR cannot call tables
+and preserves W/STATUS/PCLATH. The common XC8 benchmark must
+remeasure actual peak stack; previous 2-level measurement is not
+claimed for this version. The new boundary-execution regression at
+c0f855b exercises 480 native lookups; CI confirmation pending.
+No physical hardware test. Both source fixtures remain unchanged.
