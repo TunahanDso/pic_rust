@@ -64,7 +64,7 @@ fn main(){
 }
 "#);
     for i in 0..=255u8{
-        m.set_input(6,i).unwrap();
+        m.input(6,i).unwrap();
         m.run(150).unwrap();
         assert_eq!(m.latch(8),if i<3{77}else{0},"index {i}");
         assert_eq!(m.latch(7),255,"index {i}");
