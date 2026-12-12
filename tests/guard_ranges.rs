@@ -19,7 +19,7 @@ fn verify(source:&str,oracle:impl Fn(u8)->u8){
     verify("fn main(){let x=read_reg(PORTB);if x<250{write_reg(PORTD,1);}write_reg(PORTD,x+1);loop{}}",|x|if x==255{0}else{x+1});
 }
 #[test]fn independent_match_guard_proofs(){
-    verify("#[derive(Copy,Clone)]enum E{A(u8),B}fn main(){let x=read_reg(PORTB);let e=E::A(x);let v=match e{E::A(n) if n<255=>n+1,E::A(_)=>42,E::B=>0};write_reg(PORTD,v);loop{}}",|x|if x<255{x+1}else{42});
+    verify("#[derive(Copy,Clone)]enum E{A(u8),B}fn main(){let x=read_reg(PORTB);let e=E::A(x);let v:u8=match e{E::A(n) if n<255=>n+1,E::A(_)=>42,E::B=>0};write_reg(PORTD,v);loop{}}",|x|if x<255{x+1}else{42});
 }
 #[test]fn generic_profile_guard_reduces_checked_code(){
     let guarded="fn f(x:u8)->u8{if x<255{return x+1;}42}fn main(){let x=f(read_reg(PORTB));gpio_high();loop{}}";
