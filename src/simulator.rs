@@ -357,16 +357,20 @@ impl Machine {
   let after=self.memory(self.device.gpio_port());if before!=after{self.gpio_events.push((self.cycles,after));if self.gpio_events.len()>512{self.gpio_events.drain(..256);}}
   self.sample_signals();Ok(())
  }
- /// Timer0/Timer2 arbitration at instruction boundaries, F887 only.
+ /// Timer0/Timer2/EUSART RX arbitration at instruction boundaries, F887 only.
+ /// All enabled sources share vector 4; firmware must dispatch and clear them.
  fn timer0_pending(&self)->bool{
     self.device.id=="pic16f887"&&!self.interrupt_active&&self.ram[11]&0xa4==0xa4
  }
  fn timer2_pending(&self)->bool{
     self.device.id=="pic16f887"&&!self.interrupt_active&&self.ram[11]&0xc0==0xc0&&self.ram[0x8c]&self.ram[0x0c]&2!=0
  }
+ fn uart_rx_interrupt_pending(&self)->bool{
+    self.device.id=="pic16f887"&&!self.interrupt_active&&self.ram[11]&0xc0==0xc0&&self.ram[0x8c]&self.ram[0x0c]&0x20!=0
+ }
  pub fn step(&mut self)->Result<(),String>{
     if let Some(e)=&self.halted{return Err(e.clone());}
-    let r=(||{if self.timer0_pending()||self.timer2_pending(){self.inject_interrupt()?;}self.execute()})();
+    let r=(||{if self.timer0_pending()||self.timer2_pending()||self.uart_rx_interrupt_pending(){self.inject_interrupt()?;}self.execute()})();
     if let Err(e)=&r{self.halted=Some(e.clone());}r
  }
  pub fn run(&mut self,budget:usize)->Result<usize,String>{
@@ -825,5 +829,82 @@ mod eeprom_debugger_independence_tests{
         m.run(5000).unwrap();
         assert_eq!(m.eeprom_byte(255).unwrap(),255);
         assert_eq!(m.memory(0x0d)&0x10,0);
+    }
+}
+
+
+#[cfg(test)]
+mod uart_rx_irq_tests{
+    use super::*;
+
+    // Independent hand-encoded native fixture, not compiler-generated ISR.
+    // Main loops at 0. Vector 4 clears Timer2IF, drains one RX byte into
+    // bank-zero RAM, then RETFIE. No foreground W/STATUS dependence.
+    fn fixture()->Machine{
+        let mut m=Machine::new("pic16f887",vec![
+            0x2800,0,0,0,0x108c,0x081a,0x00a0,0x0009,
+        ]).unwrap();
+        m.ram[0x18]=0x90; // SPEN + CREN
+        m.ram[0x98]=0x24; // BRGH + TXEN
+        m.ram[0x99]=25;  // 104 instruction cycles per bit
+        m.ram[0x187]=0;  // 8-bit BRG
+        m
+    }
+
+    fn frame(m:&mut Machine,byte:u8){
+        m.uart_receive(byte,false).unwrap();
+        for _ in 0..2000{
+            if !m.uart_rx_pending(){break}
+            m.step().unwrap();
+        }
+        assert!(!m.uart_rx_pending());
+        assert_ne!(m.memory(0x0c)&0x20,0);
+    }
+
+    #[test]
+    fn receive_interrupt_respects_all_three_enable_bits(){
+        for (intcon,pie) in [(0,0x20),(0x80,0x20),(0x40,0x20),(0xc0,0)]{
+            let mut m=fixture();
+            m.ram[11]=intcon;m.ram[0x8c]=pie;
+            frame(&mut m,0x73);
+            m.run(20).unwrap();
+            assert_eq!(m.pc,0);
+            assert_eq!(m.uart_rx_len(),1);
+            assert_eq!(m.memory(0x20),0);
+            m.ram[11]=0xc0;m.ram[0x8c]=0x20;
+            m.step().unwrap();
+            assert!(m.interrupt_active());assert_eq!(m.pc,5);
+            m.run(3).unwrap();
+            assert_eq!(m.memory(0x20),0x73);
+            assert_eq!(m.uart_rx_len(),0);
+            assert_eq!(m.memory(0x0c)&0x20,0);
+            assert!(!m.interrupt_active());assert_eq!(m.pc,0);
+            assert_eq!(m.memory(11)&0xc0,0xc0);
+            assert!(m.stack.is_empty());
+        }
+    }
+
+    #[test]
+    fn simultaneous_sources_share_vector_and_unread_fifo_retriggers(){
+        let mut m=fixture();
+        frame(&mut m,0x31);frame(&mut m,0x32);
+        assert_eq!(m.uart_rx_len(),2);
+        m.ram[0x0c]|=2;
+        m.ram[0x8c]=0x22;m.ram[11]=0xc0;
+        m.step().unwrap();assert_eq!(m.pc,5);
+        assert_eq!(m.memory(0x0c)&2,0);
+        assert!(m.interrupt_active());assert_eq!(m.stack.len(),1);
+        m.run(3).unwrap();
+        assert_eq!(m.memory(0x20),0x31);
+        assert_eq!(m.uart_rx_len(),1);
+        assert_ne!(m.memory(0x0c)&0x20,0);
+        assert!(m.stack.is_empty());
+        m.step().unwrap();assert_eq!(m.pc,5);
+        m.run(3).unwrap();
+        assert_eq!(m.memory(0x20),0x32);
+        assert_eq!(m.uart_rx_len(),0);
+        assert_eq!(m.memory(0x0c)&0x22,0);
+        m.run(8).unwrap();assert_eq!(m.pc,0);
+        assert!(m.stack.is_empty());
     }
 }
