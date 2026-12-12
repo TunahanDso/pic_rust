@@ -160,14 +160,12 @@ impl Compiler{
     }else{self.emit(I::Byte(O::Movf,v.addr+offset,Dest::W));}
  }
  pub(super) fn record_load(&mut self,v:&Var,offset:u8,to:u8,bytes:u8){
-    for i in 0..bytes{self.record_read_byte(v,offset+i);self.emit(I::Movwf(to+i));}
+    if matches!(&v.layout,Layout::RecordReference(_, _)){self.indirect_load(v.addr,offset,to,bytes);}
+    else{for i in 0..bytes{self.record_read_byte(v,offset+i);self.emit(I::Movwf(to+i));}}
  }
  pub(super) fn record_store(&mut self,v:&Var,offset:u8,from:u8,bytes:u8){
-    for i in 0..bytes{
-        if matches!(&v.layout,Layout::RecordReference(_, _)){
-            self.select_indirect(v.addr,offset+i);self.emit(I::Byte(O::Movf,from+i,Dest::W));self.emit(I::Movwf(0));
-        }else{self.emit(I::Byte(O::Movf,from+i,Dest::W));self.emit(I::Movwf(v.addr+offset+i));}
-    }
+    if matches!(&v.layout,Layout::RecordReference(_, _)){self.indirect_store(v.addr,offset,from,bytes);}
+    else{for i in 0..bytes{self.emit(I::Byte(O::Movf,from+i,Dest::W));self.emit(I::Movwf(v.addr+offset+i));}}
  }
  pub(super) fn record_store_w(&mut self,v:&Var,offset:u8)->R<()>{
     if matches!(&v.layout,Layout::RecordReference(_, _)){
