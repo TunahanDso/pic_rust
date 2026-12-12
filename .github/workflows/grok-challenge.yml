@@ -44,6 +44,23 @@ jobs:
             )
           done
           cat grok-output/*/status.txt | tee grok-output/status.txt
+      - name: Diagnostic-only bitfield split, never replaces frozen source
+        run: |
+          mkdir -p grok-output/diagnostic-padding
+          cd grok-output/diagnostic-padding
+          python3 -c 'from pathlib import Path; s=Path("../original.c").read_text(); assert s.count("unsigned      : 9;")==1; Path("padding_split.c").write_text(s.replace("unsigned      : 9;", "unsigned      : 1;\n        unsigned      : 8;"))'
+          for opt in O0 Os; do
+            mkdir -p "$opt"
+            (
+              cd "$opt"
+              cp ../padding_split.c .
+              set +e
+              xc8-cc -mcpu=16F887 -mdfp="$DFP" "-$opt" -Wl,-Map=padding_split.map -Wa,-a -o padding_split.elf padding_split.c > build.log 2>&1
+              rc=$?
+              cat build.log
+              printf 'padding_split %s exit=%s hex=%s\n' "$opt" "$rc" "$(test -s padding_split.hex && echo yes || echo no)" | tee status.txt
+            )
+          done
       - name: Run independent host algorithm witnesses
         if: always()
         run: python3 benchmarks/grok_challenge/witness.py | tee grok-output/host-witness.txt
