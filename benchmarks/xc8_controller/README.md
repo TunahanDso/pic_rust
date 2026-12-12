@@ -147,3 +147,34 @@ have positive and negative tests. Expand profile scope only after
 equivalence and timing regressions are assessed. Next: guard-range
 proofs, checked arithmetic elimination, broader generic copy/branch
 optimizations. Remaining flash gap to XC8 Os: 42 words.
+
+
+## CEP-09E — scoped guard interval analysis (candidate)
+
+General immutable local u8 binding interval analysis, keyed by
+binding identity rather than identifier spelling. Refine true/false
+comparison edges (including swapped operands, logical negation,
+true conjunction and false disjunction), restore enclosing facts
+after each branch/loop body/match arm. Mutable, static, indirect
+and volatile bindings are not refined; no general relational or
+unreachable-code reasoning. A checked byte addition loses its trap
+only when the two upper bounds sum to at most 255; subtraction
+only when the left lower bound is at least the right upper bound.
+Operands are still lowered and validated in their original order.
+All other checks remain. This is enabled in ordinary and freestanding
+profiles, not an optimization of a specific benchmark AST.
+
+Four candidate regressions include exhaustive byte-domain simulations
+of independent guard examples, mutable/shadowed/disjunctive cases,
+match guards, and image equality to explicitly wrapping arithmetic
+under proven guard conditions across classic profiles. Candidate CI
+runs 49019185309 and 49019217120 require confirmation.
+
+Previous CEP-09D matched benchmark 49018894811 confirmed 346 words,
+41278 elapsed cycles, 36228 steps, peak stack 3, 161 IRQ entries and
+14/14 correct transitions; XC8 Os remains 304 words. These totals are
+timer-paced and not standalone CPU throughput measurements.
+No physical hardware test. Neither frozen Rust fixture nor the two
+historical C benchmark sources changed. Future interval work:
+mutable-place dataflow and invalidation, wider integers, and
+bounds elimination using independently proven ranges.
