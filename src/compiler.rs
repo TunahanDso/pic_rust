@@ -471,8 +471,14 @@ impl Compiler{
                     if self.memory.leaf{return err("checked arithmetic unsupported in ISR leaf")}
                     let add=matches!(b.op,BinOp::Add(_));
                     let proven=self.checked_byte_proven(b);
-                    let f=self.operands(&b.left,&b.right)?;
-                    self.emit(I::Byte(if add{O::Addwf}else{O::Subwf},f,Dest::W));
+                    if !self.memory.leaf&&(add||proven)&&number(&b.right).is_ok_and(|k|k<=255){
+                        let k=number(&b.right)? as u8;
+                        self.expr(&b.left)?;
+                        self.emit(I::Literal(L::Addlw,if add{k}else{0u8.wrapping_sub(k)}));
+                    }else{
+                        let f=self.operands(&b.left,&b.right)?;
+                        self.emit(I::Byte(if add{O::Addwf}else{O::Subwf},f,Dest::W));
+                    }
                     if proven{return Ok(())}
                     // Carry means addition overflow; cleared carry means subtraction underflow.
                     // A distinct fault block avoids entering a relocated skip/branch pair.
@@ -499,6 +505,15 @@ impl Compiler{
             Expr::MethodCall(m)=>{
                 if m.args.len()!=1 || m.turbofish.is_some() || !m.attrs.is_empty(){return err("expected one argument to u8 wrapping method");}
                 let op=match m.method.to_string().as_str(){"wrapping_add"=>O::Addwf,"wrapping_sub"=>O::Subwf,_=>return err("unsupported method")};
+                if !self.memory.leaf{
+                    if let Ok(k)=number(&m.args[0]){
+                        if k<=255{
+                            self.expr(&m.receiver)?;
+                            self.emit(I::Literal(L::Addlw,if op==O::Addwf{k as u8}else{0u8.wrapping_sub(k as u8)}));
+                            return Ok(())
+                        }
+                    }
+                }
                 let f=self.operands(&m.receiver,&m.args[0])?;self.emit(I::Byte(op,f,Dest::W));Ok(())
             }
             Expr::Call(c) if volatile::call_name(&c.func).ok().as_deref()==Some("read_volatile")=>self.volatile_read(c,Scalar::Byte,None),
@@ -619,6 +634,28 @@ impl Compiler{
         }
         let Expr::Binary(b)=e else{return err("condition requires ==, !=, <, >, <=, >= or boolean literal");};
         if let Some(w)=self.wide_hint(&b.left).or_else(||self.wide_hint(&b.right)){return self.wide_comparison(b,w)}
+        // SUBLW k computes k-W; its carry means W<=k.
+        // For strict < and >=, use k-1, except zero (legacy path).
+        // The nonliteral operand is evaluated once, even at boundaries.
+        if !self.memory.leaf{
+            if let Ok(k)=number(&b.right){
+                if k<=255{
+                    let plan=match b.op{
+                        BinOp::Eq(_)=>Some((L::Xorlw,k,2,B::Btfss)),
+                        BinOp::Ne(_)=>Some((L::Xorlw,k,2,B::Btfsc)),
+                        BinOp::Lt(_) if k>0=>Some((L::Sublw,k-1,0,B::Btfss)),
+                        BinOp::Ge(_) if k>0=>Some((L::Sublw,k-1,0,B::Btfsc)),
+                        BinOp::Gt(_)=>Some((L::Sublw,k,0,B::Btfsc)),
+                        BinOp::Le(_)=>Some((L::Sublw,k,0,B::Btfss)),
+                        _=>None,
+                    };
+                    if let Some((op,k,bit,skip))=plan{
+                        self.expr(&b.left)?;self.emit(I::Literal(op,k as u8));
+                        self.emit(I::Bit(skip,d::STATUS,bit));return Ok(self.jump())
+                    }
+                }
+            }
+        }
         let (op,bit,skip)=match b.op{
             BinOp::Eq(_)=>(O::Xorwf,2,B::Btfss),BinOp::Ne(_)=>(O::Xorwf,2,B::Btfsc),
             BinOp::Lt(_)=>(O::Subwf,0,B::Btfsc),BinOp::Ge(_)=>(O::Subwf,0,B::Btfss),
