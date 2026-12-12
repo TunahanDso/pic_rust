@@ -103,12 +103,31 @@ impl Compiler{
         Ok((v,l))
     }
     // Dynamic references are compiler-produced bank-zero GPR addresses.
-    // Reload FSR for each byte; no FSR value is live across expression/calls.
+    // No FSR value is live across expression evaluation or calls.
+    // Contiguous copies below keep FSR live only inside a straight-line transfer.
     pub(super) fn select_indirect(&mut self,slot:u8,offset:u8){
         self.emit(I::Bit(B::Bcf,d::STATUS,7));
         self.emit(I::Byte(O::Movf,slot,Dest::W));
         if offset!=0{self.emit(I::Literal(L::Addlw,offset));}
         self.emit(I::Movwf(4));
+    }
+    // All callers use compiler-owned bank-zero GPR objects and a distinct
+    // local temporary. The IRQ leaf cannot touch FSR or INDF.
+    pub(super) fn indirect_load(&mut self,slot:u8,offset:u8,to:u8,width:u8){
+        if width==0{return}
+        self.select_indirect(slot,offset);
+        for i in 0..width{
+            if i!=0{self.emit(I::Byte(O::Incf,4,Dest::F));}
+            self.emit(I::Byte(O::Movf,0,Dest::W));self.emit(I::Movwf(to+i));
+        }
+    }
+    pub(super) fn indirect_store(&mut self,slot:u8,offset:u8,from:u8,width:u8){
+        if width==0{return}
+        self.select_indirect(slot,offset);
+        for i in 0..width{
+            if i!=0{self.emit(I::Byte(O::Incf,4,Dest::F));}
+            self.emit(I::Byte(O::Movf,from+i,Dest::W));self.emit(I::Movwf(0));
+        }
     }
     pub(super) fn deref_read(&mut self,e:&Expr,expected:Scalar,span:proc_macro2::Span,dest:Option<u8>)->R<()>{
         let (v,l)=self.deref_loan(e)?;
@@ -116,7 +135,7 @@ impl Compiler{
         self.observe_raw(l.place.binding,l.place.projection,place_type(l.ty),AccessKind::DerefRead,span);
         if let Some(to)=dest{
             if matches!(v.layout,Layout::ReferenceParam(_, _)){
-                for i in 0..expected.width(){self.select_indirect(v.addr,i);self.emit(I::Byte(O::Movf,0,Dest::W));self.emit(I::Movwf(to+i));}
+                self.indirect_load(v.addr,0,to,expected.width());
             }else{self.wide_copy(v.addr,to,expected.width());}
         }else if matches!(v.layout,Layout::ReferenceParam(_, _)){
             self.select_indirect(v.addr,0);self.emit(I::Byte(O::Movf,0,Dest::W));
@@ -130,7 +149,7 @@ impl Compiler{
             Scalar::Wide(w)=>{
                 let saved=self.next;let tmp=self.wide_alloc(w)?;
                 self.wide_value(value,tmp,w)?;
-                if matches!(v.layout,Layout::ReferenceParam(_, _)){for i in 0..wide::bytes(w){self.select_indirect(v.addr,i);self.emit(I::Byte(O::Movf,tmp+i,Dest::W));self.emit(I::Movwf(0));}}
+                if matches!(v.layout,Layout::ReferenceParam(_, _)){self.indirect_store(v.addr,0,tmp,wide::bytes(w));}
                 else{self.wide_copy(tmp,v.addr,w);}
                 self.next=saved;
             }
