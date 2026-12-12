@@ -42,3 +42,25 @@ Next steps: explicit shared byte ISR policy, bank/port-safe GPIO
 operations in ISR, Timer0 foreground configuration, independent native
 EEPROM timing/reset oracles, and a source-equivalent CH-004 fixture.
 Do not remove other compiler safety restrictions to satisfy the challenge.
+
+
+## Verified initial implementation and Timer0 extension
+
+Initial EEPROM full RustPIC CI 49029946560 passed, including protocol
+and reset tests. Byte shift full CI 49029458298 passed all four tests.
+The Timer0 extension adds explicit foreground atomic_read_u8 and
+atomic_write_u8 on mutable byte statics; ISR direct access still
+requires the established unsafe scope. A byte store evaluates its
+RHS before the single MOVWF; it is not an atomic read-modify-write.
+No general shared references or reentrant interrupts added.
+Timer0 leaf permits PORTC in addition to PORTD; whole-port RMW
+retains electrical pin-read caveats and requires caller coordination.
+EEPROM is now permitted in Timer0 foreground only, never ISR, and
+other HAL interrupt restrictions remain. Timer0 enable optionally
+accepts a literal prescale 1/2/4/8/16/32/64/128/256; no argument
+preserves legacy no-prescale behavior.
+Candidate shared-byte regression at d509c31; full source-equivalent
+CH004 RustPIC dialect fixture and native 15-overflow heartbeat,
+display, reboot and interrupt-during-write tests at aa919d7.
+The newer extension requires its own CI confirmation. No physical
+hardware validation or claim of C/Rust matched configuration yet.
