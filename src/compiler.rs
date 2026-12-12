@@ -350,7 +350,18 @@ impl Compiler{
     }
     fn user_call_into(&mut self,c:&syn::ExprCall,wants_value:Option<Scalar>,destination:Option<u8>)->R<()>{
         if !c.attrs.is_empty(){return err("call attributes unsupported");}
-        if self.memory.leaf{return err("ISR leaf cannot call user functions");}
+        if self.memory.leaf{
+            // Explicit Timer2 helpers only: no value, args, live expression
+            // scratch or cross-source calls. Ordinary foreground functions
+            // are never copied into this compiler instance.
+            let name=ident(&c.func)?;
+            if self.timer0_isr||self.uart_rx_leaf||self.freestanding||wants_value.is_some()||destination.is_some()||!c.args.is_empty()||self.depth!=0||!self.functions.contains_key(&name){
+                return err("ISR leaf permits only declared Timer2 unit helpers");
+            }
+            let p=self.jump();self.calls.push((p,name.clone()));
+            self.edges.entry(self.current.clone()).or_default().push(name);
+            return Ok(())
+        }
         let name=ident(&c.func)?;
         let f=self.functions.get(&name).cloned().ok_or_else(||format!("unknown function {name}"))?;
         let args:Vec<_>=c.args.iter().cloned().collect();
@@ -977,6 +988,7 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
     c.shared_tables_enabled=free&&shared;
     let mut handler:Option<Function>=None;
     let mut rx_handler:Option<Function>=None;
+    let mut irq_helpers:BTreeMap<String,Function>=BTreeMap::new();
     let timer0=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="timer0"))));
     let timer0=timer0||free&&ast.items.iter().any(|i|matches!(i,Item::Fn(f) if f.sig.ident=="isr"));
     let uart_rx=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="uart_rx"))));
@@ -1029,6 +1041,16 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
             if device.id!="pic16f887"||handler.is_some(){return err("freestanding ISR requires a single F887 Timer0 handler")}
             handler=Some(freestanding::entry(f,true)?);continue
         }
+        if f.attrs.iter().any(|a|a.path().is_ident("interrupt_helper")){
+            if free||timer0||device.id!="pic16f887"||memory!=MemoryLayout::interrupt_main()||name=="main"||f.attrs.len()!=1||!f.attrs[0].path().is_ident("interrupt_helper")||!f.attrs[0].parse_args::<syn::Ident>().is_ok_and(|x|x=="timer2"){
+                return err("expected private #[interrupt_helper(timer2)] in Timer2 firmware");
+            }
+            let mut bare=f.clone();bare.attrs.clear();
+            let fun=signature(&bare)?;
+            if fun.returns.is_some()||!fun.params.is_empty(){return err("interrupt helper must have no arguments or return value")}
+            if irq_helpers.insert(name,fun).is_some(){return err("duplicate interrupt helper")}
+            continue
+        }
         if f.attrs.iter().any(|a|a.path().is_ident("interrupt")){
             if free{return err("freestanding mode uses exported isr, not interrupt attribute")}
             if device.id!="pic16f887"||memory!=MemoryLayout::interrupt_main(){return err("interrupt compiler supports PIC16F887 only");}
@@ -1068,6 +1090,17 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
     for n in c.functions.keys(){if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate module value name")}}
     for n in &c.volatile_imports{if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate volatile import name")}}
     if rx_handler.is_some()&&handler.is_none(){return err("UART RX interrupt requires paired Timer2 handler")}
+    if !irq_helpers.is_empty(){
+        if handler.is_none(){return err("interrupt helper requires Timer2 handler")}
+        for name in irq_helpers.keys(){
+            if c.functions.contains_key(name)||c.globals.contains_key(name)||c.constants.contains_key(name)||c.tables.contains_key(name)||c.pointers.contains_key(name)||c.unit_records.contains(name)||c.volatile_imports.contains(name)||handler.as_ref().is_some_and(|f|f.ast.sig.ident.to_string()==*name)||rx_handler.as_ref().is_some_and(|f|f.ast.sig.ident.to_string()==*name){
+                return err("duplicate interrupt helper name")
+            }
+        }
+        // Conservative reservation: 4 foreground calls + delay + IRQ + 2
+        // helper calls = all eight hardware return stack entries.
+        c.memory.max_calls=4;
+    }
     if let Some(handler)=handler{
         if c.functions.contains_key(&handler.ast.sig.ident.to_string())||rx_handler.as_ref().is_some_and(|rx|rx.ast.sig.ident==handler.ast.sig.ident||c.functions.contains_key(&rx.ast.sig.ident.to_string())){return err("duplicate ISR name");}
         // Vector begins with context save, not a page-dependent branch.
@@ -1075,7 +1108,7 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
         let leaf_memory=MemoryLayout::interrupt_leaf();
         let mut leaf=Compiler{device,code:vec![I::Goto(0),I::Nop,I::Nop,I::Nop],
             next:leaf_memory.vars_start,high:leaf_memory.vars_start,memory:leaf_memory,
-            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),timer0_isr:timer0,uart_rx_isr:uart_rx,freestanding:free,globals:c.globals.clone(),bindings:c.bindings.clone(),pointers:c.pointers.clone(),volatile_imports:c.volatile_imports.clone(),in_unsafe:free,..Default::default()};
+            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),timer0_isr:timer0,uart_rx_isr:uart_rx,freestanding:free,globals:c.globals.clone(),bindings:c.bindings.clone(),pointers:c.pointers.clone(),volatile_imports:c.volatile_imports.clone(),in_unsafe:free,functions:irq_helpers,..Default::default()};
         leaf.code.extend(crate::interrupt_abi::enter());
         if let Some(rx)=rx_handler{
             // Both sources share one context frame. Test enables AND flags;
@@ -1101,11 +1134,31 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
             if let Some(p)=skip{leaf.patch(p,leaf.pos())?;}
         }
         leaf.code.extend(crate::interrupt_abi::leave());
+        // Helpers live after RETFIE, before the reset entry. Each receives
+        // a disjoint fixed frame above the high-water mark of both handlers.
+        // No foreground function addresses or scratch can enter this domain.
+        let helpers:Vec<_>=leaf.functions.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
+        for (name,fun) in helpers{
+            leaf.current=name.clone();leaf.addresses.insert(name,leaf.pos());
+            leaf.next=leaf.high;
+            leaf.return_context=Some(None);
+            leaf.block(&fun.ast.block)?;
+            leaf.return_context=None;
+            leaf.emit(I::Return);
+        }
+        check_depth(&handler.ast.sig.ident.to_string(),&leaf.edges,&mut Vec::new(),2)?;
+        // Also reject cycles/deep chains in unused helper declarations.
+        for name in leaf.functions.keys(){check_depth(name,&leaf.edges,&mut Vec::new(),1)?;}
+        for (p,name) in &leaf.calls{
+            let a=*leaf.addresses.get(name).ok_or("unresolved interrupt helper")?;
+            if a>=2048{return err("interrupt helper exceeds page zero")}
+            leaf.code[*p]=I::Call(a as u16);
+        }
         let reset=leaf.pos();
         if reset>=2048{return err("interrupt handler exceeds page zero");}
         leaf.code[0]=I::Goto(reset as u16);
         leaf.code.extend(d::startup_for(device).into_iter().skip(5));
-        interrupt_name=Some(leaf.current.clone());
+        interrupt_name=Some(handler.ast.sig.ident.to_string());
         let startup_len=d::startup_for(device).len();
         let delta=leaf.code.len()-startup_len;
         for b in leaf.bindings.iter_mut().take(c.bindings.len()){b.storage_begin+=delta;}
@@ -1113,6 +1166,7 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
         leaf.code.extend_from_slice(&c.code[startup_len..]);
         c.accesses.extend(leaf.accesses);
         if let Some(e)=leaf.loan_error.take(){return Err(e)}
+        c.addresses.extend(leaf.addresses);
         c.code=leaf.code;c.bindings=leaf.bindings;c.timer2_isr=!timer0;
     }
     for f in c.functions.values(){for (_,p) in &f.params{match p{Parameter::RecordReference(n,_)=>{if !c.records.contains_key(n){return err("unknown record reference parameter type")}},Parameter::DynReference(n,_)=>{c.singleton_impl(n)?;},_=>{}}}}
