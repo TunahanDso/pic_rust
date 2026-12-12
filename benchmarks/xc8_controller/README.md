@@ -111,3 +111,39 @@ remeasure actual peak stack; previous 2-level measurement is not
 claimed for this version. The new boundary-execution regression at
 c0f855b exercises 480 native lookups; CI confirmation pending.
 No physical hardware test. Both source fixtures remain unchanged.
+
+
+## CEP-09D — contiguous indirect transfers, general classic profiles
+
+The common record/reference lowering now selects the validated bank-zero
+FSR address once for a contiguous scalar/record transfer, then increments
+FSR between bytes. No FSR value is carried across arbitrary expressions,
+calls or branches. The existing leaf interrupt restrictions prohibit FSR
+and INDF access, so an IRQ cannot clobber a transfer. Source borrow,
+type and bounds checks are unchanged. This is not a benchmark-specific
+rewrite and is enabled for ordinary as well as freestanding programs.
+
+Full RustPIC CI c2a0565 (run 49018632932) passed with exact CH002
+346 words, 23 foreground slots, 44604 original-fixture cycles, and
+CH001 1277 words, 69 slots, 99248 cycles, peak stack 2. Both original
+output oracles passed. New independent tests at b12e889 (run 49018739346)
+passed for u16/u32 scalar reference transfers including carry propagation,
+mixed record field updates with neighbor preservation, and scalar
+reference transfers on every classic target in DEVICES.
+
+Previous CEP-09C 480 page-boundary lookups passed in run 49018077560.
+Matched common benchmark 49018077578 measured 360-word RustPIC
+41215 elapsed cycles, 36328 steps, peak stack 3, 160 IRQ entries,
+14/14 PORTB transitions. XC8 Os remained 304 words, 41254 cycles,
+35334 steps, peak stack 3, 161 IRQ entries. Do not infer CPU throughput
+from timer-paced totals. The 346-word image needs its own common
+benchmark measurement. Historical matched C sources and original Rust
+fixtures are unchanged. No physical hardware verification.
+
+Development principle: benchmark fixtures are regression evidence,
+not transformation rules. Optimizations must apply to a documented
+semantic subset independent of source names or expected outputs and
+have positive and negative tests. Expand profile scope only after
+equivalence and timing regressions are assessed. Next: guard-range
+proofs, checked arithmetic elimination, broader generic copy/branch
+optimizations. Remaining flash gap to XC8 Os: 42 words.
