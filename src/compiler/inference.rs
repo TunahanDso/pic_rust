@@ -83,6 +83,10 @@ impl Compiler {
             Expr::Binary(b)=>{
                 if matches!(b.op,BinOp::Eq(_)|BinOp::Ne(_)|BinOp::Lt(_)|BinOp::Le(_)|BinOp::Gt(_)|BinOp::Ge(_))&&(self.wide_hint(&b.left).is_some()||self.wide_hint(&b.right).is_some()){return Ok(Some(Scalar::Bool))}
                 let a=self.scalar_evidence(&b.left)?;
+                if matches!(b.op,BinOp::Shl(_)|BinOp::Shr(_)){
+                    if a==Some(Scalar::Bool)||number(&b.right).is_err()||number(&b.right)? >=8{return err("byte shift requires u8 and literal count 0..7")}
+                    return Ok(a)
+                }
                 let c=self.scalar_evidence(&b.right)?;
                 match b.op{
                     BinOp::And(_)|BinOp::Or(_)=>{
