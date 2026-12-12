@@ -57,3 +57,29 @@ and real-time latency/WCET remain pending.
 
 Next: typed helper ABI and safe shared state, then bounded GPIO/table
 and UART recovery operations required for real applications.
+
+
+## CEP-14C2 — Typed byte ABI
+
+C1 integration CI 49032419841 completed successfully, including
+the eight-entry native stack fixture. C2 candidate bd7f215, tests
+c8f9b9b; separate CI confirmation required.
+
+Timer2 helpers now accept zero to two u8 value parameters and
+return unit or u8. One argument and a byte result use W; two
+arguments use ISR-only scratch 0x60/0x61. Callee parameters are
+copied into private fixed frames. Live caller expression scratch
+is spilled to private caller RAM and restored around the native
+CALL; the result is preserved through private temporary 0x68.
+The high-water mark includes argument staging and spill storage.
+The existing two-helper-depth and four-foreground-depth bounds
+are unchanged. Source-level nested argument evaluation does not
+itself increase active hardware CALL depth.
+
+Explicit byte returns and byte tail expressions are supported.
+References, bool/wide values, more than two arguments, cross-domain
+calls, recursion, and exhausted ISR RAM remain rejected. No new
+HAL access, arrays, reentrant interrupt support or real-time
+deadline guarantees. Tests cover nested arguments, noncommutative
+argument order, caller scratch across helper-to-helper calls,
+explicit returns and signature restrictions.
