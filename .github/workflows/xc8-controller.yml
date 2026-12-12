@@ -6,6 +6,11 @@ on:
       - 'benchmarks/xc8_controller/**'
       - '.github/workflows/xc8-controller.yml'
       - 'src/simulator.rs'
+      - 'src/compiler.rs'
+      - 'src/compiler/**'
+      - 'src/pic16.rs'
+      - 'src/device.rs'
+      - 'tests/fixtures/gemini_challenge/**'
 permissions:
   contents: read
 jobs:
