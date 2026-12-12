@@ -23,3 +23,36 @@ Challenge intake requires corrected source from its author,
 reference build/behavior and explicit bounded-resource assumptions.
 Keep original C and all variants separate. General compiler
 development continues independently of this challenge.
+
+
+## Author revision 2 — compile acceptance
+
+Source revision2.c preserved at e9d865e; workflow fcad5ec,
+run 49024320955, artifact 16638007203. Real XC8 4.00 / DFP 1.9.176
+all five variants produce HEX with exit 0.
+
+| Optimization | Program words | Data bytes |
+|---|---:|---:|
+| O0 | 2709 | 149 |
+| O1 | 2450 | 149 |
+| O2 | 2272 | 149 |
+| O3 | 1860 | 144 |
+| Os | 1706 | 144 |
+
+Compile acceptance only: no runtime/physical validation or measured
+native stack peak. Revised code removes the original bitfield/union
+and uses a bounded recyclable free list, enables PEIE, initializes TRISA,
+and uses a leaf ISR. These are material changes to the challenge.
+The fixed fib_rec(6) call is not independent proof of runtime-variable
+recursion. The 8 MHz internal oscillator differs from current RustPIC
+4 MHz XT. BRGH=1, BRG16=0, SPBRG=12 gives 8000000/(16*13)=38461.54 baud,
+not 9600; 9600 requires SPBRG=51 in that mode. TMR0 prescale 256 gives
+nominal 32.768 ms per overflow. Signed t0_ticks++ is not portably
+wrapping, 16-bit foreground reads are non-atomic, and flag read/clear
+may lose concurrent events. Native stack depth must be verified
+from generated machine execution, not the introductory comment.
+RustPIC equivalent not yet implemented. Keep both versions frozen.
+
+CEP-09F full RustPIC CI 49024228804 passed after independent expression
+oracle gained ADDLW/SUBLW semantics. Both frozen Gemini tests pass:
+CH001 1277 words, CH002 328 words. Neither fixture changed.
