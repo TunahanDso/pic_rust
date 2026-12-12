@@ -756,3 +756,29 @@ mod cross_compiler_benchmark {
         std::fs::write(dir.join("simulation-results.txt"),report).unwrap();
     }
 }
+
+#[cfg(test)]
+mod eeprom_protocol_tests{
+    use super::*;
+    #[test]
+    fn unlock_sequence_is_required_and_completion_is_delayed(){
+        // Bank 2: EEADR=255, EEDAT=0x5a; bank 3: enable data writes.
+        let prefix=[0x1283,0x1703,0x30ff,0x008d,0x305a,0x008c,0x1683,0x138c,0x150c];
+        for suffix in [
+            vec![0x3055,0x008d,0x30aa,0x008d,0x148c],
+            vec![0x3054,0x008d,0x30aa,0x008d,0x148c],
+            vec![0x3055,0x008d,0,0x30aa,0x008d,0x148c],
+            vec![0x148c],
+        ].into_iter().enumerate(){
+            let (i,suffix)=suffix;let mut words=prefix.to_vec();words.extend(suffix);
+            let end=words.len()as u16;words.push(0x2800|end);
+            let mut m=Machine::new("pic16f887",words).unwrap();m.run(30).unwrap();
+            assert_eq!(m.eeprom_byte(255).unwrap(),255);
+            assert_eq!(m.memory(0x18c)&2!=0,i==0);
+            m.run(5000).unwrap();
+            assert_eq!(m.eeprom_byte(255).unwrap(),if i==0{0x5a}else{255});
+            assert_eq!(m.memory(0x18c)&2,0);
+            assert_eq!(m.memory(0x0d)&0x10!=0,i==0);
+        }
+    }
+}
