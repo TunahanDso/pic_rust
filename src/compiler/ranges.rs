@@ -39,6 +39,10 @@ impl Compiler{
         };
         if let Some(i)=self.byte_interval(e){return usize::from(i.hi)<len}
         if let Expr::Binary(b)=e{
+            if b.attrs.is_empty()&&matches!(b.op,BinOp::Shr(_))
+                &&self.wide_hint(&b.left).is_none()&&self.infer_local(&b.left)==Ok(Scalar::Byte){
+                if let Ok(k)=number(&b.right){if k<8&&(255usize>>k)<len{return true}}
+            }
             if b.attrs.is_empty()&&matches!(b.op,BinOp::BitAnd(_)){
                 for (operand,mask) in [(&*b.left,&*b.right),(&*b.right,&*b.left)]{
                     if self.wide_hint(operand).is_none()&&self.infer_local(operand)==Ok(Scalar::Byte){
