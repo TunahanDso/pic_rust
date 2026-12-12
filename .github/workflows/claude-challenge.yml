@@ -1,0 +1,51 @@
+name: Claude PIC16 challenge
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'benchmarks/claude_challenge/**'
+      - '.github/workflows/claude-challenge.yml'
+permissions:
+  contents: read
+jobs:
+  xc8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned Microchip toolchain
+        run: |
+          mkdir -p /tmp/xc8 /tmp/pic16dfp claude-output
+          curl --fail --location --retry 2 'https://ww1.microchip.com/downloads/aemDocuments/documents/DEV/ProductDocuments/SoftwareTools/xc8-v4.00-full-install-linux-x64.tar.xz' -o /tmp/xc8.tar.xz
+          echo "a24104a8f1fa3dcd2e18d8e42c08485a6c26d5789960ed8bcc7e6bdc2c6b46c6  /tmp/xc8.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/xc8.tar.xz -C /tmp/xc8
+          XC8="$(find /tmp/xc8 -name xc8-cc -print -quit)"
+          test -n "$XC8"
+          dirname "$XC8" >> "$GITHUB_PATH"
+          curl --fail --location --retry 2 "https://packs.download.microchip.com/Microchip.PIC16Fxxx_DFP.1.9.176.atpack" -o /tmp/pic16dfp.atpack
+          sha256sum /tmp/pic16dfp.atpack | tee claude-output/dfp-sha256.txt
+          unzip -q /tmp/pic16dfp.atpack -d /tmp/pic16dfp
+          echo "DFP=/tmp/pic16dfp/xc8" >> "$GITHUB_ENV"
+      - name: Compile original C at all optimization levels
+        run: |
+          xc8-cc --version | tee claude-output/xc8-version.txt
+          cp benchmarks/claude_challenge/original.c claude-output/
+          sha256sum claude-output/original.c | tee claude-output/source-sha256.txt
+          for opt in O0 O1 O2 O3 Os; do
+            mkdir -p "claude-output/$opt"
+            (
+              cd "claude-output/$opt"
+              cp ../original.c .
+              set +e
+              xc8-cc -mcpu=16F887 -mdfp="$DFP" "-$opt" -Wl,-Map=original.map -Wa,-a -o original.elf original.c > build.log 2>&1
+              rc=$?
+              cat build.log
+              printf '%s exit=%s hex=%s\n' "$opt" "$rc" "$(test -s original.hex && echo yes || echo no)" | tee status.txt
+            )
+          done
+          cat claude-output/*/status.txt | tee claude-output/status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: claude-frozen-c-evidence
+          path: claude-output/
