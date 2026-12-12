@@ -158,6 +158,38 @@ impl Compiler{
         if self.device.id!="pic16f887"{return err("HAL currently supports PIC16F887 only");}
         if self.memory.leaf||self.timer2_isr||self.timer0_isr{return err("HAL currently requires non-interrupt firmware");}
         if !c.attrs.is_empty()||crate::hal::value(name)!=wants_value{return err("HAL call argument or return mismatch");}
+        if matches!(name,"hal_eeprom_read"|"hal_eeprom_write"){
+            let write=name=="hal_eeprom_write";
+            if c.args.len()!=if write{2}else{1}{return err("EEPROM argument count mismatch")}
+            let address=number(&c.args[0])?;
+            if address>255{return err("EEPROM address must be 0..255")}
+            // Evaluate the data expression before touching EEPROM registers.
+            // Save it in common scratch while waiting for any prior write.
+            let slot=self.memory.scratch(self.depth)?;
+            if write{self.expr(&c.args[1])?;self.emit(I::Movwf(slot));}
+            self.bank(0x18c)?;
+            let poll=self.pos();self.emit(I::Bit(B::Btfsc,0x0c,1));self.back(poll)?;
+            self.bank(0x10d)?;self.byte(address)?;self.emit(I::Movwf(0x0d));
+            if write{self.emit(I::Byte(O::Movf,slot,Dest::W));self.emit(I::Movwf(0x0c));}
+            self.bank(0x18c)?;self.emit(I::Bit(B::Bcf,0x0c,7)); // data, not Flash
+            if !write{
+                self.emit(I::Bit(B::Bsf,0x0c,0));
+                self.bank(0x10c)?;self.emit(I::Byte(O::Movf,0x0c,Dest::W));self.bank(0)?;
+                return Ok(())
+            }
+            // Save only the former GIE bit, not the mutable interrupt flags.
+            self.emit(I::Byte(O::Movf,d::INTCON,Dest::W));self.emit(I::Movwf(slot));
+            self.emit(I::Bit(B::Bcf,d::INTCON,7));
+            self.emit(I::Bit(B::Bsf,0x0c,2)); // WREN
+            self.emit(I::Literal(L::Movlw,0x55));self.emit(I::Movwf(0x0d));
+            self.emit(I::Literal(L::Movlw,0xaa));self.emit(I::Movwf(0x0d));
+            self.emit(I::Bit(B::Bsf,0x0c,1)); // WR: exact unlock adjacency
+            self.emit(I::Bit(B::Bcf,0x0c,2));
+            self.emit(I::Bit(B::Btfsc,slot,7));self.emit(I::Bit(B::Bsf,d::INTCON,7));
+            let poll=self.pos();self.emit(I::Bit(B::Btfsc,0x0c,1));self.back(poll)?;
+            self.bank(0)?;self.emit(I::Bit(B::Bcf,0x0d,4)); // consume EEIF
+            return Ok(())
+        }
         if name=="hal_gpio_write"{
             if c.args.len()!=2{return err("hal_gpio_write requires a literal port and a byte expression");}
             let port=number(&c.args[0]).map_err(|e|located(e,c.args[0].span()))?;
