@@ -350,17 +350,8 @@ impl Compiler{
     }
     fn user_call_into(&mut self,c:&syn::ExprCall,wants_value:Option<Scalar>,destination:Option<u8>)->R<()>{
         if !c.attrs.is_empty(){return err("call attributes unsupported");}
-        if self.memory.leaf{
-            // Explicit Timer2 helpers only: no value, args, live expression
-            // scratch or cross-source calls. Ordinary foreground functions
-            // are never copied into this compiler instance.
-            let name=ident(&c.func)?;
-            if self.timer0_isr||self.uart_rx_leaf||self.freestanding||wants_value.is_some()||destination.is_some()||!c.args.is_empty()||self.depth!=0||!self.functions.contains_key(&name){
-                return err("ISR leaf permits only declared Timer2 unit helpers");
-            }
-            let p=self.jump();self.calls.push((p,name.clone()));
-            self.edges.entry(self.current.clone()).or_default().push(name);
-            return Ok(())
+        if self.memory.leaf&&(self.timer0_isr||self.uart_rx_leaf||self.freestanding){
+            return err("ISR leaf permits only declared Timer2 helpers")
         }
         let name=ident(&c.func)?;
         let f=self.functions.get(&name).cloned().ok_or_else(||format!("unknown function {name}"))?;
@@ -368,7 +359,9 @@ impl Compiler{
         self.call_function(name,f,&args,wants_value,destination)
     }
     fn call_function(&mut self,name:String,f:Function,args:&[Expr],wants_value:Option<Scalar>,destination:Option<u8>)->R<()>{
-        if self.memory.leaf{return err("ISR leaf cannot call user functions")}
+        if self.memory.leaf&&(self.timer0_isr||self.uart_rx_leaf||self.freestanding||!self.functions.contains_key(&name)||!irq_helper_signature(&f)||destination.is_some()){
+            return err("ISR leaf permits only declared Timer2 byte/unit helpers")
+        }
         if f.returns!=wants_value || args.len()!=f.params.len(){return err("function argument or return type mismatch");}
         let wide_return=match wants_value{Some(Scalar::Wide(w))=>Some(w),_=>None};
         if wide_return.is_some()!=destination.is_some(){return err("invalid wide return destination");}
@@ -406,8 +399,9 @@ impl Compiler{
         self.frame_calls.push((self.current.clone(),name.clone(),self.next));
         let p=self.pos();self.emit(I::Nop);self.calls.push((p,name.clone()));
         self.edges.entry(self.current.clone()).or_default().push(name);
-        // Callee result in W. 0x72 is reserved common scratch; no calls or
-        // conditional lowering intervene between the save and reload.
+        // Callee result in W. The selected memory layout supplies the
+        // private temporary (foreground 0x72, ISR 0x68). No calls intervene
+        // between the save and reload.
         if let (Some(w),Some(to))=(wide_return,destination){
             // Capture all return bytes before restoring caller scratch.
             for i in 0..wide::bytes(w){
@@ -928,6 +922,12 @@ fn signature(f:&ItemFn)->R<Function>{
     let returns=match &s.output{ReturnType::Default=>None,ReturnType::Type(_,t)=>Some(Scalar::from_type(t).ok_or("expected unit, u8, u16, u32 or bool return")?)};
     Ok(Function{ast:f.clone(),params,returns})
 }
+// Deliberately bounded typed ISR ABI; no pointers, references, wide
+// results or shared foreground parameter storage.
+fn irq_helper_signature(f:&Function)->bool{
+    f.params.len()<=2&&f.params.iter().all(|(_,p)|*p==Parameter::Value(Scalar::Byte))
+        &&matches!(f.returns,None|Some(Scalar::Byte))
+}
 fn check_depth(name:&str,edges:&BTreeMap<String,Vec<String>>,stack:&mut Vec<String>,max_calls:usize)->R<()>{
     if stack.iter().any(|n|n==name){return err("recursive calls unsupported");}
     // Reserve one hardware stack level for the delay routine.
@@ -1047,7 +1047,7 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
             }
             let mut bare=f.clone();bare.attrs.clear();
             let fun=signature(&bare)?;
-            if fun.returns.is_some()||!fun.params.is_empty(){return err("interrupt helper must have no arguments or return value")}
+            if !irq_helper_signature(&fun){return err("interrupt helper accepts up to two u8 parameters and unit or u8 return")}
             if irq_helpers.insert(name,fun).is_some(){return err("duplicate interrupt helper")}
             continue
         }
@@ -1141,9 +1141,27 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
         for (name,fun) in helpers{
             leaf.current=name.clone();leaf.addresses.insert(name,leaf.pos());
             leaf.next=leaf.high;
-            leaf.return_context=Some(None);
-            leaf.block(&fun.ast.block)?;
+            leaf.enter();
+            let bytes=fun.params.len();
+            for (i,(param,_)) in fun.params.iter().enumerate(){
+                let addr=leaf.alloc()?;
+                if bytes>1{leaf.emit(I::Byte(O::Movf,leaf.memory.scratch(i as u8)?,Dest::W));}
+                leaf.emit(I::Movwf(addr));
+                leaf.bind(param.clone(),addr,false,Layout::Byte,true,fun.ast.sig.inputs[i].span());
+            }
+            leaf.return_context=Some(fun.returns);
+            let stmts=&fun.ast.block.stmts;
+            if let Some(ty)=fun.returns{
+                let Some((last,rest))=stmts.split_last() else{return err("missing interrupt helper return value")};
+                for stmt in rest{leaf.stmt(stmt)?;}
+                match last{
+                    Stmt::Expr(Expr::Return(_),_)=>leaf.stmt(last)?,
+                    Stmt::Expr(e,None)=>leaf.return_value(e,ty)?,
+                    _=>return err("byte interrupt helper requires tail expression or explicit return"),
+                }
+            }else{for stmt in stmts{leaf.stmt(stmt)?;}}
             leaf.return_context=None;
+            leaf.leave();
             leaf.emit(I::Return);
         }
         check_depth(&handler.ast.sig.ident.to_string(),&leaf.edges,&mut Vec::new(),2)?;
