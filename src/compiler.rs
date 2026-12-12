@@ -21,6 +21,7 @@ mod traits;
 mod devirtualize;
 mod formatting;
 mod frames;
+mod bank_opt;
 mod enumeration;
 mod reference;
 mod wide;
@@ -1038,6 +1039,17 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
                 return Err(format!("[line {}, col {}] use of moved or uninitialized binding '{}' in {} (source block {}, operation {})",binding.line,binding.column,binding.name,function.function,error.block,error.operation));
             }
         }
+    }
+    let mut main_entry=main_entry;
+    // Stage the native optimization in the freestanding profile first.
+    // Other profiles retain their established instruction timing.
+    if free&&measure.is_none(){
+        let entries:Vec<_>=c.addresses.values().copied().chain([main_entry]).collect();
+        let (code,map)=bank_opt::compact(c.code,&entries,c.timer2_isr||c.timer0_isr);
+        c.code=code;main_entry=map[main_entry];
+        for pc in c.addresses.values_mut(){*pc=map[*pc];}
+        for b in &mut c.bindings{b.storage_begin=map[b.storage_begin];b.lexical_end=b.lexical_end.map(|pc|map[pc]);}
+        for a in &mut c.accesses{a.symbolic_pc=map[a.symbolic_pc];}
     }
     let report=if inspect{
         let mut entries:Vec<_>=c.addresses.iter().map(|(name,pc)|(name.clone(),*pc)).collect();
