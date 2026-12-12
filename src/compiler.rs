@@ -22,6 +22,7 @@ mod devirtualize;
 mod formatting;
 mod frames;
 mod bank_opt;
+mod retlw;
 mod enumeration;
 mod reference;
 mod wide;
@@ -82,6 +83,8 @@ struct Function { ast:ItemFn, params:Vec<(String,Parameter)>, returns:Option<Sca
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, timer0_isr:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,FieldType)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
+    shared_tables:retlw::Tables,
+    shared_tables_enabled:bool,
     frame_calls:Vec<(String,String,u8)>,
     unit_records:std::collections::BTreeSet<String>,
     fmt_sinks:std::collections::BTreeSet<String>,
@@ -431,6 +434,9 @@ impl Compiler{
             return self.byte(*table.get(i as usize).ok_or("constant table index out of bounds")? as u16);
         }
         self.index_byte(&index.index)?;
+        if self.shared_tables_enabled&&(4..=64).contains(&table.len()){
+            self.shared_tables.lower(&mut self.code,table);return Ok(())
+        }
         let slot=self.alloc()?;
         self.emit(I::Movwf(slot));
         let mut exits=Vec::new();
@@ -839,17 +845,23 @@ fn compile_with_layout(source:&str,device:d::Device,memory:MemoryLayout)->R<(Vec
     Ok((words,slots))
 }
 fn compile_with_report(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool)->R<(Vec<u16>,u8,Option<flow::FlowReport>)>{
-    match compile_pass(source,device,memory,inspect,None,None){
+    match compile_with_tables(source,device,memory,inspect,true){
+        Err(e) if e==retlw::FALLBACK=>compile_with_tables(source,device,memory,inspect,false),
+        result=>result,
+    }
+}
+fn compile_with_tables(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,shared:bool)->R<(Vec<u16>,u8,Option<flow::FlowReport>)>{
+    match compile_pass(source,device,memory,inspect,None,None,shared){
         Err(e) if memory==MemoryLayout::default()&&e.contains("bank-zero variable RAM exhausted")=>{
             let mut measured=frames::Measure::default();
-            compile_pass(source,device,memory,false,Some(&mut measured),None)?;
+            compile_pass(source,device,memory,false,Some(&mut measured),None,shared)?;
             let bases=measured.bases(memory)?;
-            compile_pass(source,device,memory,inspect,None,Some(&bases))
+            compile_pass(source,device,memory,inspect,None,Some(&bases),shared)
         }
         result=>result
     }
 }
-fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mut measure:Option<&mut frames::Measure>,bases:Option<&BTreeMap<String,u8>>)->R<(Vec<u16>,u8,Option<flow::FlowReport>)>{
+fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mut measure:Option<&mut frames::Measure>,bases:Option<&BTreeMap<String,u8>>,shared:bool)->R<(Vec<u16>,u8,Option<flow::FlowReport>)>{
     if memory.leaf{return err("leaf layout is for isolated handler lowering only");}
     if memory!=MemoryLayout::default()&&device.id!="pic16f887"{return err("experimental interrupt memory layout requires PIC16F887");}
     let ast=syn::parse_file(source).map_err(|e|located(e.to_string(),e.span()))?;
@@ -858,6 +870,7 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
     let fmt_imports=ast.items.iter().filter(|i|matches!(i,Item::Use(u) if formatting::write_import(u))).count();
     if fmt_imports>1||fmt_imports==1&&trait_contracts.contains_key("Write"){return err("duplicate Write trait import")}
     let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
+    c.shared_tables_enabled=free&&shared;
     let mut handler:Option<Function>=None;
     let timer0=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="timer0"))));
     let timer0=timer0||free&&ast.items.iter().any(|i|matches!(i,Item::Fn(f) if f.sig.ident=="isr"));
@@ -1060,6 +1073,14 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
         for pc in c.addresses.values_mut(){*pc=map[*pc];}
         for b in &mut c.bindings{b.storage_begin=map[b.storage_begin];b.lexical_end=b.lexical_end.map(|pc|map[pc]);}
         for a in &mut c.accesses{a.symbolic_pc=map[a.symbolic_pc];}
+        // The shared table is a leaf call, using the existing reserved
+        // delay-call level (never nested inside the delay routine).
+        // The ISR cannot call it and preserves PCLATH and W/STATUS.
+        for (name,pc) in std::mem::take(&mut c.shared_tables).finish(&mut c.code,&map,device.flash_words)?{c.addresses.insert(name,pc);}
+    }else if !c.shared_tables.sites.is_empty(){
+        // Measurement must never export an image with unresolved placeholders.
+        let map:Vec<_>=(0..=c.code.len()).collect();
+        std::mem::take(&mut c.shared_tables).finish(&mut c.code,&map,device.flash_words)?;
     }
     let report=if inspect{
         let mut entries:Vec<_>=c.addresses.iter().map(|(name,pc)|(name.clone(),*pc)).collect();
