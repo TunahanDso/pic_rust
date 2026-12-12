@@ -39,7 +39,7 @@ impl Compiler{
         }
         if self.memory!=MemoryLayout::default()&&!self.timer0_isr{return err("scalar statics require non-interrupt or Timer0 memory layout")}
         let ty=Scalar::from_type(&s.ty).ok_or("expected scalar static type")?;
-        if self.timer0_isr&&mutable&&ty!=Scalar::Wide(2){return err("Timer0 shared mutable statics restricted to u16")}
+        if self.timer0_isr&&mutable&&!matches!(ty,Scalar::Byte|Scalar::Wide(2)){return err("Timer0 shared mutable statics restricted to u8/u16")}
         if !matches!(&*s.expr,Expr::Lit(_)){return err("static scalar initializer must be literal")}
         let addr=self.wide_alloc(ty.width())?;
         match ty{
