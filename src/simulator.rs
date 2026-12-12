@@ -17,6 +17,8 @@ pub struct Machine {
  pub breakpoints:BTreeSet<u16>,pub halted:Option<String>,pub trace:Vec<(u64,u16,u16)>,
  interrupt_active:bool,
  eeprom:[u8;256], ee_key:Option<(u8,u64)>, ee_pending:Option<(u8,u8,u64)>,
+ // Architectural instruction history is independent of the public debugger trace.
+ ee_opcodes:[u16;5],
  analog_inputs:[Option<u16>;4], adc_pending:Option<AdcConversion>,
  uart_tx:uart_tx::Tx,uart_rx:uart_rx::Rx,
  timer0_phase:u16, timer0_inhibit:u8, timer1_phase:u8, prescale_phase:u8, timer_post:u8, duty_latch:u16, duty1_latch:u16, ram:[u8;512],inputs:[u8;4],pub gpio_events:Vec<(u64,u8)>,
@@ -27,9 +29,9 @@ impl Machine {
  pub fn new(target:&str,program:Vec<u16>)->Result<Self,String>{
   let device=*device_info(target).ok_or("Unsupported simulator target")?;
   if program.is_empty()||program.len()>device.flash_words||program.iter().any(|w|*w>0x3fff){return Err("Invalid program image".into());}
-  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,eeprom:[255;256],ee_key:None,ee_pending:None,analog_inputs:[None;4],adc_pending:None,uart_tx:Default::default(),uart_rx:Default::default(),timer0_phase:0,timer0_inhibit:0,timer1_phase:0,prescale_phase:0,timer_post:0,duty_latch:0,duty1_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
+  let mut m=Self{device,program,pc:0,w:0,cycles:0,stack:vec![],breakpoints:BTreeSet::new(),halted:None,trace:vec![],interrupt_active:false,eeprom:[255;256],ee_key:None,ee_pending:None,ee_opcodes:[0xffff;5],analog_inputs:[None;4],adc_pending:None,uart_tx:Default::default(),uart_rx:Default::default(),timer0_phase:0,timer0_inhibit:0,timer1_phase:0,prescale_phase:0,timer_post:0,duty_latch:0,duty1_latch:0,ram:[0;512],inputs:[0;4],gpio_events:vec![],signals:VecDeque::new(),capture_signals:false,signal_dropped:0};m.reset();Ok(m)
  }
- pub fn reset(&mut self){let interrupted=self.ee_pending.take().is_some();self.ee_key=None;self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.analog_inputs=[None;4];self.adc_pending=None;self.uart_tx=Default::default();self.uart_rx=Default::default();self.ram=[0;512];if interrupted{self.ram[0x18c]=8;}self.timer0_phase=0;self.timer0_inhibit=0;if self.device.id=="pic16f887"{self.ram[0x81]=255;self.ram[0x188]=255;self.ram[0x189]=63;self.ram[0x98]=2;}self.timer1_phase=0;self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.duty1_latch=0;self.ram[0x92]=255;self.ram[0x19d]=1;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
+ pub fn reset(&mut self){let interrupted=self.ee_pending.take().is_some();self.ee_key=None;self.ee_opcodes=[0xffff;5];self.pc=0;self.w=0;self.cycles=0;self.stack.clear();self.halted=None;self.interrupt_active=false;self.analog_inputs=[None;4];self.adc_pending=None;self.uart_tx=Default::default();self.uart_rx=Default::default();self.ram=[0;512];if interrupted{self.ram[0x18c]=8;}self.timer0_phase=0;self.timer0_inhibit=0;if self.device.id=="pic16f887"{self.ram[0x81]=255;self.ram[0x188]=255;self.ram[0x189]=63;self.ram[0x98]=2;}self.timer1_phase=0;self.prescale_phase=0;self.timer_post=0;self.duty_latch=0;self.duty1_latch=0;self.ram[0x92]=255;self.ram[0x19d]=1;self.ram[3]=0x18;for p in 0x85..=0x88{self.ram[p]=255;}self.trace.clear();self.gpio_events.clear();self.inputs=[0;4];self.clear_signals();}
  fn canonical(&self,a:usize)->usize{let f=a&127;if self.device.id=="pic16f887"&&a&511==0x101{return 1;}if self.device.id=="pic16f887"&&a&511==0x181{return 0x81;}if [2,3,4,10,11].contains(&f)||f>=0x70{f}else{a&511}}
  pub fn memory(&self,address:u16)->u8{
   let a=self.canonical(address as usize);
@@ -222,7 +224,7 @@ impl Machine {
     if !busy&&old&2==0&&v&0x86==6{
         // Require adjacent MOVLW 55/MOVWF EECON2/MOVLW AA/
         // MOVWF EECON2/BSF EECON1,WR, with interrupts masked.
-        let exact=self.trace.len()>=5&&self.trace[self.trace.len()-5..].iter().map(|x|x.2).eq([0x3055,0x008d,0x30aa,0x008d,0x148c]);
+        let exact=self.ee_opcodes==[0x3055,0x008d,0x30aa,0x008d,0x148c];
         if exact&&self.ram[11]&0x80==0&&self.ee_key==Some((0xaa,self.cycles-1)){
             self.ee_pending=Some((self.ram[0x10d],self.ram[0x10c],self.cycles+4000));
             self.ram[0x18c]|=2;
@@ -314,6 +316,7 @@ impl Machine {
  fn execute(&mut self)->Result<(),String>{
   let address=self.pc;let word=*self.program.get(address as usize).ok_or_else(||format!("PC outside loaded image: {address:04X}"))?;
   let start_cycles=self.cycles;let before=self.memory(self.device.gpio_port());self.pc+=1;self.cycles+=1;
+  if self.device.id=="pic16f887"{self.ee_opcodes.rotate_left(1);self.ee_opcodes[4]=word;}
   self.trace.push((self.cycles,address,word));if self.trace.len()>256{self.trace.drain(..128);}
   let f=word&127;let k=word as u8;
   match word{
@@ -780,5 +783,47 @@ mod eeprom_protocol_tests{
             assert_eq!(m.memory(0x18c)&2,0);
             assert_eq!(m.memory(0x0d)&0x10!=0,i==0);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod eeprom_debugger_independence_tests{
+    use super::*;
+
+    fn fixture(valid:bool)->Machine{
+        let mut words=vec![0x1283,0x1703,0x30ff,0x008d,0x305a,0x008c,0x1683,0x138c,0x150c];
+        // Invalid: load 0xaa from a common RAM byte rather than the
+        // required MOVLW opcode. The key values and timing still match.
+        words.extend([0x3055,0x008d,if valid{0x30aa}else{0x0870},0x008d,0x148c]);
+        let end=words.len()as u16;words.push(0x2800|end);
+        let mut m=Machine::new("pic16f887",words).unwrap();
+        m.ram[0x70]=0xaa;
+        m
+    }
+
+    #[test]
+    fn clearing_debug_trace_does_not_cancel_valid_eeprom_write(){
+        let mut m=fixture(true);
+        for _ in 0..14{m.trace.clear();m.step().unwrap();}
+        assert_ne!(m.memory(0x18c)&2,0);
+        assert_eq!(m.eeprom_byte(255).unwrap(),255);
+        m.trace.clear();m.run(5000).unwrap();
+        assert_eq!(m.eeprom_byte(255).unwrap(),0x5a);
+        assert_eq!(m.memory(0x18c)&2,0);
+        assert_ne!(m.memory(0x0d)&0x10,0);
+    }
+
+    #[test]
+    fn changing_debug_trace_cannot_make_invalid_unlock_valid(){
+        let mut m=fixture(false);
+        for _ in 0..13{m.step().unwrap();}
+        // Alter only diagnostic state, not simulated architectural state.
+        m.trace=vec![(0,0,0x3055),(0,0,0x008d),(0,0,0x30aa),(0,0,0x008d)];
+        m.step().unwrap();
+        assert_eq!(m.memory(0x18c)&2,0);
+        m.run(5000).unwrap();
+        assert_eq!(m.eeprom_byte(255).unwrap(),255);
+        assert_eq!(m.memory(0x0d)&0x10,0);
     }
 }
