@@ -46,3 +46,45 @@ fn frozen_controller_shares_lut_and_reduces_flash(){
     assert_eq!(b.image.iter().filter(|&&w|w&0x3c00==0x3400).count(),8);
     println!("CEP-09C controller: {} words; foreground slots={}",b.words,b.bank_zero_slots);
 }
+
+#[test]
+fn proven_masked_indices_share_table_and_preserve_values(){
+    let s=SOURCE.replace("LUT[i as usize]","LUT[(i & 7) as usize]").replace("OTHER[i as usize]","OTHER[(i & 3) as usize]");
+    let b=build(&s,TARGET,CLOCK_HZ).unwrap();
+    let r=analyze_control_flow(&s,TARGET,CLOCK_HZ).unwrap();
+    let pc=r.function_entries.iter().find(|(n,_)|n.starts_with("<retlw:")).unwrap().1;
+    assert_eq!(b.image[pc+3],0x0782);
+    assert_eq!(b.image.iter().filter(|&&w|w&0x3c00==0x3400).count(),8);
+    let lut=[1u8,15,35,70,120,180,225,255];
+    for i in 0..=255u8{
+        let mut m=Machine::from_build(&b).unwrap();m.input(6,i).unwrap();m.run(1000).unwrap();
+        assert_eq!(m.latch(8),lut[(i&7)as usize].wrapping_add(lut[(i&3)as usize]));
+        assert!(m.stack.is_empty());
+    }
+}
+#[test]
+fn mixed_proven_and_unproven_sites_preserve_traps(){
+    let s=SOURCE.replace("LUT[i as usize]","LUT[(i & 7) as usize]");
+    let b=build(&s,TARGET,CLOCK_HZ).unwrap();
+    let r=analyze_control_flow(&s,TARGET,CLOCK_HZ).unwrap();
+    let pc=r.function_entries.iter().find(|(n,_)|n.starts_with("<retlw:")).unwrap().1;
+    assert_eq!(b.image[pc+7],0x0782);
+    assert!(b.image.contains(&(0x2000|pc as u16)));
+    assert!(b.image.contains(&(0x2000|(pc+4)as u16)));
+    assert_eq!(b.image.iter().filter(|&&w|w&0x3c00==0x3400).count(),8);
+    for i in 0..=255u8{
+        let mut m=Machine::from_build(&b).unwrap();m.input(6,i).unwrap();m.run(1000).unwrap();
+        if i>=8{assert_eq!(m.latch(8),0);assert_eq!(m.stack.len(),1);}
+        else{assert_eq!(m.latch(8),[1u8,15,35,70,120,180,225,255][i as usize].wrapping_mul(2));}
+    }
+}
+#[test]
+fn wide_indices_and_insufficient_masks_are_not_assumed_safe(){
+    for expr in ["(i & 15) as usize","(i as u16) as usize"]{
+        let s=SOURCE.replace("LUT[i as usize]",&format!("LUT[{expr}]"));
+        let b=build(&s,TARGET,CLOCK_HZ).unwrap();
+        let mut m=Machine::from_build(&b).unwrap();m.input(6,15).unwrap();m.run(1000).unwrap();
+        assert_eq!(m.latch(8),0);
+        assert_eq!(m.stack.len(),1);
+    }
+}
