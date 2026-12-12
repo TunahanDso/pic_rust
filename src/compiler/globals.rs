@@ -30,15 +30,31 @@ impl Compiler{
         if self.globals.contains_key(&name)||self.constants.contains_key(&name)||self.tables.contains_key(&name)||self.pointers.contains_key(&name){return err("duplicate global value")}
         let mutable=matches!(s.mutability,syn::StaticMutability::Mut(_));
         if let Type::Array(t)=&*s.ty{
-            if mutable{return err("mutable static arrays unsupported")}
+            if mutable{
+                if !self.timer2_isr||!is_u8(&t.elem){return err("mutable static byte arrays require Timer2 firmware")}
+                let n=number(&t.len)?;
+                if !(1..=8).contains(&n){return err("shared byte array length must be 1..8")}
+                let bytes=match &*s.expr{
+                    Expr::Array(a) if a.elems.len()==n as usize=>a.elems.iter().map(|e|u8::try_from(number(e)?).map_err(|_|"static byte out of range".into())).collect::<R<Vec<_>>>()?,
+                    Expr::Repeat(a) if number(&a.len)?==n=>vec![u8::try_from(number(&a.expr)?).map_err(|_|"static byte out of range")?;n as usize],
+                    _=>return err("shared array requires literal or repeat initializer"),
+                };
+                let addr=self.next;
+                for value in bytes{let a=self.alloc()?;self.byte(u16::from(value))?;self.emit(I::Movwf(a));}
+                let id=self.bindings.len();let p=s.ident.span().start();let layout=Layout::Array(n as u8);
+                self.bindings.push(flow::BindingInfo{id,function:GLOBAL_SCOPE.into(),name:name.clone(),layout:flow::BindingLayout::from(&layout),mutable:true,parameter:false,line:p.line,column:p.column+1,bank_zero_address:addr,storage_begin:self.pos(),lexical_end:None});
+                self.observe_raw(id,Projection::Whole,PlaceType::Aggregate,AccessKind::Initialize,s.ident.span());
+                self.globals.insert(name,Var{addr,mutable:true,layout,binding_id:id});return Ok(())
+            }
             let n=number(&t.len)? as usize;
             let Expr::Array(a)=&*s.expr else{return err("static byte table needs literal elements")};
             if !is_u8(&t.elem)||!(1..=64).contains(&n)||n!=a.elems.len(){return err("expected 1..64 u8 static table elements")}
             let bytes=a.elems.iter().map(|e|u8::try_from(number(e)?).map_err(|_|"static table byte out of range".into())).collect::<R<Vec<_>>>()?;
             self.tables.insert(name,bytes);return Ok(())
         }
-        if self.memory!=MemoryLayout::default()&&!self.timer0_isr{return err("scalar statics require non-interrupt or Timer0 memory layout")}
+        if self.memory!=MemoryLayout::default()&&!self.timer0_isr&&!self.timer2_isr{return err("scalar statics require supported memory layout")}
         let ty=Scalar::from_type(&s.ty).ok_or("expected scalar static type")?;
+        if self.timer2_isr&&mutable&&ty!=Scalar::Byte{return err("Timer2 shared mutable scalar must be u8")}
         if self.timer0_isr&&mutable&&!matches!(ty,Scalar::Byte|Scalar::Wide(2)){return err("Timer0 shared mutable statics restricted to u8/u16")}
         if !matches!(&*s.expr,Expr::Lit(_)){return err("static scalar initializer must be literal")}
         let addr=self.wide_alloc(ty.width())?;
