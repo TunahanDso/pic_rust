@@ -1184,9 +1184,11 @@ mod interrupt_memory_tests{
     compile_with_layout(source,d::Device::default(),MemoryLayout::interrupt_main())
  }
  fn nested(n:usize)->String{
-    let mut value="1u8".to_string();
+    // A genuinely dynamic innermost operand still requires n spills.
+    // Literal folding legitimately frees one spill in the old fixture.
+    let mut value="x".to_string();
     for _ in 0..n{value=format!("1u8.wrapping_add({value})");}
-    format!("fn main(){{write_reg(PORTC,{value});loop{{}}}}")
+    format!("fn main(){{let x=read_reg(PORTC);write_reg(PORTC,{value});loop{{}}}}")
  }
  #[test]fn legacy_and_interrupt_limits(){
     assert!(compile(&nested(13)).is_ok());
