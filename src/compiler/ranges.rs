@@ -23,6 +23,32 @@ impl Compiler{
         if let Some(id)=self.stable_byte(e){return Some(self.range_facts.get(&id).copied().unwrap_or(Interval::BYTE))}
         None
     }
+    // Prove the full source index, not its truncated low byte.
+    // A byte AND literal is bounded by the mask regardless of its
+    // operand value; the operand is still evaluated by normal lowering.
+    pub(super) fn table_index_proven(&self,e:&Expr,len:usize)->bool{
+        fn unparen(e:&Expr)->&Expr{if let Expr::Paren(p)=e{unparen(&p.expr)}else{e}}
+        let e=unparen(e);
+        let e=if let Expr::Cast(c)=e{
+            if !c.attrs.is_empty()||wide::width_of_type(&c.ty)!=Some(wide::USIZE)
+                ||self.wide_hint(&c.expr).is_some()||self.infer_local(&c.expr)!=Ok(Scalar::Byte){return false}
+            unparen(&c.expr)
+        }else{
+            if self.wide_hint(e).is_some(){return false}
+            e
+        };
+        if let Some(i)=self.byte_interval(e){return usize::from(i.hi)<len}
+        if let Expr::Binary(b)=e{
+            if b.attrs.is_empty()&&matches!(b.op,BinOp::BitAnd(_)){
+                for (operand,mask) in [(&*b.left,&*b.right),(&*b.right,&*b.left)]{
+                    if self.wide_hint(operand).is_none()&&self.infer_local(operand)==Ok(Scalar::Byte){
+                        if let Ok(k)=number(unparen(mask)){if k<=255&&(k as usize)<len{return true}}
+                    }
+                }
+            }
+        }
+        false
+    }
     pub(super) fn checked_byte_proven(&self,b:&syn::ExprBinary)->bool{
         let Some(a)=self.byte_interval(&b.left)else{return false};
         let Some(c)=self.byte_interval(&b.right)else{return false};
