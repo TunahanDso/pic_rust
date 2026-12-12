@@ -70,6 +70,27 @@ mod tests{
         }
     }
     #[test]
+    fn executes_at_every_near_boundary_placement(){
+        let values=vec![0u8,15,35,70,120,180,225,255];
+        for base in (240..260).chain(496..516).chain(1008..1028){
+            for index in 0..8{
+                let mut code=vec![I::Nop;base];
+                code[0]=I::Goto(5);
+                code[5]=I::Literal(L::Movlw,index);
+                code[7]=I::Goto(7);
+                let mut t=Tables::default();t.sites.insert(values.clone(),vec![6]);
+                let map:Vec<_>=(0..=code.len()).collect();
+                t.finish(&mut code,&map,2048).unwrap();
+                let words=code.into_iter().map(|i|i.encode().unwrap()).collect();
+                let mut m=crate::simulator::Machine::new("pic16f887",words).unwrap();
+                m.run(40).unwrap();
+                assert_eq!(m.w,values[index as usize],"base {base}, index {index}");
+                assert_eq!(m.pc,7);
+                assert!(m.stack.is_empty());
+            }
+        }
+    }
+    #[test]
     fn refuses_out_of_page_zero_placement(){
         let mut code=vec![I::Nop;2040];let mut t=Tables::default();
         t.lower(&mut code,vec![1,2,3,4,5,6,7,8]);
