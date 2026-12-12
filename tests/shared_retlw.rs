@@ -88,3 +88,23 @@ fn wide_indices_and_insufficient_masks_are_not_assumed_safe(){
         assert_eq!(m.stack.len(),1);
     }
 }
+
+#[test]
+fn guard_proof_and_wide_high_byte_trap(){
+    let s=SOURCE.replace("let a=LUT[i as usize];\n    let b=OTHER[i as usize];","let mut a:u8=0;let b:u8=0;if i<8{a=LUT[i as usize];}");
+    let b=build(&s,TARGET,CLOCK_HZ).unwrap();
+    let r=analyze_control_flow(&s,TARGET,CLOCK_HZ).unwrap();
+    let pc=r.function_entries.iter().find(|(n,_)|n.starts_with("<retlw:")).unwrap().1;
+    assert_eq!(b.image[pc+3],0x0782);
+    for i in 0..=255u8{
+        let mut m=Machine::from_build(&b).unwrap();m.input(6,i).unwrap();m.run(1000).unwrap();
+        assert_eq!(m.latch(8),if i<8{[1u8,15,35,70,120,180,225,255][i as usize]}else{0});
+    }
+    let s=SOURCE.replace("LUT[i as usize]","LUT[(i as usize)+256usize]");
+    let b=build(&s,TARGET,CLOCK_HZ).unwrap();
+    for i in [0,1,7,255]{
+        let mut m=Machine::from_build(&b).unwrap();m.input(6,i).unwrap();m.run(1000).unwrap();
+        assert_eq!(m.latch(8),0);
+        assert!(m.stack.is_empty()); // full-width trap occurs before table CALL
+    }
+}
