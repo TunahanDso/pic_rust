@@ -22,6 +22,7 @@ mod devirtualize;
 mod formatting;
 mod frames;
 mod bank_opt;
+mod ranges;
 mod retlw;
 mod enumeration;
 mod reference;
@@ -83,6 +84,7 @@ struct Function { ast:ItemFn, params:Vec<(String,Parameter)>, returns:Option<Sca
 struct Compiler {
     device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, timer0_isr:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,FieldType)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
+    range_facts:BTreeMap<usize,ranges::Interval>,
     shared_tables:retlw::Tables,
     shared_tables_enabled:bool,
     frame_calls:Vec<(String,String,u8)>,
@@ -468,8 +470,10 @@ impl Compiler{
                 if matches!(b.op,BinOp::Add(_)|BinOp::Sub(_)){
                     if self.memory.leaf{return err("checked arithmetic unsupported in ISR leaf")}
                     let add=matches!(b.op,BinOp::Add(_));
+                    let proven=self.checked_byte_proven(b);
                     let f=self.operands(&b.left,&b.right)?;
                     self.emit(I::Byte(if add{O::Addwf}else{O::Subwf},f,Dest::W));
+                    if proven{return Ok(())}
                     // Carry means addition overflow; cleared carry means subtraction underflow.
                     // A distinct fault block avoids entering a relocated skip/branch pair.
                     self.emit(I::Bit(if add{B::Btfsc}else{B::Btfss},d::STATUS,0));
@@ -771,9 +775,9 @@ impl Compiler{
             Expr::Match(m)=>self.enum_match(m,enumeration::MatchResult::Unit),
             Expr::If(i)=>{
                 if !i.attrs.is_empty(){return err("if attributes unsupported");}
-                let no=self.condition(&i.cond)?;self.block(&i.then_branch)?;
+                let no=self.condition(&i.cond)?;self.with_guard(&i.cond,true,|c|c.block(&i.then_branch))?;
                 if let Some((_,other))=&i.else_branch{
-                    let end=self.jump();self.patch(no,self.pos())?;self.statement_expr(other)?;self.patch(end,self.pos())?;
+                    let end=self.jump();self.patch(no,self.pos())?;self.with_guard(&i.cond,false,|c|c.statement_expr(other))?;self.patch(end,self.pos())?;
                 }else{self.patch(no,self.pos())?;}Ok(())
             }
             Expr::Unsafe(b) if b.attrs.is_empty()=>self.with_unsafe(|c|c.block(&b.block)),
@@ -787,7 +791,7 @@ impl Compiler{
             Expr::While(w)=>{
                 if self.memory.leaf{return err("ISR leaf cannot loop");}
                 if w.label.is_some() || !w.attrs.is_empty(){return err("while labels/attributes unsupported");}
-                let start=self.pos();let no=self.condition(&w.cond)?;self.breaks.push(Vec::new());self.loop_heads.push(start);self.block(&w.body)?;self.back(start)?;
+                let start=self.pos();let no=self.condition(&w.cond)?;self.breaks.push(Vec::new());self.loop_heads.push(start);self.with_guard(&w.cond,true,|c|c.block(&w.body))?;self.back(start)?;
                 self.loop_heads.pop();let end=self.pos();self.patch(no,end)?;for p in self.breaks.pop().unwrap(){self.patch(p,end)?;}Ok(())
             }
             Expr::Continue(b) if b.label.is_none() && b.attrs.is_empty()=>{let head=*self.loop_heads.last().ok_or("continue outside loop")?;self.back(head)}
