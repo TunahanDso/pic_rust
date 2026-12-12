@@ -82,7 +82,7 @@ impl Parameter{
 struct Function { ast:ItemFn, params:Vec<(String,Parameter)>, returns:Option<Scalar> }
 #[derive(Default)]
 struct Compiler {
-    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, timer0_isr:bool, hal_claims:crate::hal::Claims,
+    device:d::Device, code:Vec<I>, scopes:Vec<BTreeMap<String,Var>>, next:u8, memory:MemoryLayout, timer2_isr:bool, timer0_isr:bool, uart_rx_isr:bool, uart_rx_leaf:bool, hal_claims:crate::hal::Claims,
     depth:u8, breaks:Vec<Vec<usize>>, loop_heads:Vec<usize>, records:BTreeMap<String,Vec<(String,FieldType)>>, tables:BTreeMap<String,Vec<u8>>, constants:BTreeMap<String,u8>, delays:Vec<usize>, high:u8,
     range_facts:BTreeMap<usize,ranges::Interval>,
     shared_tables:retlw::Tables,
@@ -132,7 +132,8 @@ fn is_u8(t:&Type)->bool{matches!(t,Type::Path(p) if p.qself.is_none() && p.path.
 impl Compiler{
     fn register(&self,e:&Expr)->R<u16>{
         let n=ident(e)?;
-        if self.memory.leaf&&n!="PORTD"&&!(self.timer0_isr&&n=="PORTC"){return Err(located("ISR leaf permits PORTD, or PORTC for Timer0".into(),e.span()));}
+        if self.memory.leaf&&n!="PORTD"&&!(self.timer0_isr&&n=="PORTC")&&!(self.uart_rx_leaf&&n=="RCREG"){return Err(located("ISR leaf register not permitted for this source".into(),e.span()));}
+        if self.uart_rx_isr&&!self.uart_rx_leaf&&n=="RCREG"{return Err(located("RCREG belongs to UART RX interrupt handler".into(),e.span()));}
         self.device.register(&n).ok_or_else(||located(format!("Register {n} unavailable on {}",self.device.id),e.span()))
     }
     fn emit(&mut self,i:I){self.code.push(i)}
@@ -848,6 +849,11 @@ impl Compiler{
                     "delay_ms" if c.args.len()==1=>self.delay(number(&c.args[0])?),
                     "enable_timer0_interrupt" if c.args.len()<=1=>self.enable_timer0(if c.args.is_empty(){1}else{number(&c.args[0])?}),
                     "atomic_write_u8"=>self.atomic_byte(c,true),
+                    "enable_uart_rx_interrupt" if c.args.is_empty()=>{
+                        if !self.uart_rx_isr||self.memory.leaf{return err("enable_uart_rx_interrupt requires paired Timer2/UART RX handlers in foreground");}
+                        self.bank(0x8c)?;self.emit(I::Bit(B::Bsf,0x0c,5));
+                        self.bank(0)?;self.emit(I::Bit(B::Bsf,d::INTCON,6));self.emit(I::Bit(B::Bsf,d::INTCON,7));Ok(())
+                    }
                     "enable_timer2_interrupt" if c.args.is_empty()=>{
                         if !self.timer2_isr||self.memory.leaf{return err("enable_timer2_interrupt requires #[interrupt(timer2)] in foreground");}
                         self.bank(0)?;self.emit(I::Bit(B::Bcf,0x0c,1));
@@ -857,6 +863,7 @@ impl Compiler{
                     "write_volatile"=>self.volatile_write(c),
                     "write_reg" if c.args.len()==2=>{
                         let a=self.register(&c.args[0])?;
+                        if self.uart_rx_leaf&&a==0x1a{return err("RCREG is read-only")}
                         if (self.timer2_isr||self.timer0_isr)&&matches!(a,0x0c|0x0d)||self.timer0_isr&&matches!(a,0x01|0x81){return err("interrupt firmware reserves peripheral flag writes");}
                         self.expr(&c.args[1])?;self.write_reg(a)
                     }
@@ -969,9 +976,12 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
     let mut c=Compiler{device,code:d::startup_for(device),next:memory.vars_start,high:memory.vars_start,memory,current:"main".into(),..Default::default()};
     c.shared_tables_enabled=free&&shared;
     let mut handler:Option<Function>=None;
+    let mut rx_handler:Option<Function>=None;
     let timer0=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="timer0"))));
     let timer0=timer0||free&&ast.items.iter().any(|i|matches!(i,Item::Fn(f) if f.sig.ident=="isr"));
-    c.timer0_isr=timer0;c.freestanding=free;
+    let uart_rx=ast.items.iter().any(|item|matches!(item,Item::Fn(f) if f.attrs.iter().any(|a|a.path().is_ident("interrupt")&&a.parse_args::<syn::Ident>().is_ok_and(|n|n=="uart_rx"))));
+    if uart_rx&&(free||timer0){return err("UART RX interrupt currently requires paired Timer2 handler, not Timer0 or freestanding")}
+    c.timer0_isr=timer0;c.uart_rx_isr=uart_rx;c.freestanding=free;
     let mut interrupt_name=None;
     // Collect enum definitions first, independently of declaration order.
     for item in &ast.items{
@@ -1013,7 +1023,7 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
         }
         let Item::Fn(f)=item else{return err("only functions and literal u8 constants supported at module scope");};
         let name=f.sig.ident.to_string();
-        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt","enable_timer0_interrupt","atomic_read_u16","atomic_read_u8","atomic_write_u8"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
+        if ["gpio_high","gpio_low","delay_ms","read_reg","write_reg","enable_timer2_interrupt","enable_timer0_interrupt","enable_uart_rx_interrupt","atomic_read_u16","atomic_read_u8","atomic_write_u8"].contains(&name.as_str())||crate::hal::known(&name)||volatile::intrinsic_name(&name){return err("reserved intrinsic name");}
         if free&&name=="main"{if c.functions.insert(name,freestanding::entry(f,false)?).is_some(){return err("duplicate main")}continue}
         if free&&name=="isr"{
             if device.id!="pic16f887"||handler.is_some(){return err("freestanding ISR requires a single F887 Timer0 handler")}
@@ -1022,14 +1032,17 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
         if f.attrs.iter().any(|a|a.path().is_ident("interrupt")){
             if free{return err("freestanding mode uses exported isr, not interrupt attribute")}
             if device.id!="pic16f887"||memory!=MemoryLayout::interrupt_main(){return err("interrupt compiler supports PIC16F887 only");}
-            if f.attrs.len()!=1||f.attrs[0].parse_args::<syn::Ident>().map(|x|x!=if timer0{"timer0"}else{"timer2"}).unwrap_or(true){
-                return Err(located("expected one #[interrupt(timer0)] or #[interrupt(timer2)]".into(),f.span()));
+            let source=f.attrs[0].parse_args::<syn::Ident>().map(|x|x.to_string()).unwrap_or_default();
+            if f.attrs.len()!=1||!f.attrs[0].path().is_ident("interrupt")||!(source==if timer0{"timer0"}else{"timer2"}||uart_rx&&source=="uart_rx"){
+                return Err(located("expected #[interrupt(timer0)], #[interrupt(timer2)] or paired #[interrupt(uart_rx)]".into(),f.span()));
             }
-            if handler.is_some()||name=="main"{return err("expected exactly one distinct ISR");}
+            if name=="main"{return err("expected distinct ISR name");}
             let mut bare=f.clone();bare.attrs.clear();
             let fun=signature(&bare)?;
             if fun.returns.is_some()||!fun.params.is_empty(){return err("ISR must have no arguments or return");}
-            handler=Some(fun);continue;
+            let slot=if source=="uart_rx"{&mut rx_handler}else{&mut handler};
+            if slot.replace(fun).is_some(){return err("duplicate interrupt source")}
+            continue;
         }
         if c.functions.insert(name,signature(f)?).is_some(){return err("duplicate function");}
     }
@@ -1054,18 +1067,39 @@ fn compile_pass(source:&str,device:d::Device,memory:MemoryLayout,inspect:bool,mu
     for n in &c.unit_records{if c.functions.contains_key(n)||c.globals.contains_key(n)||c.constants.contains_key(n)||c.tables.contains_key(n)||c.pointers.contains_key(n)||c.volatile_imports.contains(n){return err("duplicate unit constructor value name")}}
     for n in c.functions.keys(){if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate module value name")}}
     for n in &c.volatile_imports{if c.globals.contains_key(n)||c.tables.contains_key(n)||c.constants.contains_key(n)||c.pointers.contains_key(n){return err("duplicate volatile import name")}}
+    if rx_handler.is_some()&&handler.is_none(){return err("UART RX interrupt requires paired Timer2 handler")}
     if let Some(handler)=handler{
-        if c.functions.contains_key(&handler.ast.sig.ident.to_string()){return err("duplicate ISR name");}
+        if c.functions.contains_key(&handler.ast.sig.ident.to_string())||rx_handler.as_ref().is_some_and(|rx|rx.ast.sig.ident==handler.ast.sig.ident||c.functions.contains_key(&rx.ast.sig.ident.to_string())){return err("duplicate ISR name");}
         // Vector begins with context save, not a page-dependent branch.
         // Handler is a separate compiler instance with private bank-zero scratch.
         let leaf_memory=MemoryLayout::interrupt_leaf();
         let mut leaf=Compiler{device,code:vec![I::Goto(0),I::Nop,I::Nop,I::Nop],
             next:leaf_memory.vars_start,high:leaf_memory.vars_start,memory:leaf_memory,
-            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),timer0_isr:timer0,freestanding:free,globals:c.globals.clone(),bindings:c.bindings.clone(),pointers:c.pointers.clone(),volatile_imports:c.volatile_imports.clone(),in_unsafe:free,..Default::default()};
+            constants:c.constants.clone(),current:handler.ast.sig.ident.to_string(),timer0_isr:timer0,uart_rx_isr:uart_rx,freestanding:free,globals:c.globals.clone(),bindings:c.bindings.clone(),pointers:c.pointers.clone(),volatile_imports:c.volatile_imports.clone(),in_unsafe:free,..Default::default()};
         leaf.code.extend(crate::interrupt_abi::enter());
-        let skip=if timer0{leaf.emit(I::Bit(B::Btfss,d::INTCON,2));let p=leaf.jump();if !free{leaf.emit(I::Bit(B::Bcf,d::INTCON,2));}Some(p)}else{leaf.emit(I::Bit(B::Bcf,0x0c,1));None};
-        leaf.block(&handler.ast.block)?;
-        if let Some(p)=skip{leaf.patch(p,leaf.pos())?;}
+        if let Some(rx)=rx_handler{
+            // Both sources share one context frame. Test enables AND flags;
+            // RCIF is hardware-owned and is never cleared by a software bit write.
+            for (fun,bit,is_rx) in [(&handler,1,false),(&rx,5,true)]{
+                leaf.current=fun.ast.sig.ident.to_string();
+                leaf.uart_rx_leaf=is_rx;
+                leaf.bank(0x8c)?;
+                leaf.emit(I::Bit(B::Btfss,0x0c,bit));let disabled=leaf.jump();
+                leaf.bank(0)?;
+                leaf.emit(I::Bit(B::Btfss,0x0c,bit));let absent=leaf.jump();
+                if !is_rx{leaf.emit(I::Bit(B::Bcf,0x0c,bit));}
+                leaf.block(&fun.ast.block)?;
+                let end=leaf.pos();
+                leaf.patch(disabled,end)?;leaf.patch(absent,end)?;
+                leaf.bank(0)?;
+            }
+            leaf.current=handler.ast.sig.ident.to_string();
+            leaf.uart_rx_leaf=false;
+        }else{
+            let skip=if timer0{leaf.emit(I::Bit(B::Btfss,d::INTCON,2));let p=leaf.jump();if !free{leaf.emit(I::Bit(B::Bcf,d::INTCON,2));}Some(p)}else{leaf.emit(I::Bit(B::Bcf,0x0c,1));None};
+            leaf.block(&handler.ast.block)?;
+            if let Some(p)=skip{leaf.patch(p,leaf.pos())?;}
+        }
         leaf.code.extend(crate::interrupt_abi::leave());
         let reset=leaf.pos();
         if reset>=2048{return err("interrupt handler exceeds page zero");}
