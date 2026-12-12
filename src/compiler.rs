@@ -437,7 +437,8 @@ impl Compiler{
         }
         self.index_byte(&index.index)?;
         if self.shared_tables_enabled&&(4..=64).contains(&table.len()){
-            self.shared_tables.lower(&mut self.code,table);return Ok(())
+            let proven=self.table_index_proven(&index.index,table.len());
+            self.shared_tables.lower(&mut self.code,table,proven);return Ok(())
         }
         let slot=self.alloc()?;
         self.emit(I::Movwf(slot));
