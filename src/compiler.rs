@@ -473,6 +473,16 @@ impl Compiler{
                 }
                 let op=match b.op{BinOp::BitAnd(_)=>O::Andwf,BinOp::BitOr(_)=>O::Iorwf,BinOp::BitXor(_)=>O::Xorwf,
                     _=>return err("use wrapping_add/wrapping_sub for arithmetic; comparisons only in conditions")};
+                // Literal bitwise operands need no common scratch spill.
+                if self.freestanding{
+                    if let Ok(k)=number(&b.right){
+                        if k<=255{
+                            self.expr(&b.left)?;
+                            self.emit(I::Literal(match op{O::Andwf=>L::Andlw,O::Iorwf=>L::Iorlw,O::Xorwf=>L::Xorlw,_=>unreachable!()},k as u8));
+                            return Ok(())
+                        }
+                    }
+                }
                 let f=self.operands(&b.left,&b.right)?;self.emit(I::Byte(op,f,Dest::W));Ok(())
             }
             Expr::MethodCall(m) if self.method_record(m).is_some()=>self.method_call(m,Some(Scalar::Byte),None),
