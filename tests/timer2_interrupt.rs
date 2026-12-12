@@ -31,7 +31,7 @@ fn interrupt_masks_and_enable_are_explicit(){
 #[test]
 fn invalid_handlers_fail_closed(){
  for s in [
- "#[interrupt(timer0)] fn irq(){} fn main(){}",
+ "#[interrupt(timer1)] fn irq(){} fn main(){}",
  "#[interrupt(timer2)] fn irq(a:u8){} fn main(){}",
  "#[interrupt(timer2)] fn irq()->u8{1} fn main(){}",
  "#[interrupt(timer2)] fn irq(){delay_ms(1);}fn main(){}",

@@ -6,6 +6,27 @@ mod compiler;
 mod interrupt_abi;
 mod hal;
 pub use hal::INTRINSICS as HAL_INTRINSICS;
+pub use compiler::flow::{BindingLayout,BindingInfo,EdgeKind,Edge,BasicBlock,FlowReport};
+pub use compiler::place::{Projection,Place,PlaceType,AccessKind,PlaceAccess};
+pub use compiler::source_flow::{SourceFlowReport,SourceFunctionFlow};
+pub use compiler::dataflow::{Op as SourceOp,Block as SourceBlock,Facts as SourceFacts,ReadError as SourceReadError};
+/// Experimental source-level CFG/dataflow inspection for already accepted
+/// programs. Does not yet gate normal builds or implement Rust borrowing.
+pub fn analyze_source_flow(source:&str,target:&str,clock_hz:u32)->Result<SourceFlowReport,String>{
+    let device=*device_info(target).ok_or_else(||format!("Unsupported native target: {target}; see device catalog"))?;
+    if clock_hz!=CLOCK_HZ{return Err("Only XT 4 MHz is supported by this compiler".into());}
+    compiler::compile_source_flow(source,device)
+}
+
+/// Compile with the normal validation path and inspect symbolic native
+/// control flow before page relocation. The reported addresses are not
+/// final device PCs or a source-level lifetime proof.
+pub fn analyze_control_flow(source:&str,target:&str,clock_hz:u32)->Result<FlowReport,String>{
+    let device=*device_info(target).ok_or_else(||format!("Unsupported native target: {target}; see device catalog"))?;
+    if clock_hz!=CLOCK_HZ{return Err("Only XT 4 MHz is supported by this compiler".into());}
+    compiler::compile_flow(source,device)
+}
+
 pub mod simulator;
 
 pub use device::{Device, DEVICES, REGISTER_NAMES, lookup as device_info};
@@ -135,9 +156,10 @@ pub fn symbols(source:&str)->Vec<(String,usize)>{
 #[derive(Clone,Debug)]pub struct SemanticSymbol{pub name:String,pub kind:String,pub line:usize,pub signature:String}
 pub fn semantic_symbols(source:&str)->Vec<SemanticSymbol>{
  use syn::spanned::Spanned;
+ fn scalar_name(t:&syn::Type)->&str{match t{syn::Type::Path(p) if p.path.is_ident("bool")=>"bool",syn::Type::Path(p) if p.path.is_ident("u8")=>"u8",syn::Type::Path(p) if p.path.is_ident("u16")=>"u16",syn::Type::Path(p) if p.path.is_ident("u32")=>"u32",syn::Type::Path(p) if p.path.is_ident("usize")=>"usize",_=>"?"}}
  let Ok(file)=syn::parse_file(source)else{return vec![]};let mut out=Vec::new();
  for item in file.items{match item{
-  syn::Item::Fn(f)=>{let name=f.sig.ident.to_string();let args=f.sig.inputs.iter().filter_map(|a|if let syn::FnArg::Typed(t)=a{if let syn::Pat::Ident(p)=&*t.pat{Some(format!("{}: u8",p.ident))}else{None}}else{None}).collect::<Vec<_>>().join(", ");let ret=if matches!(f.sig.output,syn::ReturnType::Default){""}else{" -> u8"};out.push(SemanticSymbol{name:name.clone(),kind:"function".into(),line:f.sig.ident.span().start().line,signature:format!("fn {name}({args}){ret}")});},
+  syn::Item::Fn(f)=>{let name=f.sig.ident.to_string();let args=f.sig.inputs.iter().filter_map(|a|if let syn::FnArg::Typed(t)=a{if let syn::Pat::Ident(p)=&*t.pat{Some(format!("{}: {}",p.ident,if let syn::Type::Reference(r)=&*t.ty{format!("&{}{}",if r.mutability.is_some(){"mut "}else{""},scalar_name(&r.elem))}else{scalar_name(&t.ty).to_owned()}))}else{None}}else{None}).collect::<Vec<_>>().join(", ");let ret=match &f.sig.output{syn::ReturnType::Default=>String::new(),syn::ReturnType::Type(_,t)=>format!(" -> {}",scalar_name(t))};out.push(SemanticSymbol{name:name.clone(),kind:"function".into(),line:f.sig.ident.span().start().line,signature:format!("fn {name}({args}){ret}")});},
   syn::Item::Const(c)=>{out.push(SemanticSymbol{name:c.ident.to_string(),kind:"constant".into(),line:c.span().start().line,signature:format!("const {}: u8",c.ident)});},_=>{}
  }}out
 }
@@ -174,4 +196,137 @@ mod argument_tests {
  let mut m=simulator::Machine::from_build(&b).unwrap();m.run(1000).unwrap();assert_eq!(m.latch(8),26);
  assert!(build("fn main(){let a:[u8;2]=[1,2];a[1]=3;}",TARGET,CLOCK_HZ).is_err());
  }
+}
+
+#[cfg(test)]mod cep07b_outline_tests{use super::*;#[test]fn scalar_signature_is_not_hardcoded(){let s=semantic_symbols("fn f(a:bool,b:u8)->bool{a} fn main(){}");assert_eq!(s[0].signature,"fn f(a: bool, b: u8) -> bool");}}
+
+#[cfg(test)]
+mod cep07d_flow_tests{
+    use super::*;
+    #[test]fn distinct_lexical_bindings_can_reuse_ram(){
+        let src="fn main(){ {let x=1u8;write_reg(PORTD,x);} {let x=2u8;write_reg(PORTD,x);} loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        assert_eq!(r.bindings.len(),2);
+        let a=&r.bindings[0];let b=&r.bindings[1];
+        assert_ne!(a.id,b.id);assert_eq!(a.name,b.name);
+        assert_eq!(a.bank_zero_address,b.bank_zero_address);
+        assert!(a.lexical_end.unwrap()<=b.storage_begin);
+        assert_eq!(a.layout,BindingLayout::U8);
+    }
+    #[test]fn nested_shadowing_and_typed_parameter_identity(){
+        let src="fn f(x:bool)->bool{{let x=2u8;write_reg(PORTD,x);}x} fn main(){let v=f(true);if v{gpio_high();}loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let x:Vec<_>=r.bindings.iter().filter(|b|b.function=="f"&&b.name=="x").collect();
+        assert_eq!(x.len(),2);assert_ne!(x[0].id,x[1].id);
+        assert!(x[0].parameter);assert_eq!(x[0].layout,BindingLayout::Bool);
+        assert_eq!(x[1].layout,BindingLayout::U8);
+        assert_ne!(x[0].bank_zero_address,x[1].bank_zero_address);
+        assert!(x[0].lexical_end.unwrap()>=x[1].lexical_end.unwrap());
+    }
+    #[test]fn graph_partition_and_successor_targets(){
+        let src="fn f(x:u8)->u8{x.wrapping_add(1)} fn main(){let mut x=0u8;while x<3{x=f(x);if x==2{continue;}if x==3{break;}}loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let b=build(src,TARGET,CLOCK_HZ).unwrap();
+        assert_eq!(r.symbolic_instruction_count,b.words);
+        assert_eq!(r.blocks.first().unwrap().start,0);
+        assert_eq!(r.blocks.last().unwrap().end_exclusive,r.symbolic_instruction_count);
+        for pair in r.blocks.windows(2){assert_eq!(pair[0].end_exclusive,pair[1].start);}
+        for edge in r.blocks.iter().flat_map(|b|b.successors.iter()){
+            assert!(r.blocks.iter().any(|b|b.start==edge.target));
+        }
+        assert!(r.blocks.iter().flat_map(|b|&b.successors).any(|e|e.kind==EdgeKind::Call));
+        assert!(r.blocks.iter().any(|b|b.successors.iter().any(|e|e.target<=b.start)));
+        assert!(r.function_entries.iter().any(|(name,_)|name=="f"));
+    }
+    #[test]fn inspection_rejects_invalid_programs_and_targets(){
+        assert!(analyze_control_flow("fn main(){let a=1;}",TARGET,CLOCK_HZ).is_err());
+        assert!(analyze_control_flow("fn main(){}", "pic18f4550",CLOCK_HZ).is_err());
+        assert!(analyze_control_flow("fn main(){}",TARGET,8_000_000).is_err());
+    }
+    #[test]fn flow_inspection_all_classic_profiles(){
+        for d in DEVICES{
+            let r=analyze_control_flow("fn main(){let b=true;if b{gpio_high();}loop{}}",d.id,CLOCK_HZ).unwrap();
+            assert_eq!(r.bindings[0].layout,BindingLayout::Bool);
+            assert_eq!(r.reset_entry,0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod cep07d2_place_tests{
+    use super::*;
+    #[test]fn access_observations_follow_scalar_lowering(){
+        let src="fn main(){let mut x=1u8;let mut go=true;x=x.wrapping_add(1);go=x==2;if go{write_reg(PORTD,x);}loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let x=r.bindings.iter().find(|b|b.name=="x").unwrap().id;
+        let go=r.bindings.iter().find(|b|b.name=="go").unwrap().id;
+        let kinds=|id|r.accesses.iter().filter(|a|a.place.binding==id).map(|a|a.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(x),vec![AccessKind::Initialize,AccessKind::CopyRead,AccessKind::Write,AccessKind::CopyRead,AccessKind::CopyRead]);
+        assert_eq!(kinds(go),vec![AccessKind::Initialize,AccessKind::Write,AccessKind::CopyRead]);
+        assert!(r.accesses.iter().filter(|a|a.place.binding==go).all(|a|a.ty==PlaceType::Bool));
+        assert!(r.accesses.iter().all(|a|a.symbolic_pc<=r.symbolic_instruction_count));
+    }
+    #[test]fn field_and_index_projection_distinction(){
+        let src="struct Pair{a:u8,b:u8} fn main(){let mut p:Pair=Pair{a:1,b:2};let mut a:[u8;2]=[3,4];let i=1u8;p.b=p.a;a[0]=a[i];write_reg(PORTD,p.b);loop{}}";
+        let r=analyze_control_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let p=r.bindings.iter().find(|b|b.name=="p").unwrap().id;
+        let a=r.bindings.iter().find(|b|b.name=="a").unwrap().id;
+        let get=|id,kind,projection:&Projection|r.accesses.iter().find(|x|x.place.binding==id&&x.kind==kind&&&x.place.projection==projection).unwrap();
+        let read=get(p,AccessKind::CopyRead,&Projection::Field(0));
+        let write=get(p,AccessKind::Write,&Projection::Field(1));
+        assert!(!read.place.may_overlap(&write.place));
+        let read=get(a,AccessKind::CopyRead,&Projection::DynamicIndex);
+        let write=get(a,AccessKind::Write,&Projection::ConstantIndex(0));
+        assert!(read.place.may_overlap(&write.place));
+        assert!(read.symbolic_pc<write.symbolic_pc);
+    }
+    #[test]fn observations_do_not_confuse_reused_storage(){
+        let r=analyze_control_flow("fn main(){{let x=1u8;write_reg(PORTD,x);}{let x=2u8;write_reg(PORTD,x);}loop{}}",TARGET,CLOCK_HZ).unwrap();
+        assert_eq!(r.bindings[0].bank_zero_address,r.bindings[1].bank_zero_address);
+        let p:Vec<_>=r.accesses.iter().filter(|a|a.kind==AccessKind::CopyRead).collect();
+        assert_eq!(p.len(),2);
+        assert!(!p[0].place.may_overlap(&p[1].place));
+    }
+}
+
+#[cfg(test)]
+mod cep07d4_source_flow_tests{
+    use super::*;
+    #[test]fn source_short_circuit_skips_rhs(){
+        let src="fn main(){let x=true;let y=false&&x;let z=true||x;if y||z{gpio_high();}loop{}}";
+        let r=analyze_source_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let x=r.bindings.iter().find(|b|b.name=="x").unwrap().id;
+        let f=&r.functions[0];
+        let rhs:Vec<_>=f.blocks.iter().enumerate().filter(|(_,b)|b.ops.contains(&SourceOp::Read(x))).collect();
+        assert_eq!(rhs.len(),2);
+        assert!(rhs.iter().all(|(i,_)|f.facts.initialized_in[*i].is_none()));
+        assert!(f.facts.invalid_reads.is_empty());
+    }
+    #[test]fn scope_exit_on_break_and_continue(){
+        let src="fn main(){let mut n=0u8;while n<4{let t=1u8;n=n.wrapping_add(t);if n==2{continue;}if n==3{break;}}loop{}}";
+        let r=analyze_source_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let t=r.bindings.iter().find(|b|b.name=="t").unwrap().id;
+        let f=&r.functions[0];
+        let exits=f.blocks.iter().filter(|b|b.ops.contains(&SourceOp::StorageDead(t))).count();
+        assert!(exits>=3);assert!(f.facts.invalid_reads.is_empty());
+    }
+    #[test]fn parameters_and_loop_dataflow(){
+        let src="fn f(x:u8)->u8{let mut y=x;while y<3{y=y.wrapping_add(1);}y} fn main(){let n=f(1);write_reg(PORTD,n);loop{}}";
+        let r=analyze_source_flow(src,TARGET,CLOCK_HZ).unwrap();
+        let x=r.bindings.iter().find(|b|b.function=="f"&&b.name=="x").unwrap().id;
+        let f=r.functions.iter().find(|f|f.function=="f").unwrap();
+        assert!(f.facts.initialized_in[f.entry].as_ref().unwrap().contains(&x));
+        assert!(r.functions.iter().all(|f|f.facts.invalid_reads.is_empty()));
+    }
+    #[test]fn independent_functions_and_unreachable_loop_exit(){
+        let src="fn f(){loop{}gpio_low();} fn main(){f();loop{}}";
+        let r=analyze_source_flow(src,TARGET,CLOCK_HZ).unwrap();
+        assert_eq!(r.functions.len(),2);
+        let f=r.functions.iter().find(|f|f.function=="f").unwrap();
+        assert!(f.facts.initialized_in.iter().any(Option::is_none));
+    }
+    #[test]fn source_flow_does_not_enable_unsupported_language(){
+        assert!(analyze_source_flow("fn main(){let x=1;}",TARGET,CLOCK_HZ).is_err());
+        assert!(analyze_source_flow("fn main(){let x=1u8;let r=&mut x;}",TARGET,CLOCK_HZ).is_err());
+    }
 }

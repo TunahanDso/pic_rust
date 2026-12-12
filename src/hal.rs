@@ -31,9 +31,11 @@ pub const INTRINSICS:&[(&str,&str)]=&[
  ("hal_uart_rx_enable","() -> u8 — enable continuous RX after UART configure; 1=enabled"),
  ("hal_uart_receive","(mutable byte destination, polls: literal 1..255) -> u8 — 0 timeout, 1 OK, 2 FERR, 3 OERR, 4 invalid mode"),
  ("hal_uart_rx_recover","() -> u8 — clear OERR by toggling CREN in configured RX mode"),
+ ("hal_eeprom_read","(address: literal 0..255) -> u8 — wait for data EEPROM, read byte"),
+ ("hal_eeprom_write","(address: literal 0..255, value: u8 expression) — protected blocking data EEPROM write"),
 ];
 pub(crate) fn known(name:&str)->bool{INTRINSICS.iter().any(|(n,_)|*n==name)}
-pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")||name=="hal_pwm_dual_connect"||name=="hal_gpio_read"||matches!(name,"hal_adc_sample"|"hal_adc_result_low"|"hal_adc_result_high"|"hal_uart_send"|"hal_uart_flush"|"hal_uart_receive"|"hal_uart_rx_recover"|"hal_uart_rx_enable")}
+pub(crate) fn value(name:&str)->bool{name.ends_with("_elapsed")||name=="hal_pwm_dual_connect"||name=="hal_gpio_read"||name=="hal_eeprom_read"||matches!(name,"hal_adc_sample"|"hal_adc_result_low"|"hal_adc_result_high"|"hal_uart_send"|"hal_uart_flush"|"hal_uart_receive"|"hal_uart_rx_recover"|"hal_uart_rx_enable")}
 fn bank(out:&mut Vec<I>,addr:u16){out.extend(d::bank_select(addr).expect("fixed HAL address"));}
 fn bit(out:&mut Vec<I>,addr:u16,bit:u8,on:bool){
  bank(out,addr);out.push(I::Bit(if on{B::Bsf}else{B::Bcf},d::file(addr),bit));bank(out,0);
